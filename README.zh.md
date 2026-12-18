@@ -97,7 +97,7 @@ agent-bridge
 
        curl http://127.0.0.1:7788/api/health
 
-   应该返回 `{"ok":true,"version":"0.2.1",...}`。然后打开 <http://127.0.0.1:7788/> 看仪表盘。
+   应该返回 `{"ok":true,"version":"0.2.2",...}`。然后打开 <http://127.0.0.1:7788/> 看仪表盘。
 
 5. `git pull` 之后，运行 `pipx install --force .`（或再执行一遍 `pip install .` 那一行）来更新 Bridge。
 
@@ -112,7 +112,7 @@ agent-bridge
 | Antigravity | `agy plugin install <clone>/.agents/plugins/agent-bridge` | `agy plugin list`，开始一次对话，然后 `curl http://127.0.0.1:7788/api/peers` | `agent-bridge` 已启用；一个 `"runtime":"antigravity"` 的 peer |
 | DeepSeek Harness | `dsh plugin --profile web add <clone>/integrations/dsh`，然后启动 dsh | 跑一个会话，然后 `curl http://127.0.0.1:7788/api/peers` | 一个 `"runtime":"dsh"` 的 peer，名为 `dsh-<session id 的前 8 个字符>` |
 
-每个集成都给模型提供同样的五个 MCP 工具（[见下](#五个-mcp-工具)），以及一个 skill `agent-bridge-sessions`，说明如何查找和打开会话。在 Claude Code 里，这些工具由插件自己提供，显示为 `mcp__agent-bridge__*`。如果你以前用 `claude mcp add ... agent-bridge` 加过 Bridge，请用 `claude mcp remove agent-bridge` 删掉，免得工具重复出现。
+每个集成都给模型提供同样的四个 MCP 工具（[见下](#四个-mcp-工具)），以及一个 skill `agent-bridge-sessions`，说明如何查找和打开会话。在 Claude Code 里，这些工具由插件自己提供，显示为 `mcp__agent-bridge__*`。如果你以前用 `claude mcp add ... agent-bridge` 加过 Bridge，请用 `claude mcp remove agent-bridge` 删掉，免得工具重复出现。
 
 如果你的 Claude Code 版本没有 mod 支持，插件的 mod 什么也不做：没有接收循环、没有推送、没有 `SendMessage` 路由。如果工具也缺失，可以手动添加：`claude mcp add --transport http agent-bridge http://127.0.0.1:7788/mcp`。这只提供工具。该命令对 Claude Code 2.1.333 有效，但这个兜底方式没有测试过。
 

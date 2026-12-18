@@ -279,7 +279,9 @@ def _skip_non_peer_conversation(conv, payload, env, deadline):
     conn_cls = http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
     conn = None
     try:
-        conn = conn_cls(parts.netloc, timeout=min(1.0, left))
+        # The App gives `localhost`, the LS listens on 127.0.0.1 only, and on Windows a connect to ::1 first costs ~2 s.
+        host = "127.0.0.1" if parts.hostname == "localhost" else parts.hostname
+        conn = conn_cls(host, parts.port, timeout=min(1.0, left))
         conn.request(
             "POST",
             "/product.v1.ConversationService/GetConversation",

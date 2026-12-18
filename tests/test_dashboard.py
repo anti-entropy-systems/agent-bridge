@@ -232,3 +232,45 @@ def test_page_outside_the_dictionary_has_no_chinese_except_the_toggle(live: Live
     code = served.replace(_i18n_block(served), "")
     assert set(CJK_ANY.findall(code)) <= {"中"}  # the 中 / EN toggle label is the only Chinese outside the tables
     assert 'id="lang-toggle"' in served and "agentBridge.lang" in served and "navigator.language" in served
+
+
+# ---- which sessions count as active (the sidebar's fold and the graph's nodes share one rule)
+ACTIVITY_PROGRAM = """
+var ACTIVE_MS = 6 * 60 * 60 * 1000, state = { sessions: [] };
+%s
+var NOW = Date.parse('2026-12-18T18:00:00Z');
+function peer(name, over) { return Object.assign({ peer: name, runtime: 'antigravity', handle: name + '-h', status: 'idle', meta: {}, last_active_at: null }, over || {}); }
+var peers = [
+  peer('sat-there'),                                                       // waiter alive, nothing ever happened
+  peer('old', { last_active_at: '2026-12-18T09:00:00Z' }),                // active 9 h ago
+  peer('recent', { last_active_at: '2026-12-18T14:00:00Z' }),             // active 4 h ago
+  peer('busy-now', { status: 'busy' }),                                   // busy, no record yet
+  peer('gw', { meta: { role: 'gateway' }, last_active_at: '2026-12-18T17:59:00Z' }),
+  peer('relay', { meta: { role: 'relay' } }),
+  peer('cl', { runtime: 'claude', handle: 'sid-1' }),
+];
+state.sessions = [{ sessionId: 'sid-1', alive: true, updatedAt: Date.parse('2026-12-18T17:30:00Z') }];
+console.log(JSON.stringify({
+  tiers: peers.map(function (p) { return p.peer + ':' + sessionTier(p, NOW); }),
+  order: peers.filter(function (p) { return sessionTier(p, NOW) === 'on'; }).sort(byActivity).map(function (p) { return p.peer; })
+}));
+"""
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not on PATH")
+def test_a_session_is_active_when_busy_or_recently_active_not_when_it_merely_waits(live: LiveServer) -> None:
+    _, _, served = _served_root(live)
+    block = _js_span(served, "// ---- activity:", "// ---- end activity")
+    out = _run_node(ACTIVITY_PROGRAM % block)
+    assert out["tiers"] == ["sat-there:dormant", "old:dormant", "recent:on", "busy-now:on", "gw:infra", "relay:infra", "cl:on"]
+    assert out["order"] == ["busy-now", "cl", "recent"]  # busy first, then the most recent activity
+
+
+def test_graph_draws_by_traffic_in_a_chosen_window_and_the_sidebar_folds_dormant_sessions(live: LiveServer) -> None:
+    _, _, served = _served_root(live)
+    assert "ACTIVE_MS = 6 * 60 * 60 * 1000" in served
+    assert 'id="graph-win"' in served and 'type="checkbox" id="graph-win"' not in served  # a time-range select now
+    assert "last_active_at" in served and "data-grp" in served and "group.dormant" in served
+    # a session with no traffic is drawn only while busy; the old "every online session" rule is gone
+    assert "isOnlineSession" not in served
+    assert "n.peer.status === 'busy' && !isInfra(n.peer)" in served

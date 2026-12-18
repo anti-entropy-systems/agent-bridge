@@ -92,6 +92,11 @@ svg{display:block}
 .chip-b[aria-pressed="true"]{background:var(--raised);border-color:var(--line-strong);color:var(--text)}
 .check{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--text-2);white-space:nowrap;cursor:pointer;user-select:none}
 .check input{margin:0}
+.g-win{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--text-2);white-space:nowrap}
+.g-win select{height:28px;padding:0 8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);font-size:13px;color:var(--text);transition:border-color 140ms ease-out}
+.g-win select:hover{border-color:var(--line-strong)}
+.g-win select:focus{outline:none;border-color:var(--text-3)}
+.grp-more{padding:6px 10px 2px;font-size:12px;color:var(--text-3)}
 .search{position:relative;display:flex;align-items:center;min-width:0}
 .search > svg{position:absolute;left:9px;width:13px;height:13px;color:var(--text-3);pointer-events:none}
 .search input{width:100%;height:32px;padding:0 10px 0 30px;border:1px solid var(--line);border-radius:6px;background:var(--bg);font-size:13px;color:var(--text);transition:border-color 140ms ease-out}
@@ -470,7 +475,13 @@ svg{display:block}
           <span class="g-summary" id="graph-summary"></span>
           <span class="g-legend" aria-hidden="true"><i style="--rt:var(--rt-claude)"></i>Claude<i style="--rt:var(--rt-antigravity)"></i>AGY<i style="--rt:var(--rt-codex)"></i>Codex<i style="--rt:var(--rt-dsh)"></i>DeepSeek<i style="--rt:var(--rt-human)"></i><span data-i18n="runtime.human"></span></span>
           <div class="g-right">
-            <label class="check" id="g-win-opt"><input type="checkbox" id="graph-win"> <span data-i18n="graph.last24h"></span></label>
+            <label class="g-win" id="g-win-opt"><span data-i18n="graph.window"></span>
+              <select id="graph-win" data-i18n-aria="graph.window">
+                <option value="6h" data-i18n="graph.w6h"></option>
+                <option value="24h" data-i18n="graph.w24h"></option>
+                <option value="7d" data-i18n="graph.w7d"></option>
+                <option value="all" data-i18n="graph.wall"></option>
+              </select></label>
             <div class="zoom" id="g-zoom">
               <button type="button" id="zoom-out" data-i18n-aria="zoom.out" data-i18n-title="zoom.out">−</button>
               <button type="button" id="zoom-in" data-i18n-aria="zoom.in" data-i18n-title="zoom.in">+</button>
@@ -542,8 +553,8 @@ svg{display:block}
    'aria.mainView': 'Main view',
    'nav.messages': 'Messages',
    'nav.graph': 'Graph',
-   'stats.online': '{n} sessions online',
-   'stats.online.one': '1 session online',
+   'stats.online': '{n} sessions active',
+   'stats.online.one': '1 session active',
    'attn.label': 'Needs attention',
    'attn.title': 'Paused exchanges, messages waiting too long, and messages to closed sessions not yet received. Click to show only these.',
    'theme.switch': 'Switch theme',
@@ -553,7 +564,10 @@ svg{display:block}
    'peers.search': 'Search sessions',
    'aria.runtime': 'Runtime',
    'filter.all': 'All',
-   'group.online': 'Online',
+   'group.online': 'Active',
+   'group.dormant': 'Dormant',
+   'group.infra': 'Infrastructure',
+   'group.more': '{n} more not shown. Search to narrow down.',
    'peer.title': '{name} ({status})',
    'status.busy': 'Active',
    'status.idle': 'Idle',
@@ -573,8 +587,8 @@ svg{display:block}
    'link.install': 'Installation guide',
    'peers.noMatch': 'No matching sessions',
    'peers.noMatchHint': 'Try another runtime or clear the search.',
-   'peers.noneOnline': 'No sessions online right now',
-   'peers.noneOnlineHint': 'Messages from closed sessions are still in the Messages list.',
+   'peers.noneOnline': 'No active sessions right now',
+   'peers.noneOnlineHint': 'Dormant sessions are in the folded group below, and messages from closed sessions are still in the Messages list.',
    'aria.scope': 'Message scope',
    'scope.unacked': 'Not received',
    'msg.search': 'Search content or session',
@@ -680,14 +694,19 @@ svg{display:block}
    'graph.peers': 'Network',
    'graph.timeline': 'Timeline',
    'aria.graphView': 'Graph view',
-   'graph.last24h': 'Last 24 hours only',
+   'graph.window': 'Show',
+   'graph.w6h': 'Last 6 hours',
+   'graph.w24h': 'Last 24 hours',
+   'graph.w7d': 'Last 7 days',
+   'graph.wall': 'All loaded',
    'graph.summary': 'Sessions: {sessions} · Exchanges: {n}',
+   'graph.hidden': '{n} idle hidden',
    'graph.swimSummary': 'Timeline, latest messages: {n}',
-   'graph.emptyWin': 'No exchanges in the last 24 hours',
+   'graph.emptyWin': 'No exchanges in this time range',
    'graph.showAll': 'Show all',
-   'graph.noWin': 'No messages in the last 24 hours',
+   'graph.noWin': 'No messages in this time range',
    'graph.noSessions': 'No sessions to show',
-   'graph.tipAll': 'Turn off "Last 24 hours only" to see all loaded messages',
+   'graph.tipAll': 'Pick a longer time range to see older messages',
    'zoom.out': 'Zoom out',
    'zoom.in': 'Zoom in',
    'zoom.fit': 'Fit',
@@ -705,6 +724,7 @@ svg{display:block}
    'graph.colTitle': 'Click to open message',
    'empty.filterGraph': 'No messages match this filter',
    'time.unknown': 'Unknown time',
+   'time.noActivity': 'no activity',
    'time.now': 'just now',
    'time.min': '{n} min ago',
    'time.hour': '{n} h ago',
@@ -722,7 +742,7 @@ svg{display:block}
    'aria.mainView': '主视图',
    'nav.messages': '消息',
    'nav.graph': '图谱',
-   'stats.online': '{n} 个会话在线',
+   'stats.online': '{n} 个会话活跃',
    'attn.label': '需要处理',
    'attn.title': '暂停的来回、等待过久的消息，以及已关闭会话还没收到的消息，点击只看这些',
    'theme.switch': '切换主题',
@@ -732,7 +752,10 @@ svg{display:block}
    'peers.search': '搜索会话',
    'aria.runtime': '运行时',
    'filter.all': '全部',
-   'group.online': '在线',
+   'group.online': '活跃',
+   'group.dormant': '休眠',
+   'group.infra': '基础设施',
+   'group.more': '还有 {n} 个未显示，搜索可缩小范围',
    'peer.title': '{name}（{status}）',
    'status.busy': '活跃',
    'status.idle': '空闲',
@@ -751,8 +774,8 @@ svg{display:block}
    'link.install': '查看安装说明',
    'peers.noMatch': '没有符合条件的会话',
    'peers.noMatchHint': '换个运行时或清空搜索试试',
-   'peers.noneOnline': '现在没有在线的会话',
-   'peers.noneOnlineHint': '已关闭会话的消息仍在消息列表里',
+   'peers.noneOnline': '现在没有活跃的会话',
+   'peers.noneOnlineHint': '休眠的会话在下面折叠的分组里，已关闭会话的消息仍在消息列表里',
    'aria.scope': '消息范围',
    'scope.unacked': '未收到',
    'msg.search': '搜索内容或会话',
@@ -856,14 +879,19 @@ svg{display:block}
    'graph.peers': '关系图',
    'graph.timeline': '时间线',
    'aria.graphView': '图谱视图',
-   'graph.last24h': '仅最近 24 小时',
+   'graph.window': '显示',
+   'graph.w6h': '最近 6 小时',
+   'graph.w24h': '最近 24 小时',
+   'graph.w7d': '最近 7 天',
+   'graph.wall': '已加载的全部',
    'graph.summary': '{sessions} 个会话 · {n} 条往来',
+   'graph.hidden': '{n} 个闲置未画出',
    'graph.swimSummary': '最近 {n} 条消息的时间线',
-   'graph.emptyWin': '最近 24 小时没有往来',
+   'graph.emptyWin': '这段时间内没有往来',
    'graph.showAll': '显示全部',
-   'graph.noWin': '最近 24 小时没有消息往来',
+   'graph.noWin': '这段时间内没有消息往来',
    'graph.noSessions': '没有可显示的会话',
-   'graph.tipAll': '关闭「仅最近 24 小时」可查看全部已加载消息',
+   'graph.tipAll': '选更长的时间范围可查看更早的消息',
    'zoom.out': '缩小',
    'zoom.in': '放大',
    'zoom.fit': '适应',
@@ -879,6 +907,7 @@ svg{display:block}
    'graph.colTitle': '点击查看消息',
    'empty.filterGraph': '这个筛选条件下没有消息',
    'time.unknown': '时间未知',
+   'time.noActivity': '暂无动静',
    'time.now': '刚刚',
    'time.min': '{n} 分钟前',
    'time.hour': '{n} 小时前',
@@ -914,7 +943,9 @@ svg{display:block}
  var STALE_MS = 5 * 60 * 1000, DAY_MS = 24 * 60 * 60 * 1000;
  var KEY_VIEW = 'agentBridge.view';
  var KEY_THEME = 'agentBridge.theme', KEY_GVIEW = 'agentBridge.graph.view';
- var KEY_WIN = 'agentBridge.graph.window24h';
+ var KEY_WIN = 'agentBridge.graph.window';
+ var ACTIVE_MS = 6 * 60 * 60 * 1000, DORMANT_CAP = 60;
+ var GRAPH_WINDOWS = { '6h': ACTIVE_MS, '24h': DAY_MS, '7d': 7 * DAY_MS, all: Infinity };
  var G = { R_MIN: 15, R_MAX: 26 };
  var SUN_ICON = '<circle cx="8" cy="8" r="3" stroke="currentColor" stroke-width="1.4"/><path d="M8 1.6v1.5M8 12.9v1.5M1.6 8h1.5M12.9 8h1.5M3.5 3.5l1 1M11.5 11.5l1 1M12.5 3.5l-1 1M4.5 11.5l-1 1" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>';
  var MOON_ICON = '<path d="M12.8 10.2A5.5 5.5 0 0 1 5.8 3.2a5.5 5.5 0 1 0 7 7z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>';
@@ -923,13 +954,13 @@ svg{display:block}
   stats: null, statsOff: false, model: null, gmodel: null, layout: null, xf: null,
   view: storedText(KEY_VIEW) === 'graph' ? 'graph' : 'messages',
   rt: 'all', query: '', mq: '',
-  groupOpen: { on: true }, scope: 'all',
+  groupOpen: { on: true, dormant: false, infra: false }, scope: 'all',
   filter: null, drawer: null, drawerKey: '', reply: null, expanded: new Set(), dlvOpen: new Set(), gwinCount: 0,
   follow: true, newSinceFollow: 0, notice: '', noticeParams: null, noticeTimer: null,
   sendKey: '', sendParams: null, sendErr: false,
   flashId: null, flashUntil: 0, flashTimer: null,
   gview: storedText(KEY_GVIEW) === 'swimlane' ? 'swimlane' : 'peers',
-  win24: storedFlag(KEY_WIN, true),
+  gwin: GRAPH_WINDOWS[storedText(KEY_WIN)] !== undefined ? storedText(KEY_WIN) : '6h',
   zoom: 1, pan: { x: 0, y: 0 }, manual: new Map(), pulse: new Map(),
   drag: null, panDrag: null, suppressClick: false,
   theme: Q.get('theme') || storedText(KEY_THEME) || 'auto', conn: 'connecting'
@@ -1093,12 +1124,34 @@ function attentionCount() { return state.pauses.size + state.messages.filter(isS
    return true;
   });
  }
+ // ---- activity: one rule for the sidebar, the graph and the send list.
+ // last_seen_at is refreshed by every waiter poll, so it says nothing about use: a conversation nobody has opened
+ // for weeks still reads "just now". A session is ACTIVE when it is busy now, or the Bridge saw it do something
+ // (message sent, received by name or acknowledged, busy/idle report: peer.last_active_at) within ACTIVE_MS.
+ // The rest is DORMANT. Gateways and relays are infrastructure and are listed apart.
+ function isInfra(p) { return !!(p && p.meta && (p.meta.role === 'gateway' || p.meta.role === 'relay')); }
+ function lastActiveMs(p) {
+  var ms = Date.parse(p.last_active_at);
+  if (isNaN(ms)) ms = 0;
+  if (p.runtime === 'claude') state.sessions.forEach(function (r) {
+   if (r.alive && r.sessionId === p.handle && Number(r.updatedAt) > ms) ms = Number(r.updatedAt);
+  });
+  return ms;
+ }
+ function isActivePeer(p, now) { return p.status === 'busy' || now - lastActiveMs(p) <= ACTIVE_MS; }
+ function sessionTier(p, now) { return isInfra(p) ? 'infra' : (isActivePeer(p, now) ? 'on' : 'dormant'); }
+ function byActivity(a, b) {
+  var ba = a.status === 'busy' ? 1 : 0, bb = b.status === 'busy' ? 1 : 0;
+  return bb - ba || lastActiveMs(b) - lastActiveMs(a) || a.peer.localeCompare(b.peer);
+ }
+ // ---- end activity
  // ---- header
  function renderTop() {
   els.conn.setAttribute('data-state', state.conn);
   els.connLabel.textContent = t(state.conn === 'connected' ? 'conn.connected' : (state.conn === 'reconnecting' ? 'conn.reconnecting' : (state.conn === 'disconnected' ? 'conn.disconnected' : 'conn.connecting')));
   setHidden(els.reconnect, !(state.conn === 'reconnecting' || state.conn === 'disconnected'));
-  var online = state.peers.filter(function (p) { return p.status !== 'offline'; }).length;
+  var now = Date.now();
+  var online = state.peers.filter(function (p) { return p.status !== 'offline' && sessionTier(p, now) === 'on'; }).length;
   els.tbStats.textContent = t('stats.online', { n: online });
   var n = attentionCount();
   setHidden(els.attn, n === 0);
@@ -1108,7 +1161,7 @@ function attentionCount() { return state.pauses.size + state.messages.filter(isS
  function renderMetrics() { renderTop(); }
  // ---- sidebar: one list, titled Sessions
  function peerRow(p, selected) {
-  var offline = p.status === 'offline', seen = seenBasis(p), L = launchFor(p.peer);
+  var offline = p.status === 'offline', L = launchFor(p.peer), ms = lastActiveMs(p);
   var relay = !!(p.meta && p.meta.role === 'relay');
   return h('button', { type: 'button', class: 'row' + (offline ? ' is-offline' : ''), 'data-peer': p.peer, 'aria-pressed': String(selected), title: t('peer.title', { name: p.peer, status: lookup('status.', p.status) }) }, [
    h('span', { class: 'row-1' }, [
@@ -1123,7 +1176,8 @@ function attentionCount() { return state.pauses.size + state.messages.filter(isS
     L ? h('span', { class: 'sep', text: '·' }) : null,
     h('span', { class: 'ws', text: shortPath(p.workspace) }),
     h('span', { class: 'sep', text: '·' }),
-    h('span', { class: 'seen', 'data-seen': seen.iso, text: relTime(seen.iso) })
+    ms ? h('span', { class: 'seen', 'data-seen': new Date(ms).toISOString(), text: relTime(new Date(ms).toISOString()) })
+       : h('span', { class: 'seen', text: t('time.noActivity') })
    ])
   ]);
  }
@@ -1138,11 +1192,9 @@ function attentionCount() { return state.pauses.size + state.messages.filter(isS
    if (q && [p.peer, p.workspace, p.handle].join(' ').toLowerCase().indexOf(q) === -1) return false;
    return true;
   });
-  var cmp = function (a, b) {
-   var ra = a.meta && a.meta.role === 'relay' ? 1 : 0, rb = b.meta && b.meta.role === 'relay' ? 1 : 0;
-   return ra !== rb ? ra - rb : a.peer.localeCompare(b.peer);
-  };
-  var on = rows.sort(cmp);
+  var now = Date.now(), tiers = { on: [], dormant: [], infra: [] };
+  rows.sort(byActivity).forEach(function (p) { tiers[sessionTier(p, now)].push(p); });
+  var on = tiers.on;
   var sel = state.drawer && state.drawer.kind === 'peer' ? state.drawer.name : null;
   els.sideCount.textContent = on.length ? String(on.length) : '';
   var nodes = [];
@@ -1151,8 +1203,16 @@ function attentionCount() { return state.pauses.size + state.messages.filter(isS
    if (state.query || state.rt !== 'all') nodes.push(h('div', { class: 'empty-note' }, [h('b', { text: t('peers.noMatch') }), t('peers.noMatchHint')]));
    else nodes.push(h('div', { class: 'empty-note' }, [h('b', { text: t('peers.noneOnline') }), t('peers.noneOnlineHint')]));
   } else {
-   nodes.push(groupHead('on', t('group.online'), on.length, state.groupOpen.on));
-   if (state.groupOpen.on) on.forEach(function (p) { nodes.push(peerRow(p, p.peer === sel)); });
+   // Active sessions are always listed; dormant ones and infrastructure fold away (a search opens them).
+   [['on', 'group.online'], ['dormant', 'group.dormant'], ['infra', 'group.infra']].forEach(function (g) {
+    var list = tiers[g[0]], open = state.groupOpen[g[0]] || !!q;
+    if (g[0] === 'on' && !list.length) { nodes.push(h('div', { class: 'empty-note' }, [h('b', { text: t('peers.noneOnline') }), t('peers.noneOnlineHint')])); return; }
+    if (!list.length) return;
+    nodes.push(groupHead(g[0], t(g[1]), list.length, open));
+    if (!open) return;
+    list.slice(0, g[0] === 'on' ? list.length : DORMANT_CAP).forEach(function (p) { nodes.push(peerRow(p, p.peer === sel)); });
+    if (g[0] !== 'on' && list.length > DORMANT_CAP) nodes.push(h('div', { class: 'grp-more', text: t('group.more', { n: list.length - DORMANT_CAP }) }));
+   });
   }
   els.peers.replaceChildren.apply(els.peers, nodes);
  }
@@ -1160,13 +1220,17 @@ function attentionCount() { return state.pauses.size + state.messages.filter(isS
   return h('button', { type: 'button', class: 'grp-head', 'data-grp': key, 'aria-expanded': String(open) }, [chevron(), label + ' · ' + count]);
  }
  function renderSendTargets() {
-  var names = state.peers.filter(function (p) { return p.status !== 'offline'; }).map(function (p) { return p.peer; }).sort();
-  var key = names.join('\u0001');
+  var now = Date.now(), live = state.peers.filter(function (p) { return p.status !== 'offline'; }).sort(byActivity);
+  var names = live.map(function (p) { return p.peer; });
+  var act = live.filter(function (p) { return sessionTier(p, now) === 'on'; }).map(function (p) { return p.peer; });
+  var rest = live.filter(function (p) { return sessionTier(p, now) !== 'on'; }).map(function (p) { return p.peer; }).sort();
+  var key = act.join('\u0001') + '\u0002' + rest.join('\u0001');
   if (els.to.getAttribute('data-key') === key) return;
   var current = els.to.value;
   // No default recipient: a broadcast reaches every session, so it must be an explicit choice.
   var options = [h('option', { value: '', text: t('composer.pick'), disabled: 'disabled' })];
-  names.forEach(function (n) { options.push(h('option', { value: n, text: n })); });
+  act.forEach(function (n) { options.push(h('option', { value: n, text: n })); });
+  if (rest.length) options.push(h('optgroup', { label: t('group.dormant') }, rest.map(function (n) { return h('option', { value: n, text: n }); })));
   options.push(h('option', { value: '*', text: t('broadcast') }));
   els.to.replaceChildren.apply(els.to, options);
   els.to.setAttribute('data-key', key);
@@ -1511,19 +1575,20 @@ function attentionCount() { return state.pauses.size + state.messages.filter(isS
   els.graphTabs.querySelectorAll('button[data-gview]').forEach(function (b) { b.setAttribute('aria-pressed', String(b.getAttribute('data-gview') === state.gview)); });
   setHidden(els.gZoom, swim);
   setHidden(els.gWinOpt, swim);
-  els.graphWin.checked = state.win24;
+  els.graphWin.value = state.gwin;
   setHidden(els.peerSvg, swim);
   setHidden(els.swimView, !swim);
   var m = state.gmodel;
   var sessions = m.nodes.filter(function (n) { return n.kind === 'peer' && graphShown(n); }).length;
+  var hidden = state.peers.filter(function (p) { return p.status !== 'offline' && !graphShown(m.byName.get(p.peer) || { kind: 'unreg' }); }).length;
   els.graphSummary.textContent = !state.messages.length ? t('empty.none')
    : (swim ? t('graph.swimSummary', { n: Math.min(SWIM_LATEST, state.messages.length) })
-    : t('graph.summary', { sessions: sessions, n: state.gwinCount }));
+    : t('graph.summary', { sessions: sessions, n: state.gwinCount }) + (hidden ? ' · ' + t('graph.hidden', { n: hidden }) : ''));
   setHidden(els.gEmpty, true);
  }
  function renderPanels() {
   state.model = buildModel(state.messages);
-  var win = state.win24 ? state.messages.filter(function (m) { return Date.now() - Date.parse(m.created_at) <= DAY_MS; }) : state.messages;
+  var span = GRAPH_WINDOWS[state.gwin], win = span === Infinity ? state.messages : state.messages.filter(function (m) { return Date.now() - Date.parse(m.created_at) <= span; });
   state.gmodel = buildModel(win);
   state.gwinCount = win.length;
   renderTop(); renderPeers(); renderSendTargets(); renderFilters(); renderDrawer(); renderViewSwitch(); renderComposerReply();
@@ -1591,12 +1656,13 @@ function attentionCount() { return state.pauses.size + state.messages.filter(isS
   else if (act === 'clear-filter') clearFilter();
   else if (act === 'closed-filter') setFilter({ type: 'node', name: t.getAttribute('data-name') });
   else if (act === 'dlv-toggle') { var id = t.getAttribute('data-id'); if (state.dlvOpen.has(id)) state.dlvOpen.delete(id); else state.dlvOpen.add(id); renderStream(); }
-  else if (act === 'show-all') { state.win24 = false; storeText(KEY_WIN, '0'); renderAll(); }
+  else if (act === 'show-all') { state.gwin = 'all'; storeText(KEY_WIN, 'all'); renderAll(); }
  }
  function onSideClick(e) {
   var grp = e.target.closest ? e.target.closest('[data-grp]') : null;
   if (grp) {
-   state.groupOpen.on = !state.groupOpen.on;
+   var gk = grp.getAttribute('data-grp');
+   state.groupOpen[gk] = !state.groupOpen[gk];
    renderPeers();
    return;
   }
@@ -1617,13 +1683,13 @@ function attentionCount() { return state.pauses.size + state.messages.filter(isS
  function renderNetwork() {
   var model = state.gmodel, filter = state.filter, now = Date.now();
   // Only registered sessions and the operator are drawn; unregistered hash names never appear.
-  var winEmpty = state.win24 && !state.gwinCount && state.messages.length > 0;
-  setHidden(els.gEmpty, !winEmpty);
-  if (winEmpty) { els.peerLayer.replaceChildren(); return; }
   var active = model.nodes.filter(function (n) {
    if (n.kind !== 'peer' && n.kind !== 'human') return false;
    return graphShown(n) || (filter && filter.type === 'node' && filter.name === n.name);
   });
+  var winEmpty = !active.length && state.gwin !== 'all' && state.messages.length > 0;
+  setHidden(els.gEmpty, !winEmpty);
+  if (winEmpty) { els.peerLayer.replaceChildren(); return; }
   var names = new Set(active.map(function (n) { return n.name; }));
   var visEdges = model.edges.filter(function (e) { return names.has(e.from) && names.has(e.to); });
   var laid = active.length ? layoutFor(active, visEdges) : { pos: new Map() };
@@ -1641,8 +1707,8 @@ function attentionCount() { return state.pauses.size + state.messages.filter(isS
   var cw = xf.cw, ch = xf.ch;
   els.peerSvg.setAttribute('viewBox', '0 0 ' + cw + ' ' + ch);
   if (!active.length) {
-   var msg = !state.messages.length ? t('empty.none') : (state.win24 ? t('graph.noWin') : t('graph.noSessions'));
-   var tip = state.win24 && state.messages.length ? t('graph.tipAll') : '';
+   var msg = !state.messages.length ? t('empty.none') : (state.gwin !== 'all' ? t('graph.noWin') : t('graph.noSessions'));
+   var tip = state.gwin !== 'all' && state.messages.length ? t('graph.tipAll') : '';
    var empty = [sv('text', { class: 'g-empty', x: cw / 2, y: ch / 2 - 6, 'text-anchor': 'middle' }, msg)];
    if (tip) empty.push(sv('text', { class: 'g-name', x: cw / 2, y: ch / 2 + 16, 'text-anchor': 'middle' }, tip));
    els.peerLayer.replaceChildren.apply(els.peerLayer, empty);
@@ -1738,7 +1804,7 @@ function attentionCount() { return state.pauses.size + state.messages.filter(isS
   else msgs = base.slice(-SWIM_LATEST);
   var present = new Set();
   msgs.forEach(function (m) { present.add(m.from); recipientsOf(m).forEach(function (r) { present.add(r); }); });
-  var lanes = model.nodes.filter(function (n) { return present.has(n.name) || isOnlineSession(n); }), laneAt = new Map();
+  var lanes = model.nodes.filter(function (n) { return present.has(n.name); }), laneAt = new Map();
   lanes.forEach(function (n, i) { laneAt.set(n.name, i); });
   var wrap = els.swimWrap, avail = wrap.clientWidth || 960, availH = wrap.clientHeight || 420;
   var longest = 0;
@@ -2027,7 +2093,7 @@ function init() {
    storeText(KEY_GVIEW, state.gview);
    renderAll();
   });
-  els.graphWin.addEventListener('change', function () { state.win24 = els.graphWin.checked; storeText(KEY_WIN, state.win24 ? '1' : '0'); renderAll(); });
+  els.graphWin.addEventListener('change', function () { state.gwin = GRAPH_WINDOWS[els.graphWin.value] !== undefined ? els.graphWin.value : '6h'; state.zoom = 1; state.pan = { x: 0, y: 0 }; storeText(KEY_WIN, state.gwin); renderAll(); });
   document.getElementById('zoom-in').addEventListener('click', function () { state.zoom = clamp(state.zoom * 1.2, 0.5, 3); renderPanels(); });
   document.getElementById('zoom-out').addEventListener('click', function () { state.zoom = clamp(state.zoom / 1.2, 0.5, 3); renderPanels(); });
   document.getElementById('graph-fit').addEventListener('click', function () {
@@ -2222,10 +2288,12 @@ function renderSendStatus() {
   sats.sort(function (a, b) { return String(a.name || a.sessionId).localeCompare(String(b.name || b.sessionId)); });
   return { nodes: nodes, byName: byName, edges: Array.from(edges.values()), sats: sats, unacked: unacked };
  }
- // The graphs draw the online sessions, plus any other registered node a shown message needs as an endpoint.
- function isOnlineSession(n) { return n.kind === 'peer' && n.peer.status !== 'offline'; }
+ // The graphs draw who actually exchanged messages in the chosen time range (the edges decide the nodes),
+ // plus sessions that are busy right now. Sessions that merely sit there, and infrastructure, are not drawn.
  function graphShown(n) {
-  return isOnlineSession(n) || ((n.kind === 'peer' || n.kind === 'human') && (n.sent > 0 || n.recv > 0));
+  if (n.kind !== 'peer' && n.kind !== 'human') return false;
+  if (n.sent > 0 || n.recv > 0) return true;
+  return n.kind === 'peer' && n.peer.status === 'busy' && !isInfra(n.peer);
  }
  function edgeTint(e) { return e.pending > 0 ? 't-danger' : (e.unacked > 0 ? 't-warn' : 't-clear'); }
  function edgeWidth(e) { return (1.4 + Math.min(3.6, Math.sqrt(e.count) * 1.15)).toFixed(2); }
@@ -2355,14 +2423,15 @@ function renderSendStatus() {
   if (!isFinite(minX)) { minX = 0; maxX = 400; minY = 0; maxY = 200; }
   var dockX = null;
   if (isolated.length) {
+   // Sessions without an edge wait in a compact block beside the network, a few per column, so the frame stays near 1:1.
    dockX = maxX + 128;
+   var rows = Math.min(isolated.length, 6), stepY = 74, stepX = 132;
    var cy = (minY + maxY) / 2;
-   var stepY = 74;
-   var startY = cy - ((isolated.length - 1) * stepY) / 2;
+   var startY = cy - ((rows - 1) * stepY) / 2;
    isolated.forEach(function (n, i) {
-    var y = startY + i * stepY;
-    pos.set(n.name, { x: dockX + 54, y: y });
-    if (dockX + 54 > maxX) maxX = dockX + 54;
+    var x = dockX + 54 + Math.floor(i / rows) * stepX, y = startY + (i % rows) * stepY;
+    pos.set(n.name, { x: x, y: y });
+    if (x > maxX) maxX = x;
     if (y < minY) minY = y; if (y > maxY) maxY = y;
    });
   }

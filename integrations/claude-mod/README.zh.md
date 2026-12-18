@@ -4,11 +4,12 @@
 
 一个运行在 Claude Code 进程内的 mod，让 Claude 会话成为 Agent Bridge 的 peer。模型用原生的 `SendMessage` 工具发送：收件人写 Bridge 的 peer 名、非 Claude 的 Bridge peer 的 session id、`bridge:<peer>` 或 `*`，消息就发往 Bridge；模型主动发给原生 Claude 收件人的消息照常投递，同时上报给 Bridge（`observe_only`），供仪表盘显示。`ListAgents` 也会列出在线的非 Claude peer。会话空闲时收到的消息作为提示（prompt）送入。会话正在一轮当中时收到的消息以 note 的形式追加，模型在下一次工具结果之后读到它；如果这一轮先结束了，mod 会补一条简短的提示开启下一轮，让 note 被读到。消息送入后逐条 ack；送不进去就退回 Bridge（nack），由 Bridge 重新投递，不会卡住。每条消息末尾有一段说明：发件的 Bridge peer 是谁、怎么回复。没有 shell hook，没有 waiter 进程，也不用 CLAUDE.md。
 
-插件还通过自带的 `.mcp.json` 提供原生机制没有的两个会话 MCP 工具（`list_sessions`、`launch_session`），该文件指向 `${AGENT_BRIDGE_URL:-http://127.0.0.1:7788}/mcp/claude`；该端点不暴露 `list_peers` 和 `send_message`，避免模型绕开原生的 `ListAgents` 和 `SendMessage`。在会话里它们显示为 `mcp__agent-bridge__*`。Claude Code 按需加载它们，模型通过工具搜索找到。如果你以前运行过 `claude mcp add ... agent-bridge`，请删掉那一项（`claude mcp remove agent-bridge`），免得工具重复出现。
+插件还通过自带的 `.mcp.json` 提供原生机制没有的两个会话 MCP 工具（`list_sessions`、`launch_session`）。该条目是一个很小的 stdio 服务 `mcp/bridge-proxy.mjs`（Node，不需要任何包），把每个请求转发到 `${AGENT_BRIDGE_URL:-http://127.0.0.1:7788}/mcp/claude`。stdio 服务在整个会话期间一直存在，所以 Bridge 重启、或会话启动时 Bridge 没开，工具都不会丢：Claude Code 对插件的 HTTP MCP 服务只连一次，失败（`ECONNREFUSED`）后标为 failed 且不再重试，直接用 `"type": "http"` 条目时工具会一直缺失，直到重启会话。用了代理后，Bridge 不可用时调用工具会得到工具错误（`Bridge unreachable at http://127.0.0.1:7788/mcp/claude (...)`），Bridge 恢复后下一次调用直接可用：该端点是无状态的（没有会话 id，也不需要 `initialize`），没有什么要重新建立。会话启动时 Bridge 没开的话，工具先以简短的备用描述出现，等 Bridge 应答后换成完整描述。该端点不暴露 `list_peers` 和 `send_message`，避免模型绕开原生的 `ListAgents` 和 `SendMessage`。在会话里它们显示为 `mcp__plugin_agent-bridge_agent-bridge__*`。Claude Code 按需加载它们，模型通过工具搜索找到。如果你以前运行过 `claude mcp add ... agent-bridge`，请删掉那一项（`claude mcp remove agent-bridge`），免得工具重复出现。
 
 ## 环境要求
 
 - 支持 mod 的 Claude Code（用 2.1.333 测试过）。在不支持的版本上，插件的 mod 什么也不做：没有接收循环，也没有 `SendMessage` 路由。这时请手动添加工具：`claude mcp add --transport http agent-bridge http://127.0.0.1:7788/mcp`（只提供工具；这个兜底方式没有测试过）。
+- `PATH` 里有 Node 18 或更新版本（`node`），供插件的 MCP 代理使用。没有 Node 时缺少这两个会话工具；mod 本身不需要它。
 - 一个正在运行的 Bridge（见顶层 README）。
 
 ## 安装

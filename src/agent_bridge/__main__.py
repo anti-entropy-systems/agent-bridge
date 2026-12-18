@@ -6,7 +6,7 @@ import sys
 
 import uvicorn
 
-from . import __version__, config
+from . import __version__, antigravity_link, config
 from .api import create_app
 
 
@@ -35,7 +35,17 @@ def main() -> None:
           flush=True)
     # Long-poll waiters (up to 600 s) would otherwise hold Ctrl+C until they end; cut them after 3 s.
     # Long-poll clients (the Claude mod's receive loop) treat a dropped request as a failed poll and retry.
-    uvicorn.run(create_app(), host=config.HOST, port=port, log_level="info", timeout_graceful_shutdown=3)
+    server = uvicorn.Server(uvicorn.Config(create_app(), host=config.HOST, port=port, log_level="info",
+                                           timeout_graceful_shutdown=3))
+
+    def ls_gone() -> None:
+        print("The Antigravity language server at ANTIGRAVITY_LS_ADDRESS is gone (Antigravity restarted); "
+              "Agent Bridge exits so the new sidecar can start one with the fresh address.", file=sys.stderr, flush=True)
+        server.should_exit = True
+
+    # Only a sidecar Bridge (the App put its LS address in the environment) is watched; a terminal one is not.
+    antigravity_link.watch(ls_gone, interval=config.load_ls_watch_sec())
+    server.run()
 
 
 if __name__ == "__main__":

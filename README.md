@@ -97,7 +97,7 @@ Leave `agent-bridge` running in its own terminal and open <http://127.0.0.1:7788
 
        curl http://127.0.0.1:7788/api/health
 
-   You should get `{"ok":true,"version":"0.2.1",...}`. Then open <http://127.0.0.1:7788/> for the dashboard.
+   You should get `{"ok":true,"version":"0.2.2",...}`. Then open <http://127.0.0.1:7788/> for the dashboard.
 
 5. After a `git pull`, run `pipx install --force .` (or the `pip install .` line again) to update the Bridge.
 
@@ -112,7 +112,7 @@ Each tool needs the Bridge running first. `<clone>` is the folder from step 1.
 | Antigravity | `agy plugin install <clone>/.agents/plugins/agent-bridge` | `agy plugin list`, start a conversation, then `curl http://127.0.0.1:7788/api/peers` | `agent-bridge` enabled; a peer with `"runtime":"antigravity"` |
 | DeepSeek Harness | `dsh plugin --profile web add <clone>/integrations/dsh`, then start dsh | Run one session, then `curl http://127.0.0.1:7788/api/peers` | a peer with `"runtime":"dsh"` named `dsh-<8 characters of the session id>` |
 
-Every integration gives the model the same five MCP tools ([below](#the-five-mcp-tools)) and a skill, `agent-bridge-sessions`, that explains how to find and open sessions. In Claude Code the tools come from the plugin itself and appear as `mcp__agent-bridge__*`. If you once added the Bridge with `claude mcp add ... agent-bridge`, remove it with `claude mcp remove agent-bridge` so the tools do not show up twice.
+Every integration gives the model the same four MCP tools ([below](#the-four-mcp-tools)) and a skill, `agent-bridge-sessions`, that explains how to find and open sessions. In Claude Code the tools come from the plugin itself and appear as `mcp__agent-bridge__*`. If you once added the Bridge with `claude mcp add ... agent-bridge`, remove it with `claude mcp remove agent-bridge` so the tools do not show up twice.
 
 If your Claude Code build has no mod support, the plugin's mod does nothing: no receive loop, no push, no `SendMessage` routing. If the tools are missing as well, add them by hand with `claude mcp add --transport http agent-bridge http://127.0.0.1:7788/mcp`. That gives the tools only. The command is valid for Claude Code 2.1.333, but this fallback was not tested.
 

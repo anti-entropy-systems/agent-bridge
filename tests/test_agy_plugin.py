@@ -425,6 +425,110 @@ def test_relay_checks_a_gone_conversation_again_once_the_bridge_shows_it_back(li
     assert list(workers) == [PEER] and workers[PEER].started and gone_pairs == set()
 
 
+def app_board(count, start=0):
+    return {"peers": [{"peer": f"agy-{i}", "runtime": "antigravity", "status": "idle", "closed": False,
+                       "handle": f"conv-{i}", "meta": {"surface": "app"}} for i in range(start, start + count)]}
+
+
+@pytest.fixture
+def gone_rig(monkeypatch):
+    """A relay whose Bridge calls are recorded and whose GetConversation answers come from `rig.answer(conv_id)`,
+    which may block on `rig.release` to stand in for a slow Language Server."""
+    relay = load_relay()
+    rig = type("Rig", (), {})()
+    rig.relay, rig.release, rig.calls, rig.posts = relay, threading.Event(), [], []
+    rig.answer = lambda conv_id: (200, {"id": conv_id})
+    rig.workers, rig.gone = {}, set()
+
+    def get(addr, token, conv_id, timeout=2.0):
+        rig.calls.append(conv_id)
+        return_value = rig.answer(conv_id)
+        if isinstance(return_value, Exception):
+            raise return_value
+        return return_value
+
+    monkeypatch.setattr(relay, "get_conversation", get)
+    monkeypatch.setattr(relay, "Worker", FakeWorker)
+    monkeypatch.setattr(relay, "call", lambda method, path, body=None, timeout=10.0: (rig.posts.append((path, body)),
+                                                                                       (200, {}))[1])
+    rig.checks = relay.GoneChecks(threads=4, recheck=60, wait=0.05)
+    rig.round = lambda board: relay.sync_round(board, LS, ["agentapi"], rig.workers, rig.gone, rig.checks)
+    yield rig
+    rig.release.set()
+    rig.checks.close()
+
+
+def test_relay_starts_workers_for_new_peers_at_once_while_many_gone_checks_are_slow(gone_rig):
+    def slow(conv_id):
+        gone_rig.release.wait(30)
+        return (404, None)
+    gone_rig.answer = slow
+    began = time.monotonic()
+    gone_rig.round(app_board(60))
+    assert time.monotonic() - began < 2  # 60 checks of seconds each; the round did not wait for them one by one
+    assert len(gone_rig.workers) == 60 and all(w.started for w in gone_rig.workers.values())
+    # a peer registered while every check thread is still stuck: its Worker starts in the very next round
+    began = time.monotonic()
+    gone_rig.round(app_board(61))
+    assert time.monotonic() - began < 2
+    assert gone_rig.workers["agy-60"].started and len(gone_rig.workers) == 61
+    assert gone_rig.posts == []  # nothing is retired until a definitive answer arrives
+
+
+def test_relay_does_not_retire_on_a_timeout_or_an_unreachable_language_server(gone_rig):
+    gone_rig.answer = lambda conv_id: TimeoutError("timed out")
+    board = app_board(5)
+    for _ in range(3):
+        gone_rig.round(board)
+        time.sleep(0.05)
+    assert len(gone_rig.workers) == 5 and gone_rig.gone == set() and gone_rig.posts == []
+    gone_rig.answer = lambda conv_id: (503, None)
+    gone_rig.checks.checked.clear()
+    gone_rig.round(board)
+    time.sleep(0.2)
+    gone_rig.round(board)
+    assert len(gone_rig.workers) == 5 and gone_rig.gone == set() and gone_rig.posts == []
+
+
+def test_relay_retires_only_the_peers_reported_gone_and_collects_a_late_answer_in_a_later_round(gone_rig):
+    def answer(conv_id):
+        if conv_id == "conv-3":
+            gone_rig.release.wait(30)  # the slow one: it answers "deleted" only after the round has moved on
+            return (404, None)
+        return (404, None) if conv_id == "conv-1" else (200, {"id": conv_id})
+    gone_rig.answer = answer
+    board = app_board(5)
+    gone_rig.round(board)
+    time.sleep(0.2)
+    for row in board["peers"]:  # the Bridge shows the peer retired by the first round as closed
+        row["closed"] = row["peer"] in {p for p, _ in gone_rig.gone}
+    gone_rig.round(board)  # conv-3 is still pending
+    assert gone_rig.gone == {("agy-1", "conv-1")} and "agy-1" not in gone_rig.workers
+    assert set(gone_rig.workers) == {"agy-0", "agy-2", "agy-3", "agy-4"}
+    assert gone_rig.posts == [("/api/peers/agy-1/status", {"status": "offline"})]
+    gone_rig.release.set()
+    time.sleep(0.2)
+    gone_rig.round(board)
+    for row in board["peers"]:
+        row["closed"] = row["peer"] in {p for p, _ in gone_rig.gone}
+    gone_rig.round(board)
+    assert gone_rig.gone == {("agy-1", "conv-1"), ("agy-3", "conv-3")}
+    assert set(gone_rig.workers) == {"agy-0", "agy-2", "agy-4"} and len(gone_rig.posts) == 2
+
+
+def test_relay_asks_about_a_live_conversation_once_per_recheck_period_not_every_round(gone_rig):
+    board = app_board(20)
+    for _ in range(5):
+        gone_rig.round(board)
+        time.sleep(0.05)
+    assert sorted(gone_rig.calls) == sorted(f"conv-{i}" for i in range(20))  # one question each over five rounds
+    gone_rig.checks.recheck = 0
+    gone_rig.round(board)
+    time.sleep(0.2)
+    gone_rig.round(board)
+    assert len(gone_rig.calls) >= 40
+
+
 def test_get_conversation_makes_the_connect_call_agy_hook_makes(monkeypatch):
     seen = {}
 
@@ -580,7 +684,7 @@ def test_wake_wait_default_dir_is_the_home_folder_unless_overridden(monkeypatch,
 def test_plugin_files_have_the_documented_shapes():
     manifest = json.loads((PLUGIN / "plugin.json").read_text(encoding="utf-8"))
     assert {key: manifest[key] for key in ("name", "version", "license")} == {
-        "name": "agent-bridge", "version": "0.2.1", "license": "MIT"}
+        "name": "agent-bridge", "version": "0.2.2", "license": "MIT"}
     assert manifest["description"]
     mcp = json.loads((PLUGIN / "mcp_config.json").read_text(encoding="utf-8"))
     assert mcp == {"mcpServers": {"agent-bridge": {"url": "http://127.0.0.1:7788/mcp"}}}

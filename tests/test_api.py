@@ -54,7 +54,7 @@ def test_health_reports_ok_version_and_uptime(live):
     assert response.status_code == 200
     body = response.json()
     assert body["ok"] is True
-    assert body["version"] == "0.2.1"
+    assert body["version"] == "0.2.2"
     assert isinstance(body["uptime_sec"], int) and body["uptime_sec"] >= 0
 
 
@@ -92,8 +92,8 @@ def test_register_status_and_list_peers_return_service_dicts(live):
     assert listing["claude_sessions"] == []  # the fixture account folder is empty
     [peer] = listing["peers"]
     assert set(peer) == {"peer", "runtime", "handle", "workspace", "status", "pid",
-                         "last_seen_at", "unread_count", "direct_unread_count", "meta", "waiter_active", "wake_seq",
-                         "closed"}
+                         "last_seen_at", "last_active_at", "unread_count", "direct_unread_count", "meta", "waiter_active",
+                         "wake_seq", "closed"}
     assert peer["status"] == "idle" and peer["meta"] == {"lane": "review"}
 
 

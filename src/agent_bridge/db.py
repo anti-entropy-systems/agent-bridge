@@ -42,6 +42,8 @@ CREATE TABLE IF NOT EXISTS messages (
 CREATE UNIQUE INDEX IF NOT EXISTS messages_idempotency
     ON messages (from_peer, client_msg_id) WHERE client_msg_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS messages_thread ON messages (thread);
+CREATE INDEX IF NOT EXISTS messages_from ON messages (from_peer, created_at);
+CREATE INDEX IF NOT EXISTS messages_to ON messages (to_peer, created_at);
 CREATE TABLE IF NOT EXISTS deliveries (
     message_id    TEXT NOT NULL REFERENCES messages (id),
     peer          TEXT NOT NULL,
@@ -205,6 +207,17 @@ class Store:
     def touch_peer(self, peer: str, at: str) -> None:
         """The Bridge heard from this peer (wait, pull, ack, nack, send): last_seen_at only, the status stays."""
         self.conn.execute("UPDATE peers SET last_seen_at = ? WHERE peer = ?", (at, peer))
+
+    def last_traffic_at(self, peer: str) -> str | None:
+        """The newest message sent by this peer, sent to it by name, or acknowledged by it (broadcasts it only
+        received do not count: they reach every peer). None when it never had any."""
+        row = self.conn.execute(
+            "SELECT MAX(t) FROM ("
+            " SELECT MAX(created_at) AS t FROM messages WHERE from_peer = ?"
+            " UNION ALL SELECT MAX(created_at) FROM messages WHERE to_peer = ?"
+            " UNION ALL SELECT MAX(acked_at) FROM deliveries WHERE peer = ?)", (peer, peer, peer)
+        ).fetchone()
+        return row[0]
 
     def next_wake_seq(self, peer: str) -> int:
         """Increment the peer's wake sequence in one statement and return the new value."""

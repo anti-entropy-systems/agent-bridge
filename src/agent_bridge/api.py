@@ -24,7 +24,7 @@ from starlette.responses import HTMLResponse, JSONResponse
 from starlette.routing import Mount, Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from . import __version__, config
+from . import __version__, antigravity_link, config
 from .mcp_server import build_mcp
 from .service import Bridge, BridgeError, Settings
 
@@ -90,8 +90,10 @@ def _sse(event: str, data: Any) -> dict[str, str]:
 
 async def health(request: Request) -> JSONResponse:
     uptime = time.monotonic() - request.app.state.started_at
+    # the Antigravity link is probed live (a local TCP connect), so a restarted App shows here without a launch
     return JSONResponse({"ok": True, "version": VERSION, "uptime_sec": int(uptime),
-                         "stats": _bridge(request).stats()})
+                         "stats": _bridge(request).stats(),
+                         "antigravity": await asyncio.to_thread(antigravity_link.link_state)})
 
 
 async def stats(request: Request) -> JSONResponse:

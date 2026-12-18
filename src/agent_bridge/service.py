@@ -34,7 +34,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Literal, get_args
 from urllib.parse import urlsplit
 
-from . import claude_sessions, codex_push, db
+from . import antigravity_link, claude_sessions, codex_push, db
 
 Runtime = Literal["antigravity", "claude", "codex", "dsh", "human", "other"]
 Status = Literal["busy", "idle", "offline"]
@@ -363,7 +363,8 @@ def _pair_view(key: str, row: Any | None) -> dict:
 
 
 def _peer_dict(row: Any, unread: int, status: str, pid: int | None,
-               waiter_active: bool, wake_seq: int, direct_unread: int = 0) -> dict:
+               waiter_active: bool, wake_seq: int, direct_unread: int = 0,
+               last_active_at: str | None = None) -> dict:
     return {
         "peer": row["peer"],
         "runtime": row["runtime"],
@@ -372,6 +373,7 @@ def _peer_dict(row: Any, unread: int, status: str, pid: int | None,
         "status": status,
         "pid": pid,
         "last_seen_at": row["last_seen_at"],
+        "last_active_at": last_active_at,
         "unread_count": unread,
         "direct_unread_count": direct_unread,  # broadcasts left out: what a closed session would really miss
         "meta": json.loads(row["meta"]),
@@ -443,7 +445,9 @@ def _create_conversation(addr: str, token: str, body: dict) -> str:
     base = addr if addr.startswith(("http://", "https://")) else "http://" + addr
     parts = urlsplit(base)
     connect = http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
-    conn = connect(parts.netloc, timeout=ANTIGRAVITY_CONNECT_TIMEOUT)
+    # The App gives `localhost`, the LS listens on 127.0.0.1 only, and on Windows a connect to ::1 first costs ~2 s.
+    host = "127.0.0.1" if parts.hostname == "localhost" else parts.hostname
+    conn = connect(host, parts.port, timeout=ANTIGRAVITY_CONNECT_TIMEOUT)
     try:
         conn.request(
             "POST", ANTIGRAVITY_CREATE_PATH,
@@ -453,7 +457,11 @@ def _create_conversation(addr: str, token: str, body: dict) -> str:
         )
         response = conn.getresponse()
         raw = response.read()
-    except (OSError, http.client.HTTPException) as exc:
+    except OSError as exc:
+        # nothing at the address the App gave this sidecar: the App most likely restarted since
+        raise _antigravity_failure(
+            f"{antigravity_link.UNREACHABLE_HINT} ({type(exc).__name__})") from None
+    except http.client.HTTPException as exc:
         raise _antigravity_failure(f"Antigravity did not answer: {type(exc).__name__}") from None
     finally:
         conn.close()
@@ -805,7 +813,17 @@ class Bridge:
             status = "idle"  # waits keep last_seen_at fresh, so the age of the status report itself is used
         return _peer_dict(row, self._db.unread_count(row["peer"]), status, pid,
                           waiting, self._db.current_wake_seq(row["peer"]),
-                          self._db.direct_unread_count(row["peer"]))
+                          self._db.direct_unread_count(row["peer"]), self._last_active_at(row))
+
+    def _last_active_at(self, row: Any) -> str | None:
+        """When the session last really did something, as the Bridge saw it: the newest of its message traffic
+        (sent, received by name, acknowledged) and its last busy/idle report. last_seen_at is no use for this:
+        waiter polling refreshes it, so a conversation nobody has opened for weeks still looks heard from just now.
+        A report of "offline" (closing) is not activity. None: nothing but being registered."""
+        stamps = [self._db.last_traffic_at(row["peer"])]
+        if row["status"] != "offline":
+            stamps.append(row["status_at"])
+        return max((s for s in stamps if s), default=None)
 
     def _touch(self, peer: str | None) -> None:
         """The Bridge heard from `peer` just now: refresh last_seen_at. No event (a long-poll would flood the

@@ -7,6 +7,7 @@ Bridge puts it back to pending at once, instead of leaving it taken-but-unacked 
 
 Stdlib only. Logs go to stderr (the App keeps them in the sidecar log).
 """
+import concurrent.futures
 import http.client
 import json
 import locale
@@ -21,6 +22,9 @@ import urllib.parse
 
 BRIDGE = os.environ.get("AGENT_BRIDGE_URL") or "http://127.0.0.1:7788"
 DISCOVER_SEC = 5
+GONE_CHECK_THREADS = 8  # GetConversation calls in flight at once; a round never waits on them one by one
+GONE_RECHECK_SEC = 60  # a conversation answered "not gone" is asked about again after this long, not every round
+GONE_ROUND_WAIT_SEC = 1.0  # most a round waits for the checks it queued; the rest are collected by later rounds
 WAIT_SEC = 25
 BODY_MAX = 5500  # keeps the whole command line well inside Windows' limit
 FAILURE_PAUSE_SEC = 5  # after a failed push: the nacked message is pending again, so do not take it straight back
@@ -133,7 +137,9 @@ def get_conversation(addr, token, conv_id, timeout=2.0):
     base = addr if addr.startswith(("http://", "https://")) else "http://" + addr
     parts = urllib.parse.urlsplit(base)
     conn_cls = http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
-    conn = conn_cls(parts.hostname, parts.port, timeout=timeout)
+    # The App gives `localhost`, the LS listens on 127.0.0.1 only, and on Windows a connect to ::1 first costs ~2 s.
+    host = "127.0.0.1" if parts.hostname == "localhost" else parts.hostname
+    conn = conn_cls(host, parts.port, timeout=timeout)
     try:
         conn.request("POST", "/product.v1.ConversationService/GetConversation",
                      body=json.dumps({"conversationId": conv_id}).encode("utf-8"),
@@ -174,12 +180,57 @@ def gone_reason(ls, conv_id):
     return None
 
 
-def retire_gone(wanted, ls, workers, gone):
-    """Drop the AGY peers whose conversation was deleted or archived from `wanted`: stop their Worker, mark the
-    peer offline on the Bridge, and remember the (peer, handle) pair in `gone` so no new Worker starts for it."""
-    for peer, handle in list(wanted.items()):
-        reason = gone_reason(ls, handle)
-        if reason is None:
+class GoneChecks:
+    """Asks the Language Server whether conversations are gone without holding up discovery. Each (peer, handle) pair
+    is checked on a small thread pool, at most once per `recheck` seconds; a round waits `wait` seconds at most for
+    the answers, and a check still running is picked up by a later round. The cost of a round no longer grows with
+    the number of peers times the Language Server's latency, and a slow or dead Language Server only delays the
+    checks, never the Workers."""
+
+    def __init__(self, threads=GONE_CHECK_THREADS, recheck=GONE_RECHECK_SEC, wait=GONE_ROUND_WAIT_SEC):
+        self.recheck, self.wait = recheck, wait
+        self.pool = concurrent.futures.ThreadPoolExecutor(max_workers=threads, thread_name_prefix="relay-gone")
+        self.pending = {}  # pair -> Future of gone_reason
+        self.checked = {}  # pair -> time.monotonic() of its last answer
+
+    def forget(self, pair):
+        self.checked.pop(pair, None)
+
+    def close(self):
+        self.pool.shutdown(wait=False, cancel_futures=True)
+
+    def poll(self, ls, pairs):
+        """{pair: reason} for the pairs in `pairs` the Language Server definitively reports gone, among the checks
+        that finished by now. A timeout or any other non-answer is None in gone_reason and so never appears here."""
+        now = time.monotonic()
+        for pair in [p for p in self.checked if p not in pairs]:
+            del self.checked[pair]
+        for pair in sorted(pairs, key=lambda p: self.checked.get(p, float("-inf"))):  # never checked first
+            if pair not in self.pending and now - self.checked.get(pair, float("-inf")) >= self.recheck:
+                self.pending[pair] = self.pool.submit(gone_reason, ls, pair[1])
+        if self.pending:
+            concurrent.futures.wait(list(self.pending.values()), timeout=self.wait)
+        found = {}
+        for pair, future in list(self.pending.items()):
+            if not future.done():
+                continue
+            del self.pending[pair]
+            self.checked[pair] = time.monotonic()
+            try:
+                reason = future.result()
+            except Exception:  # never retire on an error
+                reason = None
+            if reason is not None and pair in pairs:
+                found[pair] = reason
+        return found
+
+
+def retire_gone(found, wanted, workers, gone):
+    """Drop the AGY peers in `found` ({(peer, handle): reason}, conversation deleted, archived or a subagent) from
+    `wanted`: stop their Worker, mark the peer offline on the Bridge, and remember the (peer, handle) pair in `gone`
+    so no new Worker starts for it."""
+    for (peer, handle), reason in found.items():
+        if wanted.get(peer) != handle:
             continue
         del wanted[peer]
         gone.add((peer, handle))
@@ -332,6 +383,7 @@ def main():
             "conversations are not checked")
     workers = {}
     gone = set()  # (peer, handle) pairs whose conversation was deleted or archived
+    checks = GoneChecks()
     log(f"relay started against {BRIDGE}")
     while True:
         try:
@@ -339,32 +391,41 @@ def main():
         except OSError:
             code, board = 0, None
         if code == 200:
-            sync_round(board, ls, argv, workers, gone)
+            sync_round(board, ls, argv, workers, gone, checks)
         time.sleep(DISCOVER_SEC)
 
 
-def sync_round(board, ls, argv, workers, gone):
-    """One discovery pass over the Bridge board: retire the AGY peers whose conversation is gone, then keep one
-    Worker per wanted App peer. A pair in `gone` is checked again once the Bridge shows its peer not closed
-    (a hook re-registered it, or the mark-offline call failed), so a stale answer does not stick."""
+def sync_round(board, ls, argv, workers, gone, checks=None):
+    """One discovery pass over the Bridge board: keep one Worker per wanted App peer, then retire the AGY peers
+    whose conversation is gone. Workers come first and the gone-checks never block (see GoneChecks), so a peer that
+    just registered is relayed within one DISCOVER_SEC however many peers there are. A pair in `gone` is checked
+    again once the Bridge shows its peer not closed (a hook re-registered it, or the mark-offline call failed), so
+    a stale answer does not stick. `checks` carries the check state across rounds; without it the round uses a
+    throwaway one."""
     closed = {p.get("peer"): bool(p.get("closed")) for p in board.get("peers", [])}
-    for pair in list(gone):
-        if not closed.get(pair[0]):
-            gone.discard(pair)
-    wanted = {p: h for p, h in app_peers(board).items() if (p, h) not in gone}
-    if ls is not None:
-        retire_gone(wanted, ls, workers, gone)
-    if not argv:
-        return
-    for peer, worker in list(workers.items()):
-        if not worker.is_alive() or wanted.get(peer) != worker.handle:
-            worker.stopped.set()
-            del workers[peer]
-    for peer, handle in wanted.items():
-        if peer not in workers:
-            workers[peer] = Worker(peer, handle, argv)
-            workers[peer].start()
-            log(f"{peer}: relaying for handle {handle[:8]}")
+    own = checks is None
+    checks = checks or GoneChecks()
+    try:
+        for pair in list(gone):
+            if not closed.get(pair[0]):
+                gone.discard(pair)
+                checks.forget(pair)
+        wanted = {p: h for p, h in app_peers(board).items() if (p, h) not in gone}
+        if argv:
+            for peer, worker in list(workers.items()):
+                if not worker.is_alive() or wanted.get(peer) != worker.handle:
+                    worker.stopped.set()
+                    del workers[peer]
+            for peer, handle in wanted.items():
+                if peer not in workers:
+                    workers[peer] = Worker(peer, handle, argv)
+                    workers[peer].start()
+                    log(f"{peer}: relaying for handle {handle[:8]}")
+        if ls is not None:
+            retire_gone(checks.poll(ls, set(wanted.items())), wanted, workers, gone)
+    finally:
+        if own:
+            checks.close()
 
 
 if __name__ == "__main__":

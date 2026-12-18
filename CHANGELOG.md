@@ -4,6 +4,21 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-19
+
+### Added
+- `GET /api/peers` (and the `peer_updated` event) carry `last_active_at`: the newest message the session sent, received by name or acknowledged, or busy/idle report. Unlike `last_seen_at` it is not moved by waiter polling or by closing a session.
+
+### Changed
+- Dashboard: the graph draws only sessions that exchanged messages in the chosen time range (6 hours by default; 24 hours, 7 days or all loaded) plus sessions busy right now, and the timeline only lanes with messages in view. Before, every online session was drawn, so hundreds of idle Antigravity conversations (each has a waiter) flattened the network into a column. The sidebar lists active sessions (busy, or active within 6 hours) first and folds the rest into "Dormant"; gateways and relays are their own folded group. The "Send to" list puts dormant sessions in their own group, and the header counts active sessions.
+
+### Fixed
+- Antigravity relay, hook and Bridge connect to the language server at 127.0.0.1 when the App gives `localhost`. On Windows each connect otherwise tried ::1 first and lost about 2 s, which made every relay check, every hook lookup and `/api/health` slow.
+- A Bridge started by the Antigravity app (`bridge_server` sidecar) no longer outlives that app. It probes the language-server address it was given every 15 s (`AGENT_BRIDGE_LS_WATCH_SEC`) and exits after about 45 s without an answer, so the sidecar of the restarted app can start a Bridge with the fresh address. Before, the old Bridge kept port 7788 and every `launch_session` for Antigravity failed with `ConnectionRefusedError`. A Bridge started from a terminal is not watched. The launch error now says the address is unreachable, and `/api/health` reports `antigravity: {sidecar, reachable}`.
+- Antigravity relay: a newly registered conversation gets its worker within one discovery round (5 s), however many conversations exist. Workers are started before the gone-checks, which now run in parallel, are re-asked at most every 60 s per conversation, and never retire a peer on a timeout or a server error. Before, a round checked every conversation one after another with a 2 s timeout, and messages to a new conversation could wait 10 minutes or more.
+- Claude Code mod: the Bridge tools survive a Bridge restart. The plugin now runs a small stdio MCP server (`mcp/bridge-proxy.mjs`, needs Node 18+ on `PATH`) that forwards each call to `/mcp/claude`; while the Bridge is down a call returns a "Bridge unreachable" tool error, and the next call after it is back works. Before, Claude Code marked the HTTP server failed on `ECONNREFUSED` and never retried it for the rest of the session.
+- README: the integrations offer four MCP tools, not five.
+
 ## [0.2.1] - 2026-12-11
 
 ### Added

@@ -74,7 +74,8 @@ def test_register_new_peer_defaults(bridge):
     assert peer == {
         "peer": "agy-lead", "runtime": "antigravity", "handle": "conv-1",
         "workspace": "/workspace/app", "status": "busy", "pid": None,
-        "last_seen_at": "2026-11-29T08:00:00Z", "unread_count": 0, "direct_unread_count": 0, "meta": {},
+        "last_seen_at": "2026-11-29T08:00:00Z", "last_active_at": "2026-11-29T08:00:00Z",
+        "unread_count": 0, "direct_unread_count": 0, "meta": {},
         "waiter_active": False, "wake_seq": 0, "closed": False,
     }
 
@@ -2094,6 +2095,43 @@ async def test_record_and_update_emit_launch_updated_with_the_launch(bridge):
     updated = await next_event(sub)
     assert updated["event"] == "launch_updated" and updated["data"]["status"] == "timeout"
     sub.close()
+
+
+def test_last_active_at_follows_real_activity_not_waiter_polling_or_closing(bridge, clock):
+    """last_active_at is what the dashboard uses to tell a working session from one that only sits there:
+    last_seen_at moves whenever a waiter polls, so it cannot."""
+    bridge.register_peer("a", "other", "ha", "/ws")
+    bridge.register_peer("b", "other", "hb", "/ws")
+    bridge.register_peer("c", "other", "hc", "/ws")
+    t0 = "2026-11-29T08:00:00Z"
+    assert peer_view(bridge, "a")["last_active_at"] == t0
+
+    clock.advance(3600)
+    bridge._touch("a")  # what every wait/pull does
+    a = peer_view(bridge, "a")
+    assert a["last_seen_at"] == "2026-11-29T09:00:00Z" and a["last_active_at"] == t0
+
+    message, _ = bridge.send_message("a", "b", "hello")  # sender and named recipient are both active
+    assert peer_view(bridge, "a")["last_active_at"] == "2026-11-29T09:00:00Z"
+    assert peer_view(bridge, "b")["last_active_at"] == "2026-11-29T09:00:00Z"
+    assert peer_view(bridge, "c")["last_active_at"] == t0
+
+    clock.advance(600)
+    bridge.send_message("a", "*", "to everyone")  # a broadcast does not make its recipients active
+    assert peer_view(bridge, "a")["last_active_at"] == "2026-11-29T09:10:00Z"
+    assert peer_view(bridge, "b")["last_active_at"] == "2026-11-29T09:00:00Z"
+    assert peer_view(bridge, "c")["last_active_at"] == t0
+
+    clock.advance(600)
+    bridge.ack_message(message["id"], "b")  # reading it is
+    assert peer_view(bridge, "b")["last_active_at"] == "2026-11-29T09:20:00Z"
+
+    clock.advance(600)
+    bridge.update_status("c", "idle")  # a busy/idle report is
+    assert peer_view(bridge, "c")["last_active_at"] == "2026-11-29T09:30:00Z"
+    clock.advance(600)
+    bridge.update_status("c", "offline")  # closing is not: only message traffic is left to show for it
+    assert peer_view(bridge, "c")["last_active_at"] is None
 
 
 def test_list_peers_filters_by_runtime_and_normalised_workspace(bridge):

@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from typing import Mapping
 
+from .antigravity_link import WATCH_INTERVAL_SEC
 from .service import Settings
 
 HOST = "127.0.0.1"  # never configurable
@@ -41,6 +42,11 @@ def _int(env: Mapping[str, str], name: str, default: int) -> int:
 
 def load_port(env: Mapping[str, str] = os.environ) -> int:
     return _int(env, "AGENT_BRIDGE_PORT", 7788)
+
+
+def load_ls_watch_sec(env: Mapping[str, str] = os.environ) -> int:
+    """Seconds between probes of the Antigravity LS address (a sidecar Bridge exits after 3 misses in a row)."""
+    return _int(env, "AGENT_BRIDGE_LS_WATCH_SEC", WATCH_INTERVAL_SEC)
 
 
 PORT = load_port()
