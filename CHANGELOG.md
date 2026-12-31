@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
-## [1.0.0-alpha.1] - 2026-12-31
+## [1.0.0-alpha.2] - 2026-12-31
 
 A rewrite in Node.js, which shares no code with 0.2 and does not read its data.
 

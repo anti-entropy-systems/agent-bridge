@@ -139,7 +139,8 @@ export default function create({ core, log, config, kv }) {
   function onNotice(method, params) {
     const threadId = params.threadId ?? params.thread?.id;
     if (method === 'thread/started') started(params.thread);
-    else if (method === 'thread/closed') closed(threadId);
+    // A thread that is deleted or archived while open is unloaded without a word about closing.
+    else if (/^thread\/(closed|deleted|archived)$/.test(method)) closed(threadId);
     else if (method === 'thread/name/updated') { if (isLive(threadId)) register({ ...loaded.get(threadId), id: threadId, name: params.threadName }); }
     else if (method === 'thread/status/changed' && params.status.type !== 'notLoaded') {
       const seen = loaded.get(threadId);

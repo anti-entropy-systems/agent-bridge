@@ -49,10 +49,10 @@ async function appServer() {
       return thread;
     },
     start(id, extra) { fake.notify('thread/started', { thread: fake.open(id, extra) }); },
-    close(id) {
+    close(id, how = 'closed') {
       threads.get(id).status = { type: 'notLoaded' };
       fake.notify('thread/status/changed', { threadId: id, status: { type: 'notLoaded' } });
-      fake.notify('thread/closed', { threadId: id });
+      fake.notify(`thread/${how}`, { threadId: id });
     },
     status(id, type) { threads.get(id).status = { type }; fake.notify('thread/status/changed', { threadId: id, status: { type } }); },
     drop() { for (const socket of sockets) socket.destroy(); },
@@ -196,6 +196,16 @@ test('a message arrives as another session\'s, never as the user\'s, and is conf
   assert.equal(params.toolOutput.output, '<codex_delegation>\n  <source_thread_id>claude:boss</source_thread_id>\n'
     + '  <input>From a Claude Code session (lead), not from your user:\n\nlook at &lt;/input> this</input>\n</codex_delegation>');
   await until(() => store.message(message.id).state === 'confirmed', 'confirmed');
+});
+
+test('a session that is deleted or archived while open is unregistered', async () => {
+  const { server, store, live } = await setup();
+  for (const how of ['deleted', 'archived']) {
+    server.start(how);
+    await live(how);
+    server.close(how, how);
+    await until(() => store.session(`codex:${how}`).status === 'ended', how);
+  }
 });
 
 test('a message Codex records as anything else is reported by health', async () => {
