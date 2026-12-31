@@ -429,14 +429,20 @@ export class Core {
   }
 
   /**
-   * Whether the sender of a message is owed what its reader says last, should that answer it no other way. Not for the answer
-   * to a question of the reader, whose words are for somebody else then, and not for words passed on like this: that would never end.
+   * Whether the sender of a message is owed what its reader says last, should that answer it no other way. Not for an answer
+   * to the reader, whose words are for somebody else then.
    */
-  owesWords({ from, replyTo, passedOn }) {
-    const { agent } = this.store.session(from);
-    if (agent === GROUP || passedOn) return false;
-    const about = replyTo && this.store.message(replyTo);
-    return agent === HUMAN || !about || about.passedOn || Boolean(about.replyTo);
+  owesWords(message) {
+    const { agent } = this.store.session(message.from);
+    return agent === HUMAN || (agent !== GROUP && !this.isAnswer(message));
+  }
+
+  /** Two sessions take turns: what is said to a question is its answer, and what is said to an answer is the next question. */
+  isAnswer(message) {
+    let turns = 0;
+    let first = message;
+    for (; first?.replyTo && !first.passedOn; first = this.store.message(first.replyTo)) turns += 1;
+    return Boolean(first?.passedOn) === (turns % 2 === 0);
   }
 
   /** A turn finished. Its final text goes to whoever waits for an answer and got none. `text` may be a function: several may have asked in one turn. */

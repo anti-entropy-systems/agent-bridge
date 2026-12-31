@@ -404,6 +404,19 @@ test('last words that were passed on ask for no more words', async () => {
   await core.turnEnded('codex:bbb', { to: ['codex:aaa'], text: 'you are welcome' });
   const back = core.store.answerTo(id);
   assert.deepEqual([back.body, core.owesWords(back)], ['you are welcome', false]);
+  // Nor are they a question to whoever gets them: what that one says next is not for the first.
+  await core.turnEnded('codex:aaa', { to: ['codex:bbb'], text: 'what was that about?' });
+  assert.equal(core.store.lastTo('codex:bbb').body, 'thanks for your help');
+});
+
+test('two sessions take turns in asking and answering', async () => {
+  const { core, add } = setup();
+  add('codex', 'aaa'); add('codex', 'bbb');
+  const say = async (from, to, body) => core.isAnswer(await core.send({ from: `codex:${from}`, to: `codex:${to}`, body }));
+  assert.deepEqual([
+    await say('aaa', 'bbb', 'how far?'), await say('bbb', 'aaa', 'half way'),
+    await say('aaa', 'bbb', 'and now?'), await say('bbb', 'aaa', 'done'), await say('bbb', 'aaa', 'shall I go on?'),
+  ], [false, true, false, true, false]);
 });
 
 test('an answer is linked to the message it answers', async () => {

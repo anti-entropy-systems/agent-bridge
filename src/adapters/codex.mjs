@@ -15,7 +15,7 @@ import { cleanEnv } from '../client.mjs';
 import { BridgeError, GROUP, HUMAN, NeedsUser, noticeOf } from '../core.mjs';
 import { follow } from './codex-record.mjs';
 import { CODEX_HOME, Rpc, ensureServer, findCodex, isCurrent, isServing, portOf } from './codex-server.mjs';
-import { windowArgs } from './codex-window.mjs';
+import { permitMessages, windowArgs } from './codex-window.mjs';
 import { endProgram, isRunning } from '../end-program.mjs';
 import { checkArgs, checkMode, modeFrom } from '../launch-options.mjs';
 import { openTerminal } from '../terminal.mjs';
@@ -685,7 +685,8 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
       // Larger models want to hear it from their user when just any session gives them work. The one that started this session does so for the user.
       const boss = store.parentOf(session.id, 'dispatched');
       const who = boss && core.current(store.session(boss)).id === sender.id ? 'boss' : sender.agent === 'codex' ? 'codex' : 'other';
-      const from = say(`from ${who}${name ? ' named' : ''}`, { agent: AGENT_NAMES[sender.agent], name });
+      const plainly = say(`from ${who}${name ? ' named' : ''}`, { agent: AGENT_NAMES[sender.agent], name });
+      const from = who === 'boss' || core.isAnswer(message) ? plainly : say('from colleague', { from: plainly });
       const source = sourceOf(sender);
       const text = sender.agent === HUMAN || sender.agent === GROUP ? message.body : say('text of session', { from, text: message.body });
       if (await isPlain(session)) {
@@ -734,7 +735,9 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
       } else {
         // One that comes too late has nobody any more who knows of it.
         const late = (result) => rpc.call('thread/delete', { threadId: result.thread.id }).catch((error) => log('warn', `could not remove ${result.thread.id}`, error));
-        ({ thread } = await rpc.call('thread/start', { cwd, model, sandbox: permissionMode, config: effort && { model_reasoning_effort: effort }, threadSource: 'agent_bridge' }, { timeout: 100_000, late }));
+        const params = { cwd, model, sandbox: permissionMode, config: effort && { model_reasoning_effort: effort }, threadSource: 'agent_bridge' };
+        if (config.codex?.mayMessage !== false) permitMessages(params, usual.developer_instructions);
+        ({ thread } = await rpc.call('thread/start', params, { timeout: 100_000, late }));
         note(thread); // its first message must not have to wait for the notice of it
       }
       if (name) await rpc.call('thread/name/set', { threadId: thread.id, name });

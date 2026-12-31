@@ -5,9 +5,10 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { Rpc, ensureServer, findCodex, serverToken } from '../src/adapters/codex-server.mjs';
-import { settingsIn, startRelay, useEnvironment, windowArgs } from '../src/adapters/codex-window.mjs';
+import { permitMessages, settingsIn, startRelay, useEnvironment, windowArgs } from '../src/adapters/codex-window.mjs';
 import { call } from '../src/client.mjs';
 import { lacksElevation, loadConfig, logger } from '../src/config.mjs';
+import { languageOf, speak } from '../src/text.mjs';
 
 const TOKEN = 'AGENT_BRIDGE_CODEX_TOKEN';
 /** The bridge passes this when it opens a window itself, to recognise the session that appears. */
@@ -24,13 +25,17 @@ async function share() {
   if (plan.because) throw new Error(plan.because);
 
   const config = loadConfig();
+  speak(languageOf(config));
   if (lacksElevation(config)) throw new Error('this terminal has no administrator rights');
   await ensureServer(config);
   const rpc = await Rpc.open(config);
   let policy;
+  let instructions;
   try {
     // Codex lists every setting there is, with null for those the user has not made.
-    policy = Object.values((await rpc.call('config/read', { cwd })).config.shell_environment_policy ?? {}).some((value) => value !== null);
+    const { config: usual } = await rpc.call('config/read', { cwd });
+    policy = Object.values(usual.shell_environment_policy ?? {}).some((value) => value !== null);
+    instructions = usual.developer_instructions;
   } finally { rpc.close(); }
   if (policy) process.stderr.write('agent-bridge: config.toml sets shell_environment_policy, so commands get the shared server\'s environment, not this terminal\'s\n');
 
@@ -43,6 +48,7 @@ async function share() {
     edit(request) {
       if (!request.params.ephemeral) request.params.config = { ...request.params.config, ...settings };
       if (!policy) useEnvironment(request, env);
+      if (config.codex?.mayMessage !== false) permitMessages(request.params, instructions);
       if (tag && request.method === 'thread/start' && !request.params.ephemeral) { request.params.threadSource = tag; tag = null; }
     },
     // The bridge learns here which window a session is in, and what the user calls it.
@@ -59,7 +65,7 @@ async function share() {
 }
 
 const final = await share().catch((error) => {
-  process.stderr.write(`agent-bridge: opening plain Codex, which other sessions cannot message (${error.message})\n`);
+  process.stderr.write(`agent-bridge: opening plain Codex, which gets messages only between its turns (${error.message})\n`);
   return args;
 });
 

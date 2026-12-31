@@ -49,7 +49,9 @@ try {
     return mine.length && give(boss, `Send one more message to each of the sessions you started, word for word:\n${mine.map((c) => `- to "${c.child.id}" (${c.name}): ${task(c.more, !c.byTool)}`).join('\n')}\nThen end your turn. Their answers come by themselves. Never reply to those; they need nothing from you.`);
   }));
   await until(() => cells.every((c) => answered(c, c.more)), 50_000);
-  await sleep(5000);
+  // Codex takes a while to begin a turn, and a plain window waits for the one before to end.
+  await until(() => cells.every((c) => c.boss.tag === 'u' || !answered(c, c.more) || incoming(c.boss.id, joined(c.more)).length), 20_000);
+  await sleep(3000);
 
   const all = messagesSince(at);
   for (const c of cells) {

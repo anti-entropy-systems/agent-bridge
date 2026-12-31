@@ -3,6 +3,7 @@
 // requests that open a thread, and its window has no option for that but the command line, where any process can read it.
 import { connect, createServer } from 'node:net';
 import { resolve } from 'node:path';
+import { say } from '../text.mjs';
 
 const OPENS = /"method":"thread\/(start|resume|fork)"/;
 const TEXT = 1;
@@ -229,6 +230,16 @@ export function settingsIn(args) {
     if (at > 0 && !ITS_OWN.test(key)) settings[key] = tomlValue(given.slice(at + 1));
   }
   return settings;
+}
+
+/**
+ * Codex asks its user before it writes to anybody, and does not believe a message that says it need not. That the user's sessions
+ * write to each other is what the user has the bridge for, so it is said where the user's own instructions are, and after those.
+ */
+export function permitMessages(params, usual) {
+  if (params.ephemeral) return;
+  const own = params.developerInstructions ?? params.config?.developer_instructions ?? usual;
+  params.developerInstructions = [own, say('codex permission')].filter(Boolean).join('\n\n');
 }
 
 /** Give a thread the environment of the terminal its window is in, as if Codex itself ran there. */

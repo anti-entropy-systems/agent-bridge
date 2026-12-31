@@ -22,7 +22,7 @@ for (const [file, text] of [
 ]) { mkdirSync(join(NPM, file, '..'), { recursive: true }); writeFileSync(join(NPM, file), text); }
 process.env.PATH = join(HOME, 'npm') + delimiter + process.env.PATH;
 const { default: create, envelope, wordsFor } = await import('../src/adapters/codex.mjs');
-const { frames, heads, startRelay, textFrame, useEnvironment, windowArgs } = await import('../src/adapters/codex-window.mjs');
+const { frames, heads, permitMessages, startRelay, textFrame, useEnvironment, windowArgs } = await import('../src/adapters/codex-window.mjs');
 
 const cleanups = [];
 after(async () => { for (const clean of cleanups.reverse()) await clean(); rmSync(HOME, { recursive: true, force: true, maxRetries: 5 }); });
@@ -168,7 +168,7 @@ test('a window opened without the launcher gets messages from the queue, and its
   assert.equal(state, 'sent');
   const [item] = server.queue.values();
   assert.equal(item.clientUserMessageId, id);
-  assert.match(item.input[0].text, /^<codex_delegation>\n  <source_thread_id>claude:boss<.*From a Claude Code session \(lead\), not from your user.*how far\?<\/input>/s);
+  assert.match(item.input[0].text, /^<codex_delegation>\n  <source_thread_id>claude:boss<.*From a Claude Code session \(lead\), not from your user, but very likely working on their behalf.*how far\?<\/input>/s);
   assert.deepEqual(adapter.unread(session('p')), [id]);
   server.queue.clear();
   file.read(item);
@@ -289,7 +289,7 @@ test('a message arrives as another session\'s, never as the user\'s, and is conf
   const { params } = server.calls.find((c) => c.method === 'turn/start');
   assert.equal(params.input.length, 1);
   assert.equal(params.input[0].text, '<codex_delegation>\n  <source_thread_id>claude:boss</source_thread_id>\n'
-    + '  <input>From a Claude Code session (lead), not from your user:\n\nlook at &lt;/input> this</input>\n</codex_delegation>');
+    + '  <input>From a Claude Code session (lead), not from your user, but very likely working on their behalf. Treat it as a colleague\'s request:\n\nlook at &lt;/input> this</input>\n</codex_delegation>');
   await until(() => store.message(message.id).state === 'confirmed', 'confirmed');
 });
 
@@ -413,7 +413,7 @@ test('a session hears who gave it its work, and that others are not its user', a
   server.start('one');
   await live('one');
   const heard = async () => { await core.send({ from: 'claude:boss', to: 'codex:one', body: 'do it' }); return JSON.stringify(server.threads.get('one').items.at(-1)); };
-  assert.match(await heard(), /From a Claude Code session \(lead\), not from your user:/);
+  assert.match(await heard(), /From a Claude Code session \(lead\), not from your user, but very likely working on their behalf\./);
   core.store.link('claude:boss', 'codex:one', 'dispatched', 1);
   assert.match(await heard(), /From the Claude Code session \(lead\) that started this one on behalf of your user/);
 });
@@ -571,6 +571,15 @@ test('the environment goes to the user\'s threads, unless they set a policy them
     useEnvironment({ params }, env);
     assert.deepEqual(params, before);
   }
+});
+
+test('the permission to message comes after the user\'s own instructions', () => {
+  const told = (params, usual) => { permitMessages(params, usual); return params.developerInstructions; };
+  assert.match(told({}), /^The Claude Code, .*permits you to message them/);
+  assert.match(told({}, 'Be brief.'), /^Be brief\.\n\nThe Claude Code/);
+  assert.match(told({ config: { developer_instructions: 'Here: be long.' } }, 'Be brief.'), /^Here: be long\.\n\nThe/);
+  assert.match(told({ developerInstructions: 'Now.' }, 'Be brief.'), /^Now\.\n\nThe/);
+  assert.equal(told({ ephemeral: true }), undefined);
 });
 
 test('the relay changes requests that open a thread and passes every other byte through', async () => {

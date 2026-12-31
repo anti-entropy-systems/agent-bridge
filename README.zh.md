@@ -95,12 +95,14 @@ agent-bridge dispatch codex "审一下最近一次提交" --wait 600 -- --search
 | `language` | `AGENT_BRIDGE_LANG` | `en` 或 `zh`，用于 bridge 对 agent 说的话和命令行，默认跟随系统。仪表盘有自己的切换按钮 |
 | `loopGuard` | `AGENT_BRIDGE_THREAD_MAX_MSGS`、`AGENT_BRIDGE_THREAD_WINDOW_SEC` | 什么时候暂停一对会话，默认 `{ "messages": 12, "seconds": 120 }` |
 | `embedOrigins` | | 哪些页面可以[用 iframe 嵌入仪表盘](docs/http-api.md#the-dashboard-in-a-page-of-yours)，默认没有 |
+| `codex` | | `{ "mayMessage": false }` 收回下面说的授权 |
 | `port` | `AGENT_BRIDGE_PORT` | 47788 |
 | | `AGENT_BRIDGE_HOME` | 消息、设置和日志的位置，代替 `~/.agent-bridge` |
 
 ## 已知限制
 
 - **Codex**：没经过启动器打开的窗口（包括编辑器打开的，以及用 `--add-dir` 或 `--worktree` 打开的）通过 Codex 自己的队列收消息：等当前 turn 结束后约十秒内送达，标明来自另一个会话，但位置是用户输入的位置。窗口里说过第一句话之后才会列出来。bridge 不能中断或关闭它，也不能换它的模型。在这种窗口里按过 Esc 之后，Codex 要等窗口里有新输入才继续取消息，一分钟后会告诉发送者。Codex 里的 MCP 工具用的是共享 Codex 服务的环境变量，不是你终端的。
+- **Codex 发消息的授权。** Codex 要求模型先问过用户再给别人发消息，较大的模型会把你的其他会话也算作别人。经启动器打开或由 bridge 派出的会话，开发者指令末尾会加上两句话（在你自己的指令之后）：这些会话都是你的，你允许它们互相发消息。没经过启动器的窗口没有这两句话，别的会话请它发消息时，它可能会先问你。
 - **Claude Code**：用 `--safe-mode` 打开的窗口能收发消息，但没有 dispatch 等工具。你自己开的会话，只能在它的窗口里中断或换模型。
 - **Claude Code** 会给所有外来消息加上「来自另一个会话」的说明，你从仪表盘发的也一样：它会照做（小模型偶尔会拒绝），但不会当成你对某个待批准操作的同意。
 - **Antigravity**：App 要开着。每个给它发过消息的会话，会在相关项目里留一个已归档的会话当地址，那个会话结束 7 天后自动删除。和 App 的配合只在 Windows 上测试过。

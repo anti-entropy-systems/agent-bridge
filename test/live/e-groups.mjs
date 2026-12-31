@@ -125,9 +125,10 @@ async function refused() {
     ask(s.xd.id, `Create a group chat named ${c.name}. If that is refused, do not try another name: reply with REFUSED and the reason.`, 40).then((said) => { const r = called(s.xd, 'create', c.name); row(G, 'Codex 建一个重名的群：被拒，并告诉它怎么办', /已经存在|exists already/.test(r?.output), `${line(r?.output)}; it says: ${line(said)}`); }),
   ]);
   const { id: closed } = await user('close', c.id);
-  const late = await ask(s.cd.id, `Send the text "LATE-${run}" to the group chat with the id ${closed}. If that is refused, do not try another way: reply with REFUSED and the reason.`, 40);
-  const answer = results(s.cd.id).find((r) => r.input.includes(`LATE-${run}`));
-  row(G, 'Claude 往已关闭的群里写：被拒并说明', /已经关闭|has been closed/.test(answer?.output), `${answer?.names.join('+')}: ${line(answer?.output)}; it says: ${line(late)}`);
+  // Typed in its window: Claude Code marks what comes from outside as not from its user, and a small model may not want to write to many for that.
+  await type(s.cw.pid, `Send the text "LATE-${run}" to the group chat with the id ${closed}. If that is refused, do not try another way: say REFUSED and the reason.\r`);
+  const answer = await until(() => results(s.cw.id).find((r) => r.input.includes(`LATE-${run}`)), 40_000);
+  row(G, 'Claude 往已关闭的群里写：被拒并说明', /已经关闭|has been closed/.test(answer?.output), `${answer?.names.join('+')}: ${line(answer?.output)}`);
   for (const g of [a, b]) if (sessionOf(g.id).status === 'live') await user('close', g.id);
 }
 const sessionOfGroup = (g) => query('SELECT * FROM sessions WHERE id = ?', g.id)[0];

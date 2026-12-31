@@ -95,12 +95,14 @@ prints the answer alone, or exits with 2 if none came in time. What follows `--`
 | `language` | `AGENT_BRIDGE_LANG` | `en` or `zh`, for what the bridge says to agents and on the command line. By default the language of the system. The dashboard has its own switch |
 | `loopGuard` | `AGENT_BRIDGE_THREAD_MAX_MSGS`, `AGENT_BRIDGE_THREAD_WINDOW_SEC` | When a pair is paused, by default `{ "messages": 12, "seconds": 120 }` |
 | `embedOrigins` | | Pages that may [show the dashboard in a frame](docs/http-api.md#the-dashboard-in-a-page-of-yours), by default none |
+| `codex` | | `{ "mayMessage": false }` takes back the permission below |
 | `port` | `AGENT_BRIDGE_PORT` | 47788 |
 | | `AGENT_BRIDGE_HOME` | Where messages, settings and logs are, instead of `~/.agent-bridge` |
 
 ## Limits
 
 - **Codex**: a window opened without the launcher (also by an editor, or with `--add-dir` or `--worktree`) gets its messages through Codex's own queue: when its current turn is over, within about ten seconds, marked as from another session but in the place of a prompt. It is listed once something has been said in it. The bridge cannot interrupt or close it, or change its model. After Esc in such a window, Codex keeps its queue until something is typed there; the sender is told after a minute. MCP tools in Codex see the environment of the shared Codex server, not of your terminal.
+- **Permission for Codex to send messages.** Codex has its models ask the user before they write to other people, and larger models count your other sessions as such. Sessions opened by the launcher or dispatched by the bridge get two sentences at the end of their developer instructions, after your own: that all these sessions are yours, and that you permit them to message each other. A window opened without the launcher does not have them, and may ask you first when another session wants it to send something.
 - **Claude Code**: `--safe-mode` windows send and receive, but have no `dispatch` and other tools. Only the window itself can interrupt a session you opened or change its model.
 - **Claude Code** tells the model that every message from outside comes "from another session", including yours from the dashboard. It acts on them (small models sometimes refuse), but does not take them as your approval of something that waits for it.
 - **Antigravity**: the App has to be running. Each session that writes to it keeps an archived conversation in the project concerned, as its address; it is deleted 7 days after that session ends. With the App, the bridge has been tested on Windows only.

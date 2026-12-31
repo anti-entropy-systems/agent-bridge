@@ -216,7 +216,7 @@ export class Store {
 
   /** The messages `from` one session `to` another without an answer, latest first. An answer to one covers those before it, not those after it. */
   unanswered(from, to) {
-    return this.sql(`SELECT * FROM messages q WHERE q.sender = ?1 AND q.recipient = ?2 AND NOT EXISTS (
+    return this.sql(`SELECT * FROM messages q WHERE q.sender = ?1 AND q.recipient = ?2 AND q.passed_on = 0 AND NOT EXISTS (
       SELECT 1 FROM messages m LEFT JOIN messages a ON a.id = m.reply_to
       WHERE m.sender = ?2 AND m.recipient = ?1 AND m.seq > q.seq AND (a.seq IS NULL OR a.seq >= q.seq)) ORDER BY q.seq DESC LIMIT 50`).all(from, to).map(toMessage);
   }
