@@ -6,17 +6,19 @@ import { once } from 'node:events';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { connect, createServer } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { after, test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { Core } from '../src/core.mjs';
+import { BridgeError, Core, NeedsUser } from '../src/core.mjs';
 import { Store } from '../src/store.mjs';
 
 const live = process.env.AGENT_BRIDGE_LIVE === '1';
 const dir = live ? process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude') : mkdtempSync(join(tmpdir(), 'bridge-claude-'));
 const home = mkdtempSync(join(tmpdir(), 'bridge-home-'));
 const SESSIONS = join(dir, 'sessions');
-if (!live) { process.env.CLAUDE_CONFIG_DIR = dir; mkdirSync(SESSIONS, { recursive: true }); }
+// Without this the bridge would also serve the real ~/.claude.
+process.env.AGENT_BRIDGE_CLAUDE_DIRS = dir;
+if (!live) mkdirSync(SESSIONS, { recursive: true });
 const { default: create } = await import('../src/adapters/claude.mjs');
 
 const cleanups = [];
@@ -32,11 +34,11 @@ const until = async (what, probe, timeout = 5000) => {
   throw new Error(`timed out waiting for ${what}`);
 };
 const WINDOWS = process.platform === 'win32';
-const keyOf = (pid, pipe) => join(SESSIONS, `${pid}.${createHash('sha256').update(WINDOWS ? pipe.toLowerCase() : pipe).digest('hex')}.key`);
+const keyOf = (pid, pipe, sessions = SESSIONS) => join(sessions, `${pid}.${createHash('sha256').update(WINDOWS ? pipe.toLowerCase() : pipe).digest('hex')}.key`);
 // Short, because the path of a Unix socket has to be.
 const sockets = WINDOWS ? null : mkdtempSync('/tmp/bridge-');
 const newSocket = () => (WINDOWS ? `\\\\.\\pipe\\LOCAL\\cc-msg-${randomBytes(16).toString('hex')}` : join(sockets, `${randomBytes(4).toString('hex')}.sock`));
-const entries = () => readdirSync(SESSIONS).filter((f) => f.endsWith('.json')).map((f) => JSON.parse(readFileSync(join(SESSIONS, f), 'utf8')));
+const entries = (sessions = SESSIONS) => readdirSync(sessions).filter((f) => f.endsWith('.json')).map((f) => JSON.parse(readFileSync(join(sessions, f), 'utf8')));
 const avatars = () => entries().filter((e) => e.entrypoint === 'agent-bridge');
 
 const send = (pipe, token, ...frames) => new Promise((resolve, reject) => {
@@ -45,7 +47,7 @@ const send = (pipe, token, ...frames) => new Promise((resolve, reject) => {
 });
 
 let nextPid = 5_000_001;
-async function fakeClaude({ name = 'worker', status = 'idle', cwd = 'C:\\work' } = {}) {
+async function fakeClaude({ name = 'worker', status = 'idle', cwd = 'C:\\work', sessions = SESSIONS } = {}) {
   const pid = nextPid++;
   const pipe = newSocket();
   const token = randomBytes(16).toString('hex');
@@ -63,7 +65,7 @@ async function fakeClaude({ name = 'worker', status = 'idle', cwd = 'C:\\work' }
   const self = {
     pid, pipe, token, frames, sessionId: randomUUID(), transcript: join(dir, `${pid}.jsonl`),
     write(extra = {}) {
-      writeFileSync(join(SESSIONS, `${pid}.json`), JSON.stringify({
+      writeFileSync(join(sessions, `${pid}.json`), JSON.stringify({
         pid, sessionId: self.sessionId, cwd, name, status, version: '2.1.358', peerProtocol: 1, kind: 'interactive', entrypoint: 'cli', messagingSocketPath: pipe, ...extra,
       }));
     },
@@ -73,9 +75,9 @@ async function fakeClaude({ name = 'worker', status = 'idle', cwd = 'C:\\work' }
     }),
     reply: (avatar, body, id = randomUUID()) => send(avatar.messagingSocketPath, JSON.parse(readFileSync(keyOf(avatar.pid, avatar.messagingSocketPath), 'utf8')).peerToken,
       { msgV: 1, msg_id: id, type: 'user', from: `uds:${pipe}`, message: { role: 'user', content: `<cross-session-message from="uds:${pipe}" from-name="${name}" from-mode="bypass">\n${body}\n</cross-session-message>` } }),
-    close: async () => { server.close(); rmSync(join(SESSIONS, `${pid}.json`), { force: true }); rmSync(keyOf(pid, pipe), { force: true }); },
+    close: async () => { server.close(); rmSync(join(sessions, `${pid}.json`), { force: true }); rmSync(keyOf(pid, pipe, sessions), { force: true }); },
   };
-  writeFileSync(keyOf(pid, pipe), JSON.stringify({ peerToken: token, procStartFt: '1', pidDomain: 'win32:test' }));
+  writeFileSync(keyOf(pid, pipe, sessions), JSON.stringify({ peerToken: token, procStartFt: '1', pidDomain: 'win32:test' }));
   self.write();
   cleanups.push(self.close);
   return self;
@@ -340,6 +342,84 @@ test('the permission mode of a session follows its hooks', { skip: live }, async
   assert.equal(mode(), 'plan');
   await claude.hook(adapter, 'PreToolUse', { permission_mode: 'acceptEdits' });
   assert.equal(mode(), 'acceptEdits');
+  await stop();
+});
+
+test('sessions of several accounts see each other, and avatars show in every account', { skip: live }, async () => {
+  const other = join(dir, 'second-account');
+  const theirs = join(other, 'sessions');
+  mkdirSync(theirs, { recursive: true });
+  process.env.AGENT_BRIDGE_CLAUDE_DIRS = [dir, other].join(delimiter);
+  try {
+    const { core, store, stop, addCodex } = await bridge();
+    const [mine, yours] = [await fakeClaude({ name: 'mine' }), await fakeClaude({ name: 'yours', sessions: theirs })];
+    await until('both registered', () => [mine, yours].every((c) => store.session(`claude:${c.sessionId}`)?.status === 'live'), 8000);
+    const shown = (sessions, claude) => entries(sessions).find((e) => e.pid === claude.pid);
+    await until('the exchange', () => shown(SESSIONS, yours) && shown(theirs, mine));
+    assert.deepEqual([shown(theirs, mine).name, shown(theirs, mine).entrypoint, shown(theirs, mine).messagingSocketPath], ['mine', 'agent-bridge', mine.pipe]);
+    assert.equal(JSON.parse(readFileSync(keyOf(mine.pid, mine.pipe, theirs), 'utf8')).peerToken, mine.token);
+    assert.equal(shown(SESSIONS, mine).entrypoint, 'cli', 'its own entry stays as Claude wrote it');
+    assert.equal(store.session(`claude:${yours.sessionId}`).meta.folder, other);
+    mine.write({ name: 'renamed' });
+    await until('the new name', () => shown(theirs, mine)?.name === 'renamed');
+
+    const { session, avatar } = await addCodex();
+    assert.ok(entries(theirs).some((e) => e.pid === avatar.pid));
+    await core.send({ from: session.id, to: `claude:${yours.sessionId}`, body: 'across' });
+    await until('delivery', () => yours.frames.some((f) => f.message?.content.includes('across')));
+
+    await mine.close();
+    await until('its removal', () => !shown(theirs, mine) && !existsSync(keyOf(mine.pid, mine.pipe, theirs)));
+    await stop();
+    assert.deepEqual([entries(theirs).map((e) => e.name), entries().filter((e) => e.pid === yours.pid)], [['yours'], []]);
+    await yours.close();
+  } finally { process.env.AGENT_BRIDGE_CLAUDE_DIRS = dir; }
+});
+
+test('what a crashed bridge showed to other accounts is taken back at the next start', { skip: live }, async () => {
+  const claude = await fakeClaude({ name: 'elsewhere' });
+  claude.write({ entrypoint: 'agent-bridge' });
+  const store = new Store(':memory:');
+  store.kv('claude').set('mirrors', [{ folder: dir, pid: claude.pid, pipe: claude.pipe }]);
+  const { stop } = await bridge({ store });
+  assert.deepEqual([entries().some((e) => e.pid === claude.pid), existsSync(keyOf(claude.pid, claude.pipe))], [false, false]);
+  await claude.close(); await stop();
+});
+
+test('a session is named after AGENT_BRIDGE_PEER, and its account folder is found through its hooks', { skip: live }, async () => {
+  const { core, adapter, store, stop } = await bridge();
+  const given = [];
+  const upsert = core.upsertSession.bind(core);
+  core.upsertSession = (session) => { given.push(session); return upsert(session); };
+  const late = join(dir, 'late-account');
+  mkdirSync(join(late, 'sessions'), { recursive: true });
+  const claude = await fakeClaude({ sessions: join(late, 'sessions') });
+  await claude.hook(adapter, 'SessionStart', { source: 'startup' }, { AGENT_BRIDGE_PEER: 'reviewer', CLAUDE_CONFIG_DIR: late });
+  assert.equal(given.at(-1).alias, 'reviewer');
+  const session = store.session(`claude:${claude.sessionId}`);
+  assert.deepEqual([session.meta.folder, (await adapter.check(session)).activity], [late, 'idle']);
+  await claude.close(); await stop();
+});
+
+test('launch refuses what it cannot do before anything starts, and windows keep their engine', { skip: live }, async () => {
+  const { adapter, store, stop } = await bridge();
+  const asker = { agent: 'claude', meta: { permissionMode: 'acceptEdits' } };
+  const launch = (options) => adapter.launch({ cwd: dir, visible: false, parent: asker, ...options });
+  for (const [options, message] of [
+    [{ permissionMode: 'danger-full-access' }, /has no permission mode "danger-full-access"\. It has: .*bypassPermissions/],
+    [{ permissionMode: 'bypassPermissions' }, /more without asking than this one may \(acceptEdits\)/],
+    [{ effort: 'enormous' }, /no effort "enormous"/],
+    [{ args: ['--permission-mode=plan'] }, /--permission-mode cannot be given in args/],
+    [{ args: 'x' }, /list of strings/],
+    [{ cwd: join(dir, 'nowhere') }, /there is no folder/],
+  ]) await assert.rejects(launch(options), (error) => error instanceof BridgeError && message.test(error.message));
+
+  const claude = await fakeClaude();
+  await claude.hook(adapter, 'SessionStart', { source: 'startup' });
+  const session = store.session(`claude:${claude.sessionId}`);
+  await assert.rejects(adapter.setEngine(session, { effort: 'high' }), NeedsUser);
+  await claude.close();
+  await assert.rejects(adapter.close(session), NeedsUser);
   await stop();
 });
 

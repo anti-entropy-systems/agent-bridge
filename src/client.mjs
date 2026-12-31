@@ -6,8 +6,8 @@ import { lacksElevation, loadConfig, loadToken } from './config.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
-/** Variables that would make the daemon, and every agent it later launches, look like a child of this session. */
-const INHERITED = /^(CLAUDE|CODEX_THREAD|CODEX_SANDBOX|ANTIGRAVITY)/i;
+/** Variables that would make the daemon, and every agent it later launches, look like a child of this session or take its name. */
+const INHERITED = /^(CLAUDE|CODEX_THREAD|CODEX_SANDBOX|ANTIGRAVITY|AGENT_BRIDGE_PEER)/i;
 
 export const cleanEnv = (env = process.env) =>
   Object.fromEntries(Object.entries(env).filter(([key]) => !INHERITED.test(key) || key === 'CLAUDE_CONFIG_DIR'));
@@ -20,6 +20,7 @@ async function request(config, method, path, body, timeout) {
     signal: AbortSignal.timeout(timeout),
   });
   const data = await res.json();
+  if (res.status === 401) throw Object.assign(new Error(`port ${config.port} belongs to another bridge, such as one of another user. Set a different one as {"port":…} in ${join(config.home, 'config.json')}`), { status: 401 });
   if (!res.ok) throw Object.assign(new Error(data.error ?? `HTTP ${res.status}`), { status: res.status });
   return data;
 }

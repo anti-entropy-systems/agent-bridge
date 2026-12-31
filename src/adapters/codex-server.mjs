@@ -8,19 +8,22 @@ import {
 } from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
-import { basename, delimiter, dirname, join } from 'node:path';
+import { basename, delimiter, dirname, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { cleanEnv } from '../client.mjs';
 import { lacksElevation } from '../config.mjs';
 
+const WINDOWS = process.platform === 'win32';
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 
 export const CODEX_HOME = process.env.CODEX_HOME ?? join(homedir(), '.codex');
+const real = (path) => { try { return realpathSync.native(path); } catch { return resolve(path); } };
+/** Codex names its home by its real path, which need not be how the user spells it. */
+export const sameFile = (a, b) => (WINDOWS ? real(a).toLowerCase() === real(b).toLowerCase() : real(a) === real(b));
 export const portOf = (config) => config.codex?.port ?? config.port + 1;
 const dirOf = (config) => join(config.home, 'codex');
 
-const WINDOWS = process.platform === 'win32';
 const NPM = join('node_modules', '@openai', 'codex', 'bin', 'codex.js');
 /** In every launcher that src/install.mjs writes, to tell them from Codex itself. */
 export const LAUNCHER_MARK = 'agent-bridge launcher';

@@ -3,9 +3,8 @@
 // New, resumed and forked windows open on the shared Codex server, where other sessions can reach them. Everything else,
 // and every window when that server is not to be had, goes to Codex unchanged.
 import { spawn } from 'node:child_process';
-import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { CODEX_HOME, Rpc, ensureServer, findCodex, serverToken } from '../src/adapters/codex-server.mjs';
+import { CODEX_HOME, Rpc, ensureServer, findCodex, sameFile, serverToken } from '../src/adapters/codex-server.mjs';
 import { startRelay, useEnvironment, windowArgs } from '../src/adapters/codex-window.mjs';
 import { call } from '../src/client.mjs';
 import { lacksElevation, loadConfig, logger } from '../src/config.mjs';
@@ -30,7 +29,7 @@ async function share() {
   const rpc = await Rpc.open(config);
   let policy;
   try {
-    if (resolve(rpc.codexHome).toLowerCase() !== resolve(CODEX_HOME).toLowerCase()) throw new Error(`the shared server uses ${rpc.codexHome}`);
+    if (!sameFile(rpc.codexHome, CODEX_HOME)) throw new Error(`the shared server uses ${rpc.codexHome}`);
     policy = (await rpc.call('config/read', { cwd })).config.shell_environment_policy;
   } finally { rpc.close(); }
   if (policy) process.stderr.write('agent-bridge: config.toml sets shell_environment_policy, so commands get the shared server\'s environment, not this terminal\'s\n');
@@ -43,6 +42,12 @@ async function share() {
     edit(request) {
       if (!policy) useEnvironment(request, env);
       if (tag && request.method === 'thread/start' && !request.params.ephemeral) { request.params.threadSource = tag; tag = null; }
+    },
+    // The bridge learns here which window a session is in, and what the user calls it.
+    opened(threadId) {
+      const { AGENT_BRIDGE_PEER } = process.env;
+      call('POST', '/hook', { agent: 'codex', event: 'window', payload: { threadId, pid: process.pid }, env: { AGENT_BRIDGE_PEER } })
+        .catch((error) => logger('codex-window')('warn', `could not report the window of ${threadId}`, error));
     },
   });
   process.env[TOKEN] = serverToken(config).token;

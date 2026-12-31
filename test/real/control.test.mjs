@@ -1,0 +1,110 @@
+// What the bridge does to sessions it started, with the real Claude Code and Codex. The bridge runs in this process, so that
+// the adapters can be called directly. See agents.test.mjs for what else is needed.
+import assert from 'node:assert/strict';
+import { after, before, test } from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { answer, at, cleanUp, endLeads, heard, lead, order, PORT, requests, until } from './setup.mjs';
+
+const { loadConfig, loadToken, logger } = await import('../../src/config.mjs');
+const { BridgeError, Core, NeedsUser } = await import('../../src/core.mjs');
+const { createHttp } = await import('../../src/daemon.mjs');
+const { Store } = await import('../../src/store.mjs');
+
+const log = logger('daemon');
+const store = new Store(':memory:');
+const core = new Core({ store, log });
+const adapters = {};
+const http = createHttp({ core, token: loadToken(), log, version: 'test' });
+let boss;
+
+before(async () => {
+  const config = loadConfig();
+  for (const agent of ['claude', 'codex']) {
+    const { default: create } = await import(`../../src/adapters/${agent}.mjs`);
+    adapters[agent] = create({ core, config, kv: store.kv(agent), log: (level, text, error) => log(level, `${agent}: ${text}`, error) });
+    core.register(adapters[agent]);
+  }
+  await new Promise((resolve) => { http.listen(PORT, '127.0.0.1', resolve); });
+  await core.start();
+  const claude = lead('boss', { env: { AGENT_BRIDGE_PEER: 'the-boss' }, options: ['--permission-mode', 'acceptEdits'] });
+  await claude.say('');
+  boss = await until('the boss', () => store.live().find((s) => s.name === 'boss' && s.meta.permissionMode));
+});
+after(async () => { await endLeads(); await core.stop(); http.close(); http.closeAllConnections(); await cleanUp(); });
+
+const live = (session) => store.session(session.id).status === 'live';
+/** What core.dispatch does, with everything an adapter takes. */
+async function launch(agent, options) {
+  const parent = store.session(boss.id);
+  const launched = await adapters[agent].launch({ cwd: at('other'), parent, ...options });
+  return core.upsertSession({ agent, name: options.name, cwd: at('other'), ...launched, parent: { id: parent.id, kind: 'dispatched' } });
+}
+/** Give it something to say, and look at the request that makes it say it. */
+async function turn(session, word) {
+  await core.send({ from: boss.id, to: session.id, body: `[[say ${word}]]` });
+  return JSON.parse(await heard(session.agent, word)).body;
+}
+
+test('the permission mode of the asking session is known, and is the limit', async () => {
+  assert.equal(boss.meta.permissionMode, 'acceptEdits');
+  await assert.rejects(launch('claude', { visible: false, permissionMode: 'bypassPermissions' }), BridgeError);
+  await assert.rejects(launch('codex', { visible: false, permissionMode: 'danger-full-access' }), BridgeError);
+  await assert.rejects(launch('codex', { visible: false, args: ['--search'] }), BridgeError);
+});
+
+test('Claude without a window: options, a new engine, and closing it in the middle of a turn', async () => {
+  const session = await launch('claude', { visible: false, name: 'c1', permissionMode: 'plan', effort: 'low', args: ['--append-system-prompt', 'EXTRA-c1'] });
+  const first = await turn(session, 'ONE-c1');
+  assert.equal(first.output_config.effort, 'low');
+  assert.match(JSON.stringify(first.system), /EXTRA-c1/);
+  assert.match(JSON.stringify(first.messages), /[Pp]lan mode/);
+  await adapters.claude.setEngine(session, { model: 'claude-haiku-5-5', effort: 'high' });
+  const second = await turn(session, 'TWO-c1');
+  assert.deepEqual([second.model, second.output_config.effort], ['claude-haiku-5-5', 'high']);
+  await core.send({ from: boss.id, to: session.id, body: order('Bash', { command: 'sleep 60', timeout: 90_000 }) });
+  await sleep(500);
+  const before = Date.now();
+  await adapters.claude.close(session);
+  assert.ok(Date.now() - before < 5000);
+  await until('its end', () => !live(session));
+});
+
+test('Codex without a window: options, a new engine, and closing it for good', async () => {
+  const session = await launch('codex', { visible: false, name: 'x1', permissionMode: 'read-only', effort: 'low' });
+  const first = await turn(session, 'ONE-x1');
+  assert.equal(first.reasoning?.effort, 'low');
+  assert.match(JSON.stringify(first.input), /read-only/);
+  // It becomes known when the session uses the bridge, and is then the limit for what that session may ask for.
+  await core.send({ from: boss.id, to: session.id, body: order('mcp__codex_tui.dispatch', { agent: 'claude', prompt: 'x', cwd: at('nowhere') }) });
+  await until('its mode', () => store.session(session.id).meta.permissionMode === 'read-only');
+  await adapters.codex.setEngine(session, { model: 'mock-2', effort: 'high' });
+  const second = await turn(session, 'TWO-x1');
+  assert.deepEqual([second.model, second.reasoning?.effort], ['mock-2', 'high']);
+  await adapters.codex.close(session);
+  core.endSession(session.id, 'closed');
+  await sleep(1500);
+  assert.equal(live(session), false);
+  assert.equal((await core.send({ from: boss.id, to: session.id, body: '[[say THREE-x1]]' }).catch(() => ({ state: 'failed' }))).state, 'failed');
+});
+
+const visible = { skip: !process.env.AGENT_BRIDGE_VISIBLE && 'opens windows; set AGENT_BRIDGE_VISIBLE=1' };
+
+test('a Claude window: options, no new engine, and closing it', visible, async () => {
+  const session = await launch('claude', { visible: true, name: 'c2', permissionMode: 'plan', args: ['--append-system-prompt', 'EXTRA-c2'] });
+  assert.match(JSON.stringify((await turn(session, 'ONE-c2')).system), /EXTRA-c2/);
+  await assert.rejects(adapters.claude.setEngine(session, { effort: 'high' }), NeedsUser);
+  await adapters.claude.close(session);
+  assert.equal((await adapters.claude.check(session)).alive, false);
+});
+
+test('a Codex window: options, a new engine, and closing it', visible, async () => {
+  const session = await launch('codex', { visible: true, name: 'x2', permissionMode: 'read-only', args: ['-c', 'model_verbosity="low"'] });
+  const first = await turn(session, 'ONE-x2');
+  assert.match(JSON.stringify(first.input), /read-only/);
+  await until('its window', () => store.session(session.id).meta.window);
+  await adapters.codex.setEngine(session, { model: 'mock-2', effort: 'high' });
+  const second = await turn(session, 'TWO-x2');
+  assert.deepEqual([second.model, second.reasoning?.effort], ['mock-2', 'high']);
+  await adapters.codex.close(store.session(session.id));
+  await until('its end', () => !live(session));
+});

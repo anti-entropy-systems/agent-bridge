@@ -52,8 +52,7 @@ export function opener({ title, file, choice, platform = process.platform, env =
 }
 
 /** Resolves once the terminal has been asked to open; the command may take a little longer to run. */
-export async function openTerminal({ title, command, args, cwd, config }) {
-  const env = cleanEnv();
+export async function openTerminal({ title, command, args, cwd, config, env = cleanEnv() }) {
   if (process.platform === 'win32') {
     const line = ['-w', '0', 'new-tab', '--title', title, '-d', cwd, '--', command, ...args].map((arg) => arg.replaceAll(';', '\\;'));
     const options = { cwd, env, stdio: 'ignore', windowsHide: true };

@@ -32,6 +32,6 @@
   ],
   "scripts": {
     "test": "node --test \"test/*.test.mjs\"",
-    "test:real": "node --test test/real/agents.test.mjs"
+    "test:real": "node --test \"test/real/*.test.mjs\""
   }
 }

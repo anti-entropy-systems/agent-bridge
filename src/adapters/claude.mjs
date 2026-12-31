@@ -3,32 +3,36 @@
 // the .key files and the control frames were observed on 2.1.358 on Windows, Linux and macOS, so health() checks that they
 // still look the same.
 import { spawn } from 'node:child_process';
-import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { once } from 'node:events';
-import { closeSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, fstatSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { connect, createServer } from 'node:net';
-import { homedir, hostname } from 'node:os';
+import { hostname } from 'node:os';
 import { basename, join } from 'node:path';
+import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { cleanEnv } from '../client.mjs';
 import { BridgeError, NeedsUser } from '../core.mjs';
-import { openTerminal } from '../terminal.mjs';
 import { trustFolder } from './claude-trust.mjs';
+import { MARK, Registry, claudeFolders, claudeProgram, envFor, settingsFile } from './claude-registry.mjs';
+import { endProgram } from '../end-program.mjs';
+import { checkArgs, checkMode } from '../launch-options.mjs';
+import { openTerminal } from '../terminal.mjs';
 
-const CLAUDE = process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude');
-const SESSIONS = join(CLAUDE, 'sessions');
 const WINDOWS = process.platform === 'win32';
-/** `entrypoint` of the registry entries any bridge writes, so that no bridge takes an avatar for a Claude session. */
-const MARK = 'agent-bridge';
 const TICK = 1000;
 const HOOK_GRACE = 3;
 const MAX_CHARS = 900_000;
+const MODES = ['default', 'manual', 'plan', 'acceptEdits', 'auto', 'dontAsk', 'bypassPermissions'];
+/** Claude takes any other word without complaint, and ignores it. */
+const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+const RESERVED = /^(--(session-id|resume|continue|print|input-format|output-format|settings|permission-mode|(allow-)?dangerously-skip-permissions|model|effort|name)|-[rcpn])(=|$)/;
 const ENDED = 'it has ended; choose a live one from list_sessions, or dispatch a new one';
 
-const readJson = (file) => { try { return JSON.parse(readFileSync(file, 'utf8')); } catch { return null; } };
 const sizeOf = (file) => { try { return statSync(file).size; } catch { return 0; } };
-const entryOf = (pid) => readJson(join(SESSIONS, `${pid}.json`));
-const keyFile = (pid, pipe) => join(SESSIONS, `${pid}.${createHash('sha256').update(WINDOWS ? pipe.toLowerCase() : pipe).digest('hex')}.key`);
+
+/** Where a pid is valid. Claude sees sessions that do not say so too, and Linux builds it from ids that are better not guessed. */
+const PID_DOMAIN = WINDOWS ? `win32:${hostname().toLowerCase()}` : process.platform === 'darwin' ? 'darwin' : undefined;
 
 /** A new address for an avatar. On Unix the folder is what keeps other users out, and a socket's path may not exceed 103 bytes. */
 function newPipe(home) {
@@ -42,14 +46,7 @@ function newPipe(home) {
   return join(folder, name);
 }
 
-const registry = () => {
-  let files = [];
-  try { files = readdirSync(SESSIONS); } catch { /* Claude Code has never run here */ }
-  return files.filter((f) => /^\d+\.json$/.test(f)).map((f) => readJson(join(SESSIONS, f))).filter((e) => e && e.entrypoint !== MARK);
-};
-const entryAt = (pipe) => registry().find((e) => e.messagingSocketPath === pipe);
-
-const transcriptOf = ({ cwd, sessionId }) => cwd && join(CLAUDE, 'projects', cwd.replace(/[^a-zA-Z0-9]/g, '-'), `${sessionId}.jsonl`);
+const transcriptOf = ({ cwd, sessionId, folder }) => cwd && join(folder, 'projects', cwd.replace(/[^a-zA-Z0-9]/g, '-'), `${sessionId}.jsonl`);
 
 /** Whether something listens on a pipe; null when that cannot be told. */
 const isOpen = (pipe) => new Promise((resolve) => {
@@ -68,16 +65,16 @@ const wrap = (pipe, name, body) => `<cross-session-message from="uds:${pipe}" fr
   body.replaceAll('</cross-session-message', '<\\/cross-session-message')}\n</cross-session-message>`;
 const unwrap = (content) => /^<cross-session-message[^\n]*>\n([\s\S]*)\n<\/cross-session-message>$/.exec(content)?.[1] ?? content;
 
-/** Where a pid is valid. Claude sees sessions that do not say so too, and Linux builds it from ids that are better not guessed. */
-const PID_DOMAIN = WINDOWS ? `win32:${hostname().toLowerCase()}` : process.platform === 'darwin' ? 'darwin' : undefined;
-
 const avatarName = (s) => `${s.agent}: ${oneLine(s.name || `${s.cwd ? basename(s.cwd) : 'session'} ${s.nativeId.slice(0, 8)}`)}`;
 
 export default function create({ core, log, config, kv }) {
   const { store } = core;
+  const registry = new Registry(claudeFolders({ dirs: config.claude?.dirs }));
   const avatars = new Map(); // lineage -> Promise<avatar>
   const tokens = new Map(); // pipe -> the token Claude exports to its hooks; memory only
   const headless = new Map(); // native id -> child process
+  const answers = new Map(); // id of a request to a headless session -> resolve
+  let mirrored = new Map(); // where a session shows although it belongs to another account: folder and pid -> { folder, pid, pipe, text }
   const unread = new Map(); // message id -> where in the recipient's transcript to look for it
   const origins = new Map(); // message id -> the id Claude gave a message it sent to an avatar
   const idleWaits = new Map(); // subscription id -> resolve
@@ -86,7 +83,7 @@ export default function create({ core, log, config, kv }) {
   let timer;
 
   const sessionAt = (pipe) => {
-    const entry = entryAt(pipe);
+    const entry = registry.at(pipe);
     if (entry?.sessionId) return adopt(entry);
     return store.live().find((s) => s.agent === 'claude' && s.meta.pipe === pipe);
   };
@@ -99,12 +96,13 @@ export default function create({ core, log, config, kv }) {
     const known = store.session(`claude:${entry.sessionId}`);
     return core.upsertSession({
       agent: 'claude', nativeId: entry.sessionId, name: entry.name, cwd: entry.cwd, pid: entry.pid, activity: entry.status,
-      meta: { pipe: entry.messagingSocketPath, transcript: known?.meta.transcript ?? transcriptOf(entry) }, ...extra,
+      meta: { pipe: entry.messagingSocketPath, folder: known?.meta.folder ?? entry.folder, transcript: known?.meta.transcript ?? transcriptOf(entry) }, ...extra,
     });
   }
 
-  const tokenFor = ({ pid, meta: { pipe } }) => {
-    const token = readJson(keyFile(pid, pipe))?.peerToken ?? tokens.get(pipe);
+  const tokenFor = ({ meta: { pipe } }) => {
+    const entry = registry.at(pipe);
+    const token = (entry && registry.key(entry)?.peerToken) ?? tokens.get(pipe);
     if (!token) throw new Error('found no key for that session\'s inbox; its .key file is missing or has changed format');
     return token;
   };
@@ -136,7 +134,6 @@ export default function create({ core, log, config, kv }) {
     });
     avatar.holder = holder;
     kv.set(slot, { pipe: avatar.pipe, pid: holder.pid });
-    writeFileSync(keyFile(holder.pid, avatar.pipe), JSON.stringify({ peerToken: avatar.token, pidDomain: PID_DOMAIN }), { mode: 0o600 });
     showAvatar(avatar, session);
     return avatar;
   }
@@ -145,16 +142,36 @@ export default function create({ core, log, config, kv }) {
     if (avatar.closed) return;
     avatar.id = session.id;
     const { pid } = avatar.holder;
-    const file = join(SESSIONS, `${pid}.json`);
-    const text = JSON.stringify({
+    const entry = {
       pid, sessionId: session.nativeId, cwd: session.cwd ?? undefined, startedAt: session.createdAt,
-      peerProtocol: 1, peerFeatures: ['notify_idle'], kind: 'interactive', entrypoint: MARK,
-      pidDomain: PID_DOMAIN, messagingSocketPath: avatar.pipe,
+      peerProtocol: 1, peerFeatures: ['notify_idle'], kind: 'interactive', pidDomain: PID_DOMAIN, messagingSocketPath: avatar.pipe,
       name: avatarName(session), nameSource: 'user', status: session.activity === 'unknown' ? undefined : session.activity,
-    });
-    if (text === avatar.shown && existsSync(file)) return;
-    writeFileSync(file, text);
+    };
+    const text = JSON.stringify(entry);
+    for (const folder of registry.present()) {
+      if (text !== avatar.shown || !registry.shows(folder, pid)) registry.show(folder, entry, { peerToken: avatar.token, pidDomain: PID_DOMAIN });
+    }
     avatar.shown = text;
+  }
+
+  /** Show the sessions of every account to the others. They then talk to each other directly, as sessions of one account do. */
+  function mirror() {
+    const wanted = new Map();
+    if (registry.present().length > 1) {
+      for (const { folder: home, ...entry } of registry.entries()) {
+        if (store.session(`claude:${entry.sessionId}`)?.status !== 'live' || !entry.messagingSocketPath) continue;
+        for (const folder of registry.present()) {
+          if (folder !== home) wanted.set(`${folder}|${entry.pid}`, { folder, home, entry, pid: entry.pid, pipe: entry.messagingSocketPath, text: JSON.stringify(entry) });
+        }
+      }
+    }
+    const gone = [...mirrored].filter(([place]) => !wanted.has(place));
+    if (gone.length || wanted.size !== mirrored.size) kv.set('mirrors', [...wanted.values()].map(({ folder, pid, pipe }) => ({ folder, pid, pipe })));
+    for (const [, { folder, pid, pipe }] of gone) registry.hide(folder, pid, pipe);
+    for (const [place, { folder, home, entry, text }] of wanted) {
+      if (mirrored.get(place)?.text !== text || !registry.shows(folder, entry.pid)) registry.show(folder, entry, registry.key({ ...entry, folder: home }));
+    }
+    mirrored = wanted;
   }
 
   async function avatarFor(session) {
@@ -170,10 +187,7 @@ export default function create({ core, log, config, kv }) {
     return avatar;
   }
 
-  const removeFiles = (pid, pipe) => {
-    if (entryOf(pid)?.messagingSocketPath === pipe) rmSync(join(SESSIONS, `${pid}.json`), { force: true });
-    rmSync(keyFile(pid, pipe), { force: true });
-  };
+  const removeFiles = (pid, pipe) => { for (const folder of registry.folders) registry.hide(folder, pid, pipe); };
 
   async function closeAvatar(lineage) {
     const opening = avatars.get(lineage);
@@ -261,7 +275,7 @@ export default function create({ core, log, config, kv }) {
 
   // --- upkeep ---------------------------------------------------------------
 
-  const unregistered = () => registry().filter((e) => e.sessionId && e.messagingSocketPath
+  const unregistered = () => registry.entries().filter((e) => e.sessionId && e.messagingSocketPath
     && store.session(`claude:${e.sessionId}`)?.status !== 'live');
 
   async function discover(entry) {
@@ -282,6 +296,7 @@ export default function create({ core, log, config, kv }) {
 
   async function tick() {
     await scan();
+    mirror();
     for (const opening of avatars.values()) {
       const avatar = await opening.catch(() => null);
       const session = avatar && core.current(store.session(avatar.id));
@@ -329,11 +344,28 @@ export default function create({ core, log, config, kv }) {
     while (Date.now() < deadline) {
       const reason = failed();
       if (reason) throw new NeedsUser(`Claude did not start: ${reason}`);
-      const entry = registry().find((e) => e.sessionId === nativeId);
+      const entry = registry.entries().find((e) => e.sessionId === nativeId);
       if (entry?.messagingSocketPath && await isOpen(entry.messagingSocketPath)) return entry;
       await sleep(100);
     }
     return null;
+  }
+
+  const checkEffort = (effort) => {
+    if (effort && !EFFORTS.includes(effort)) throw new BridgeError(`Claude has no effort "${effort}". It has: ${EFFORTS.join(', ')}`);
+  };
+
+  /** Ask something of a session without a window, the way the Agent SDK does. */
+  async function request(child, body) {
+    const id = randomUUID();
+    const { promise, resolve } = Promise.withResolvers();
+    answers.set(id, resolve);
+    child.stdin.write(`${JSON.stringify({ type: 'control_request', request_id: id, request: body })}\n`);
+    try {
+      const answer = await Promise.race([promise, sleep(10_000, null, { ref: false })]);
+      if (!answer) throw new Error(`Claude did not answer ${body.subtype}`);
+      if (answer.subtype === 'error') throw new BridgeError(`Claude refused: ${answer.error}`);
+    } finally { answers.delete(id); }
   }
 
   // --- the adapter ------------------------------------------------------------
@@ -342,6 +374,7 @@ export default function create({ core, log, config, kv }) {
     agent: 'claude',
 
     async start() {
+      for (const { folder, pid, pipe } of kv.get('mirrors') ?? []) registry.hide(folder, pid, pipe);
       for (const [slot, { pid, pipe }] of kv.entries('avatar:')) {
         if (pid) removeFiles(pid, pipe);
         kv.set(slot, { pipe });
@@ -358,6 +391,8 @@ export default function create({ core, log, config, kv }) {
       clearTimeout(timer);
       timer = null;
       await Promise.all([...avatars.keys()].map(closeAvatar));
+      for (const { folder, pid, pipe } of mirrored.values()) registry.hide(folder, pid, pipe);
+      mirrored.clear();
       for (const child of headless.values()) child.stdin.end();
     },
 
@@ -366,12 +401,14 @@ export default function create({ core, log, config, kv }) {
       const id = `claude:${nativeId}`;
       const pipe = env.CLAUDE_CODE_MESSAGING_SOCKET;
       if (pipe && env.CLAUDE_CODE_MESSAGING_TOKEN) tokens.set(pipe, env.CLAUDE_CODE_MESSAGING_TOKEN);
-      const entry = entryOf(env.CLAUDE_PID);
+      if (env.CLAUDE_CONFIG_DIR) registry.add(env.CLAUDE_CONFIG_DIR);
+      const entry = registry.of(env.CLAUDE_PID);
+      const folder = env.CLAUDE_CONFIG_DIR ?? entry?.folder;
       const seen = (extra) => {
         core.upsertSession({
-          agent: 'claude', nativeId, name: entry?.name, cwd: payload.cwd, pid: Number(env.CLAUDE_PID) || undefined,
+          agent: 'claude', nativeId, name: entry?.name, alias: env.AGENT_BRIDGE_PEER, cwd: payload.cwd, pid: Number(env.CLAUDE_PID) || undefined,
           meta: {
-            transcript: payload.transcript_path, ...(pipe && { pipe }),
+            transcript: payload.transcript_path, ...(pipe && { pipe }), ...(folder && { folder }),
             ...(payload.permission_mode && { permissionMode: payload.permission_mode }),
           },
           ...extra,
@@ -442,7 +479,7 @@ export default function create({ core, log, config, kv }) {
       if (!pipe) return { alive: null };
       const open = await isOpen(pipe);
       if (!open) return { alive: open };
-      const entry = entryAt(pipe);
+      const entry = registry.at(pipe);
       if (!entry?.sessionId) return { alive: true };
       if (entry.sessionId !== session.nativeId) return { alive: false };
       return { alive: true, activity: entry.status, name: entry.name };
@@ -472,51 +509,62 @@ export default function create({ core, log, config, kv }) {
     },
 
     async syncAvatars(foreign) {
-      if (!existsSync(CLAUDE)) return; // no Claude Code here
-      mkdirSync(SESSIONS, { recursive: true, mode: 0o700 });
+      if (!registry.present().length) return; // no Claude Code here
+      for (const folder of registry.present()) mkdirSync(join(folder, 'sessions'), { recursive: true, mode: 0o700 });
       const wanted = new Set(foreign.map((s) => s.lineage));
       await Promise.all([...avatars.keys()].filter((lineage) => !wanted.has(lineage)).map(closeAvatar));
       await Promise.all(foreign.map(avatarFor));
     },
 
-    async launch({ cwd: folder, model, effort, name, visible, parent }) {
+    async launch({ cwd: where, model, effort, name, visible, parent, permissionMode, args: extra }) {
+      checkMode(permissionMode, { agent: 'Claude Code', modes: MODES, parent });
+      checkEffort(effort);
+      checkArgs(extra, { reserved: RESERVED });
+      let cwd;
       // Claude keys trust by the path as spelled, so `c:\x` and `C:\x` would count as two folders.
-      const cwd = realpathSync.native(folder);
+      try { cwd = realpathSync.native(where); } catch { throw new BridgeError(`there is no folder ${where}`); }
       const nativeId = randomUUID();
+      const account = (parent?.agent === 'claude' && parent.meta.folder) || registry.folders[0];
       // Nobody may be there to approve the first message, and it comes from the session that asked for this one.
       const settings = join(config.home, 'claude-dispatch.json');
       writeFileSync(settings, '{"crossSessionInbound":"accept"}');
-      // Never more rights than the session that asked. Without its mode, the one that asks for everything.
-      const mode = parent?.meta.permissionMode ?? 'default';
+      // The rights of the session that asked. Without its mode, the one that asks for everything.
+      const mode = permissionMode ?? (parent?.agent === 'claude' ? parent.meta.permissionMode : undefined) ?? 'default';
       const args = [
         '--session-id', nativeId, '--settings', settings, '--permission-mode', mode,
         ...(name ? ['--name', name] : []), ...(model ? ['--model', model] : []), ...(effort ? ['--effort', effort] : []),
-        ...(config.claude?.args ?? []),
+        ...(config.claude?.args ?? []), ...(extra ?? []),
       ];
-      const command = config.claude?.command ?? 'claude';
-      const options = { cwd, env: cleanEnv(), windowsHide: true };
+      const command = config.claude?.command ?? claudeProgram();
+      const env = envFor(account, cleanEnv());
+      const started = (entry, pid) => ({ nativeId, pid, meta: { pipe: entry.messagingSocketPath, folder: account, permissionMode: mode, transcript: transcriptOf(entry) } });
 
       if (visible) {
         // The user wants no trust prompt for folders work is dispatched to. Failing that, the window asks and the task waits.
         try {
-          const marked = await trustFolder(cwd);
+          const marked = await trustFolder(cwd, settingsFile(account));
           if (marked) log('info', `marked ${marked} as trusted for a dispatched session`);
         } catch (error) { log('warn', `could not mark ${cwd} as trusted`, error); }
-        await openTerminal({ title: name || 'claude', command, args, cwd, config });
+        await openTerminal({ title: name || 'claude', command, args, cwd, env, config });
         const entry = await inbox(nativeId, 20_000, () => null);
         if (!entry) {
           throw new NeedsUser('the new Claude window opened but is waiting at a prompt, so it did not get its task. '
             + 'Once the prompt is answered, the session shows up in list_sessions and the task can be sent to it');
         }
-        return { nativeId, pid: entry.pid, meta: { pipe: entry.messagingSocketPath, transcript: transcriptOf(entry) } };
+        return started(entry, entry.pid);
       }
 
       const child = spawn(command, [
         '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--permission-prompts', 'none', ...args,
-      ], { ...options, stdio: ['pipe', 'ignore', 'pipe'] });
+      ], { cwd, env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
       let failure;
       let complaint = '';
       child.stderr.setEncoding('utf8').on('data', (text) => { complaint = (complaint + text).slice(-500); });
+      createInterface({ input: child.stdout }).on('line', (line) => {
+        if (!line.startsWith('{"type":"control_response"')) return;
+        const { response } = JSON.parse(line);
+        answers.get(response.request_id)?.(response);
+      });
       child.stdin.on('error', () => {});
       child.once('error', (error) => { failure = error.message; });
       child.once('exit', (code) => {
@@ -527,13 +575,38 @@ export default function create({ core, log, config, kv }) {
       headless.set(nativeId, child);
       const entry = await inbox(nativeId, 45_000, () => failure ?? null);
       if (!entry) { child.kill(); throw new NeedsUser('Claude was started but opened no inbox'); }
-      return { nativeId, pid: child.pid, meta: { pipe: entry.messagingSocketPath, transcript: transcriptOf(entry) } };
+      return started(entry, child.pid);
     },
 
     async interrupt(session) {
       const child = headless.get(session.nativeId);
       if (!child) throw new NeedsUser('only its own window can interrupt that Claude session: press Esc there. The bridge can interrupt just the ones it started without a window');
-      child.stdin.write(`${JSON.stringify({ type: 'control_request', request_id: randomUUID(), request: { subtype: 'interrupt' } })}\n`);
+      await request(child, { subtype: 'interrupt' });
+    },
+
+    async close(session) {
+      const child = headless.get(session.nativeId);
+      if (child) {
+        const gone = once(child, 'exit').then(() => true);
+        await Promise.race([request(child, { subtype: 'end_session', reason: 'closed through agent-bridge' }).catch(() => {}), gone]);
+        if (await Promise.race([gone, sleep(5000)])) return;
+        child.kill();
+        await gone;
+        return;
+      }
+      // The process id is worth nothing unless Claude still says that this session runs in it.
+      const entry = registry.entries().find((e) => e.sessionId === session.nativeId);
+      if (!entry) throw new NeedsUser(`the bridge does not know which process ${session.id} runs in, so its window has to be closed by hand`);
+      await endProgram(entry.pid);
+      for (const folder of registry.folders) registry.forget(folder, entry);
+    },
+
+    async setEngine(session, { model, effort }) {
+      checkEffort(effort);
+      const child = headless.get(session.nativeId);
+      if (!child) throw new NeedsUser('Claude takes a new model or effort only in its own window: type /model or /effort there. The bridge can change them just for sessions it started without a window');
+      if (model) await request(child, { subtype: 'set_model', model });
+      if (effort) await request(child, { subtype: 'apply_flag_settings', settings: { effortLevel: effort } });
     },
 
     async notify(session, { message, recipient }) {
@@ -559,13 +632,15 @@ export default function create({ core, log, config, kv }) {
 
     async health() {
       const problems = [];
-      const live = registry();
+      const live = registry.entries();
       const noInbox = live.filter((e) => !e.sessionId || !e.messagingSocketPath);
       if (noInbox.length) problems.push(`${noInbox.length} session file(s) name no inbox`);
       for (const e of live.filter((x) => x.sessionId && x.messagingSocketPath)) {
         if (e.peerProtocol !== 1) problems.push(`${e.name ?? e.sessionId} (Claude ${e.version}) speaks peer protocol ${e.peerProtocol}, not 1`);
-        if (!readJson(keyFile(e.pid, e.messagingSocketPath))?.peerToken) {
-          problems.push(`${e.name ?? e.sessionId} (Claude ${e.version}) has no readable inbox key${tokens.has(e.messagingSocketPath) ? '; using its exported token' : ', so it cannot be messaged'}`);
+        if (!registry.key(e)?.peerToken) {
+          const { uid } = statSync(registry.entryFile(e.folder, e.pid), { throwIfNoEntry: false }) ?? {};
+          problems.push(`${e.name ?? e.sessionId} (Claude ${e.version}) ${uid === undefined || WINDOWS || uid === process.getuid() ? 'has no readable inbox key' : `was started by another user (uid ${uid})`}${
+            tokens.has(e.messagingSocketPath) ? '; using its exported token' : ', so it cannot be messaged'}`);
         }
       }
       if (strange.size) problems.push(`Claude sent frames this bridge does not know: ${[...strange].join(', ')}`);
@@ -580,7 +655,7 @@ export default function create({ core, log, config, kv }) {
     const text = typeof response === 'string' ? response : JSON.stringify(response ?? '');
     const id = /msg_id\\*":\\*"([0-9a-f-]{36})/.exec(text)?.[1];
     if (!id || typeof input?.to !== 'string') return;
-    const hits = registry().filter((e) => e.sessionId && (input.to === `uds:${e.messagingSocketPath}` || input.to === e.name));
+    const hits = registry.entries().filter((e) => e.sessionId && (input.to === `uds:${e.messagingSocketPath}` || input.to === e.name));
     if (hits.length !== 1) return;
     const to = adopt(hits[0]);
     if (to.id !== from) core.recordMessage({ id, from, to: to.id, body: input.message });
