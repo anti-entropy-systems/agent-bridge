@@ -8,13 +8,14 @@ import { after, test } from 'node:test';
 
 const root = join(import.meta.dirname, '..', '..');
 const home = realpathSync.native(mkdtempSync(join(homedir(), '.bridge-real-')));
-after(() => rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }));
+after(() => { try { bridge('stop'); } catch { /* it was not running */ } rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); });
 for (const dir of ['.claude', '.claude-work/sessions', '.codex', '.gemini/config', '.local/bin']) mkdirSync(join(home, dir), { recursive: true });
 
 const own = join(home, '.local', 'bin');
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(CLAUDE|CODEX|AGENT_BRIDGE|PATH$)/i.test(key)));
-Object.assign(env, { HOME: home, USERPROFILE: home, PATH: [own, process.env.PATH].join(delimiter) });
-const options = (more) => ({ env: { ...env, ...more }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60_000 });
+// A bridge of its own too: installing restarts it.
+Object.assign(env, { AGENT_BRIDGE_PORT: String(40_000 + 2 * Math.floor(Math.random() * 3500)), AGENT_BRIDGE_ADAPTERS: '', HOME: home, USERPROFILE: home, PATH: [own, process.env.PATH].join(delimiter) });
+const options = (more) => ({ env: { ...env, ...more }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60_000, maxBuffer: 1e8 });
 const bridge = (...args) => execFileSync(process.execPath, [join(root, 'bin', 'agent-bridge.mjs'), ...args], options());
 /** As typed in a terminal, so that PATH decides what runs. */
 const typed = (line, more) => execFileSync(line, { ...options(more), shell: true });
