@@ -37,7 +37,7 @@ agent-bridge install
 
 **多个 Claude 账号。** Claude Code 的每个账号各用一个文件夹，bridge 会全部接入：`CLAUDE_CONFIG_DIR` 指定的、`~/.claude`，以及每个有过会话的 `~/.claude*`。不同账号的会话能互相看到、互相发消息，和同一账号下一样。想自己指定文件夹，就写在 `AGENT_BRIDGE_CLAUDE_DIRS` 里，分隔符和 `PATH` 相同；或者在 `config.json` 里写 `{"claude": {"dirs": ["~/.claude", "~/.claude-work"]}}`。由 Claude 派出的会话沿用派出者的账号，其他的用第一个文件夹。
 
-**dispatch 打开的窗口。** Windows 上开在 Windows Terminal 里，没装就开普通控制台窗口；macOS 上开在 Terminal 里，如果 bridge 是从 iTerm 启动的就开在 iTerm 里；Linux 上用找到的第一个终端程序。在 macOS 和 Linux 上可以用 `config.json` 的 `terminal` 换成别的，写名字，或者写命令，例如 `["kitty", "--hold"]`。没有图形界面就开不了窗口，bridge 会告诉 agent 改用不开窗口的方式。
+**dispatch 打开的窗口。** Windows 上开在 Windows Terminal 里，没装就开普通控制台窗口；macOS 上开在 Terminal 里，如果 bridge 是从 iTerm 启动的就开在 iTerm 里（iTerm 执行前会先问你，勾选「Suppress this message permanently」再确认）；Linux 上用找到的第一个终端程序。在 macOS 和 Linux 上可以用 `config.json` 的 `terminal` 换成别的，写名字，或者写命令，例如 `["kitty", "--hold"]`。没有图形界面就开不了窗口，bridge 会告诉 agent 改用不开窗口的方式。
 
 `agent-bridge uninstall` 会全部撤掉。消息和日志留在 `~/.agent-bridge`，不要了自己删。
 

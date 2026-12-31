@@ -37,7 +37,7 @@ If you only want the plugin in Claude Code, `/plugin install agent-bridge --mark
 
 **Several Claude accounts.** The bridge serves every folder in which Claude Code keeps an account: the one in `CLAUDE_CONFIG_DIR`, `~/.claude`, and each `~/.claude*` that has had sessions. Sessions of different accounts then see and message each other like those of one. To name the folders yourself, list them in `AGENT_BRIDGE_CLAUDE_DIRS`, separated as in `PATH`, or as `{"claude": {"dirs": ["~/.claude", "~/.claude-work"]}}` in `config.json`. A session that Claude dispatches uses the account of the one that asked, any other the first folder.
 
-**Windows opened by dispatch.** On Windows they open in Windows Terminal, or in a plain console without it. On macOS they open in Terminal, or in iTerm if the bridge was started from there, and on Linux in the first terminal program found. On macOS and Linux, `terminal` in `config.json` names another one, as a name or as a command such as `["kitty", "--hold"]`. Without a display there are no windows, and agents are told to dispatch without one.
+**Windows opened by dispatch.** On Windows they open in Windows Terminal, or in a plain console without it. On macOS they open in Terminal, or in iTerm if the bridge was started from there (iTerm asks before it runs something; tick "Suppress this message permanently" there), and on Linux in the first terminal program found. On macOS and Linux, `terminal` in `config.json` names another one, as a name or as a command such as `["kitty", "--hold"]`. Without a display there are no windows, and agents are told to dispatch without one.
 
 `agent-bridge uninstall` takes everything back. Messages and logs stay in `~/.agent-bridge` until you delete it.
 

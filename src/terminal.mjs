@@ -65,9 +65,10 @@ export async function openTerminal({ title, command, args, cwd, env, config }) {
   mkdirSync(folder, { recursive: true, mode: 0o700 });
   const file = join(folder, `${randomUUID()}.command`);
   const [program, line] = opener({ title, file, choice: config.terminal });
-  // The script holds this environment. It removes itself when it runs; this is for a window that never opens.
+  // The script holds this environment. It removes itself when it runs; this is for a window that
+  // never opens. iTerm asks the user first whether to run it, so there has to be time to answer.
   writeFileSync(file, script({ command, args, cwd, env }), { mode: 0o700 });
-  setTimeout(() => rmSync(file, { force: true }), 60_000).unref();
+  setTimeout(() => rmSync(file, { force: true }), 10 * 60_000).unref();
   try { return await run(program, line, { cwd, env, stdio: ['ignore', 'ignore', 'pipe'], detached: true }); }
   catch (error) { rmSync(file, { force: true }); throw error; }
 }
