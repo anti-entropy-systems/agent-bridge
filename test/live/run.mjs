@@ -26,7 +26,7 @@ const run = (name) => new Promise((done) => {
   const log = createWriteStream(join(OUT, 'logs', `${name}.log`));
   child.stdout.pipe(log, { end: false }); child.stderr.pipe(log, { end: false });
   const from = Date.now();
-  const timer = setTimeout(() => child.kill(), 6 * 60_000);
+  const timer = setTimeout(() => child.kill(), 15 * 60_000);
   child.on('exit', (code) => { clearTimeout(timer); console.log(`${((Date.now() - t0) / 1000).toFixed(0)}s ${name} ended after ${((Date.now() - from) / 1000).toFixed(0)}s, code ${code}`); done(); });
 });
 const alone = names.filter((n) => ['idle-check', 'restart'].includes(n));

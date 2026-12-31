@@ -38,7 +38,7 @@ const write = async (to, body) => (await api('POST', '/api/messages', { from: 'u
 
 let window;
 let boss;
-before(async () => { codex('plugin', 'marketplace', 'add', root); codex('plugin', 'add', 'agent-bridge@agent-bridge'); await call('GET', '/health', undefined, { timeout: 20_000 }); });
+before(async () => { codex('plugin', 'marketplace', 'add', root); codex('plugin', 'add', 'agent-bridge@anti-entropy'); await call('GET', '/health', undefined, { timeout: 20_000 }); });
 after(async () => { await window?.close(); await endLeads(); await call('POST', '/stop', {}, { start: false }).catch(() => {}); await cleanUp(); });
 
 test('it is a session like any other, idle and busy', async () => {
@@ -65,7 +65,7 @@ test('it answers a Claude session with the tool of the plugin, and writes to it 
   await until('the answer', async () => (await api('GET', '/api/messages?limit=20')).messages.some((m) => m.from === window.id && m.to === id && m.body === 'PONG-W1' && m.state === 'confirmed'));
   await window.say(send('PING-W2'));
   await boss.heard('PING-W2');
-  codex('plugin', 'add', 'agent-bridge@agent-bridge'); // an update does not have to wait until the window is closed
+  codex('plugin', 'add', 'agent-bridge@anti-entropy'); // an update does not have to wait until the window is closed
 });
 
 test('windows on the shared server do not get the tools twice', async () => {

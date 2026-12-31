@@ -29,7 +29,9 @@ export async function api(method, path, body) {
   return j;
 }
 /** The first truthy result of `probe`, or null once `ms` are over. */
+/** When much is asked of a model at once, it may take most of a minute before it begins. Whoever waits for one waits three times as long. */
 export async function until(probe, ms = 30_000) {
+  if (ms >= 20_000) ms *= 3;
   for (const end = Date.now() + ms; Date.now() < end; await sleep(300)) { const hit = await probe(); if (hit) return hit; }
   return null;
 }

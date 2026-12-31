@@ -85,8 +85,7 @@
           {
             "type": "command",
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/hook.mjs\" claude",
-            "timeout": 10,
-            "async": true
+            "timeout": 10
           }
         ]
       }

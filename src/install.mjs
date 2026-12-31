@@ -14,8 +14,11 @@ import { VERSION } from './mcp.mjs';
 const WINDOWS = process.platform === 'win32';
 const ROOT = fileURLToPath(new URL('..', import.meta.url)).replace(/[\\/]$/, '');
 const SOURCE = 'anti-entropy-systems/agent-bridge';
-const MARKET = 'agent-bridge';
+// Not called like the plugin: Codex shows its models the folder of the skill, and they take a name that comes twice in a row for one.
+const MARKET = 'anti-entropy';
 const PLUGIN = `agent-bridge@${MARKET}`;
+/** What it was called before that. */
+const FORMER = { market: 'agent-bridge', plugin: 'agent-bridge@agent-bridge' };
 const MARK = 'agent-bridge launcher';
 const FOR_ANTIGRAVITY = ['plugin.json', 'mcp_config.json', 'package.json', 'skills', 'bin', 'src', 'web'];
 
@@ -90,6 +93,13 @@ function clearAntigravity(folder) {
 const accountsOf = (home, env, dirs) => claudeFolders({ dirs, env, home }).filter((folder) => existsSync(folder))
   .map((folder) => ({ folder, env: envFor(folder, cleanEnv(env), { env, home }) }));
 
+/** Without this, whoever had the plugin under its former name would have it twice. */
+function retire(run, agent, env) {
+  for (const args of [[agent === 'claude' ? 'uninstall' : 'remove', FORMER.plugin], ['marketplace', 'remove', FORMER.market]]) {
+    try { run(agent, ['plugin', ...args], env); } catch { /* was not there */ }
+  }
+}
+
 /** Codex reports an error if it cannot delete the folder of the old version, which an open session may be using. The new one is in place by then. */
 function addToCodex(home, run) {
   try { run('codex', ['plugin', 'add', PLUGIN]); }
@@ -114,6 +124,7 @@ export function install({
       run('claude', ['plugin', 'marketplace', 'update', MARKET], account.env);
       run('claude', ['plugin', 'install', PLUGIN], account.env);
       run('claude', ['plugin', 'update', PLUGIN], account.env);
+      retire(run, 'claude', account.env);
       return `Claude Code: ${PLUGIN} in ${account.folder}`;
     });
   }
@@ -127,6 +138,7 @@ export function install({
       }
       if (!existsSync(source)) run('codex', ['plugin', 'marketplace', 'upgrade', MARKET]);
       addToCodex(home, run);
+      retire(run, 'codex');
       mkdirSync(join(home, '.local', 'bin'), { recursive: true });
       for (const { file, text } of files) writeFileSync(file, text, { mode: 0o755 });
       return `Codex: ${PLUGIN}, and "codex" in ${join(home, '.local', 'bin')}`;

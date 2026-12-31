@@ -57,7 +57,11 @@ export function envelope(source, text) {
 
 const comesFrom = (item, source) => (item.type === 'userMessage' || (item.type === 'functionCallOutput' && item.kind === 'delegation'))
   && (!source || JSON.stringify(item).includes(`<source_thread_id>${source}</source_thread_id>`));
-const lastWords = (items) => items.findLast((item) => item.type === 'agentMessage' && item.text?.trim())?.text;
+/** What it said last, after anything it told its user on the way with the tool Codex has for that. */
+function lastWords(items) {
+  const said = items.filter((item) => item.type === 'agentMessage' && item.text?.trim());
+  return said.filter((item) => item.delivery === 'async' || item === said.at(-1)).map((item) => item.text).join('\n\n') || undefined;
+}
 
 /** What a turn says to one session. When the message of another came in before the turn was over, that is what it said last before that one. */
 export function wordsFor(items, source) {
@@ -268,8 +272,10 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
     const to = [...new Set([...waiting, ...asked.filter((m) => core.owesWords(m)).map((m) => m.from)])];
     if (!to.length) return undefined;
     if (turn?.error) return core.turnEnded(idOf(threadId), { to, text: say('turn failed', { reason: turn.error.message }) });
-    let text = (asker) => wordsFor(turn.items, sourceOf(asker));
-    if (!turn || !lastWords(turn.items)) {
+    // What it was about to do when it was stopped is no answer.
+    const items = turn?.items.filter((item) => turn.status !== 'interrupted' || item.type !== 'agentMessage' || item.phase === 'final_answer');
+    let text = (asker) => wordsFor(items, sourceOf(asker));
+    if (!turn || !lastWords(items)) {
       text = undefined;
       const did = turn?.items.map((item) => [item.type, item.tool, item.status].filter(Boolean).join(':')).join(', ');
       log('info', `turn of ${threadId} without a final message: ${turn?.status ?? 'no turn'} [${did ?? ''}]`);
@@ -676,7 +682,10 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
 
     async deliver(session, message, sender) {
       const name = sender.name || (sender.cwd ? basename(sender.cwd) : null);
-      const from = say(`from ${sender.agent === 'codex' ? 'codex' : 'other'}${name ? ' named' : ''}`, { agent: AGENT_NAMES[sender.agent], name });
+      // Larger models want to hear it from their user when just any session gives them work. The one that started this session does so for the user.
+      const boss = store.parentOf(session.id, 'dispatched');
+      const who = boss && core.current(store.session(boss)).id === sender.id ? 'boss' : sender.agent === 'codex' ? 'codex' : 'other';
+      const from = say(`from ${who}${name ? ' named' : ''}`, { agent: AGENT_NAMES[sender.agent], name });
       const source = sourceOf(sender);
       const text = sender.agent === HUMAN || sender.agent === GROUP ? message.body : say('text of session', { from, text: message.body });
       if (await isPlain(session)) {

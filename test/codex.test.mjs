@@ -402,6 +402,32 @@ test('when several asked during one turn, each gets what was said to it', () => 
   const together = [from('claude:a'), says('looking', 'commentary'), from('b'), says('for both')];
   assert.deepEqual(['claude:a', 'b', 'c'].map((id) => wordsFor(together, id)), ['for both', 'for both', 'for both']);
   assert.equal(wordsFor([from('claude:a')], 'claude:a'), undefined);
+  // It can tell its user something before it is done. That counts, too.
+  const onTheWay = [from('claude:a'), says('let me see', 'commentary'), { ...says('found it'), delivery: 'async' }, says('done')];
+  assert.equal(wordsFor(onTheWay, 'claude:a'), 'found it\n\ndone');
+  assert.equal(wordsFor(onTheWay.slice(0, 3), 'claude:a'), 'found it');
+});
+
+test('a session hears who gave it its work, and that others are not its user', async () => {
+  const { server, live, core } = await setup();
+  server.start('one');
+  await live('one');
+  const heard = async () => { await core.send({ from: 'claude:boss', to: 'codex:one', body: 'do it' }); return JSON.stringify(server.threads.get('one').items.at(-1)); };
+  assert.match(await heard(), /From a Claude Code session \(lead\), not from your user:/);
+  core.store.link('claude:boss', 'codex:one', 'dispatched', 1);
+  assert.match(await heard(), /From the Claude Code session \(lead\) that started this one on behalf of your user/);
+});
+
+test('what a turn was about to do when it was stopped is no answer', async () => {
+  const { server, live, core, got } = await setup();
+  server.start('one');
+  await live('one');
+  core.store.link('claude:boss', 'codex:one', 'dispatched', 1);
+  server.status('one', 'active');
+  server.threads.get('one').turns.push({ id: 't', status: 'interrupted', items: [{ type: 'agentMessage', phase: 'commentary', text: 'let me look' }] });
+  server.status('one', 'idle');
+  await until(() => got.length, 'the report');
+  assert.match(got[0].body, /Codex calls the turn "interrupted"/);
 });
 
 test('a session that asked a window gets what the window answers in its own thread', async () => {

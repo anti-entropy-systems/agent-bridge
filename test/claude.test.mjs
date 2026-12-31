@@ -104,6 +104,20 @@ async function bridge({ store = new Store(':memory:'), config = {} } = {}) {
   return { core, store, adapter, codex, stop, addCodex, logs };
 }
 
+test('SendMessage to a name or id only the bridge knows is told the address', { skip: live }, async () => {
+  const claude = await fakeClaude();
+  const { adapter, addCodex, stop } = await bridge();
+  const { session, avatar } = await addCodex();
+  await claude.hook(adapter, 'SessionStart');
+  const sent = (to, success) => claude.hook(adapter, 'PostToolUse', { tool_name: 'SendMessage', tool_input: { to, message: 'x' }, tool_response: [{ type: 'text', text: JSON.stringify({ success, message: '' }) }] });
+  for (const to of [session.id, 'zz-probe']) {
+    assert.ok((await sent(to, false)).hookSpecificOutput.additionalContext.includes(`uds:${avatar.messagingSocketPath}`), to);
+  }
+  assert.equal(await sent('zz-probe', true), undefined);
+  assert.equal(await sent('nobody', false), undefined);
+  await stop();
+});
+
 test('a session without hooks registers by itself, and keeps its address across /clear', { skip: live }, async () => {
   const { core, store, codex, stop } = await bridge();
   const claude = await fakeClaude({ name: 'safe-mode' });

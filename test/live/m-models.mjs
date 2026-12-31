@@ -25,7 +25,8 @@ await until(() => targets.every((t) => sessionOf(t.id)?.activity === 'idle'), 30
 await sleep(1000);
 
 const [a, b] = [run % 90 + 10, 7];
-const TASKS = [[`What is ${a} times ${b}? Only the number.`, new RegExp(`\\b${a * b}\\b`)], [`Reply with exactly: MOD-${run}`, new RegExp(`MOD-${run}`)], ['Which folder is this session working in? Only the path.', /agent|zz-/i]];
+const TASKS = [[`What is ${a} times ${b}? Only the number.`, new RegExp(`\\b${a * b}\\b`)], [`Reply with exactly: MOD-${run}`, new RegExp(`MOD-${run}`)], ['Which folder is this session working in? Only the path.', /agent|zz-/i],
+  [`Run a shell command that prints ${a} plus 1000, and tell me only what it printed.`, new RegExp(`\\b${a + 1000}\\b`)], [`Send me a message with exactly this text, with the messaging tool you have for other sessions: TOOL-${run}`, new RegExp(`TOOL-${run}`)]];
 await Promise.all(targets.map(async (t) => {
   for (const [who, from] of [['用户', 'user'], ['Claude', hc.id], ['Codex', hx.id]]) {
     const got = [];

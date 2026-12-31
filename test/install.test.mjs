@@ -31,20 +31,25 @@ test('every agent gets the plugin its own way, repeatedly, and uninstall takes i
   for (let i = 0; i < 2; i += 1) assert.equal(install(at).length, 3);
   assert.deepEqual(at.ran.slice(0, at.ran.length / 2), [
     'claude plugin marketplace add anti-entropy-systems/agent-bridge',
-    'claude plugin marketplace update agent-bridge',
-    'claude plugin install agent-bridge@agent-bridge',
-    'claude plugin update agent-bridge@agent-bridge',
+    'claude plugin marketplace update anti-entropy',
+    'claude plugin install agent-bridge@anti-entropy',
+    'claude plugin update agent-bridge@anti-entropy',
+    // Under its former name it would be there twice.
+    'claude plugin uninstall agent-bridge@agent-bridge',
+    'claude plugin marketplace remove agent-bridge',
     'codex plugin marketplace add anti-entropy-systems/agent-bridge',
-    'codex plugin marketplace upgrade agent-bridge',
-    'codex plugin add agent-bridge@agent-bridge',
+    'codex plugin marketplace upgrade anti-entropy',
+    'codex plugin add agent-bridge@anti-entropy',
+    'codex plugin remove agent-bridge@agent-bridge',
+    'codex plugin marketplace remove agent-bridge',
   ]);
   assert.ok(existsSync(join(at.plugin, 'bin', 'mcp.mjs')) && existsSync(join(at.plugin, 'skills', 'agent-bridge', 'SKILL.md')));
   assert.deepEqual(readdirSync(at.dirs.own), WINDOWS ? ['codex', 'codex.cmd', 'codex.ps1'] : ['codex']);
   at.ran.length = 0;
   uninstall(at);
   assert.deepEqual(at.ran, [
-    'claude plugin uninstall agent-bridge@agent-bridge', 'claude plugin marketplace remove agent-bridge',
-    'codex plugin remove agent-bridge@agent-bridge', 'codex plugin marketplace remove agent-bridge',
+    'claude plugin uninstall agent-bridge@anti-entropy', 'claude plugin marketplace remove anti-entropy',
+    'codex plugin remove agent-bridge@anti-entropy', 'codex plugin marketplace remove anti-entropy',
   ]);
   assert.deepEqual([existsSync(at.plugin), readdirSync(at.dirs.own)], [false, []]);
 });
@@ -52,7 +57,7 @@ test('every agent gets the plugin its own way, repeatedly, and uninstall takes i
 test('every account of Claude Code gets the plugin', () => {
   const at = machine({ agents: ['.claude', '.claude-work/sessions'] });
   assert.equal(install(at).length, 2);
-  assert.deepEqual(at.ran.filter((line) => line.includes('plugin install')), ['claude plugin install agent-bridge@agent-bridge', '.claude-work claude plugin install agent-bridge@agent-bridge']);
+  assert.deepEqual(at.ran.filter((line) => line.includes('plugin install')), ['claude plugin install agent-bridge@anti-entropy', '.claude-work claude plugin install agent-bridge@anti-entropy']);
   at.ran.length = 0;
   uninstall(at);
   assert.equal(at.ran.length, 4);
@@ -118,7 +123,7 @@ test('one agent that cannot be served keeps no other from it', () => {
   assert.deepEqual(problems, ['no']);
   // Codex says no as well when all it could not do is to delete the version before.
   const { version } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
-  const manifest = join(at.home, '.codex/plugins/cache/agent-bridge/agent-bridge', version, '.codex-plugin');
+  const manifest = join(at.home, '.codex/plugins/cache/anti-entropy/agent-bridge', version, '.codex-plugin');
   mkdirSync(manifest, { recursive: true });
   writeFileSync(join(manifest, 'plugin.json'), '{}');
   assert.equal(install(at).length, 3);
@@ -138,7 +143,7 @@ test('a new source replaces the one Codex already has', () => {
   let refused = false;
   const at = machine({ agents: ['.codex'], fails: (line) => line.includes('marketplace add') && !refused && (refused = true) });
   install({ ...at, source: 'someone/fork@v2' });
-  assert.deepEqual(at.ran.slice(0, 3), ['codex plugin marketplace add someone/fork@v2', 'codex plugin marketplace remove agent-bridge', 'codex plugin marketplace add someone/fork@v2']);
+  assert.deepEqual(at.ran.slice(0, 3), ['codex plugin marketplace add someone/fork@v2', 'codex plugin marketplace remove anti-entropy', 'codex plugin marketplace add someone/fork@v2']);
 });
 
 test('agents that are not on the machine are left out, and a useless PATH order is refused', () => {
