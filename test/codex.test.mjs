@@ -67,7 +67,7 @@ async function appServer() {
       case 'thread/loaded/list': return { data: [...threads.values()].filter((t) => t.status.type !== 'notLoaded').map((t) => t.id), nextCursor: null };
       case 'thread/read': if (!thread) throw new Error('no such thread'); return { thread };
       case 'thread/resume': if (!thread.items.length) throw new Error('no rollout found'); thread.status = { type: 'idle' }; return { thread };
-      case 'thread/start': return { thread: fake.open(`new-${threads.size}`, { cwd: params.cwd }) };
+      case 'thread/start': return { thread: fake.open(`new-${threads.size}`, { cwd: params.cwd, threadSource: params.threadSource, ...(fake.startLag && { status: { type: 'notLoaded' }, path: record('new').path }) }) };
       case 'thread/items/list': return { data: thread.items.map((item) => ({ item })).reverse() };
       case 'thread/turns/list': return { data: params.itemsView ? thread.turns.slice(-1) : [{ id: 't', status: fake.slow || thread.status.type === 'active' ? 'inProgress' : 'interrupted' }] };
       case 'model/list': return { data: [{ id: 'gpt-6-luna', model: 'gpt-6-luna', hidden: false }] };
@@ -101,6 +101,7 @@ async function appServer() {
       let body;
       try { body = { id, result: answer(method, params) }; } catch (error) { body = { id, error: { code: error.code ?? -32600, message: error.message } }; }
       const send = () => socket.write(serverFrame(JSON.stringify(body)));
+      if (method === 'thread/start' && fake.startLag) return setTimeout(() => { body.result.thread.status = { type: 'idle' }; body = { id, result: body.result }; send(); }, fake.startLag);
       return method === 'thread/items/list' && fake.lag ? setTimeout(send, fake.lag) : send();
     }));
   });
@@ -222,6 +223,17 @@ test('a window is a session from the moment it opens until it closes', async () 
   await until(() => session('one').name === 'fix the build', 'renamed');
   server.close('one');
   await until(() => session('one').status === 'ended', 'ended');
+});
+
+test('a session that is slow to start is not taken for a window opened without the bridge, and can be closed', async () => {
+  const server = await appServer();
+  server.startLag = 3000;
+  const { core, adapter, session } = await setup({ server, held: async () => [...server.threads.keys()] });
+  const { session: kid } = await core.dispatch({ from: 'claude:boss', agent: 'codex', prompt: 'x', cwd: HOME, visible: false });
+  await sleep(1500);
+  assert.deepEqual([kid.meta.headless, session(kid.nativeId).meta.headless, session(kid.nativeId).meta.plain ?? false], [true, true, false]);
+  await adapter.close(session(kid.nativeId));
+  assert.equal(server.calls.at(-1).method, 'thread/unsubscribe');
 });
 
 test('a thread that closes while the locks are being read is not taken for a window opened without the bridge', async () => {
@@ -691,15 +703,16 @@ test('engine, rights and closing go through the server; what has no command line
   await assert.rejects(adapter.close(other), /closed by hand/);
 });
 
-test('what a session may do is read from its thread when it uses the bridge', async () => {
-  const { server, core, adapter, live } = await setup();
+test('a session hands on no more than it may do in its current turn, however much it wrote since that began', async () => {
+  const { server, core, live } = await setup();
   const path = join(HOME, 'rollout.jsonl');
   const turn = (type) => `${JSON.stringify({ type: 'turn_context', payload: { sandbox_policy: { type } } })}\n`;
-  writeFileSync(path, `${turn('read-only')}{"type":"event_msg"}\n${turn('danger-full-access')}{"type":"event_msg"}\n`);
+  writeFileSync(path, `${turn('danger-full-access')}{"type":"event_msg"}\n${turn('read-only')}{"text":"${'é'.repeat(700_000)}"}\n${'{"type":"event_msg"}\n'.repeat(60_000)}`);
   server.start('a', { path });
   await until(() => live('a'), 'registration');
-  await adapter.identify({ meta: { threadId: 'a' } });
-  assert.equal(core.store.session('codex:a').meta.permissionMode, 'danger-full-access');
+  await core.dispatch({ from: 'codex:a', agent: 'codex', prompt: 'x', cwd: HOME, visible: false });
+  assert.equal(server.calls.findLast((c) => c.method === 'thread/start').params.sandbox, 'read-only');
+  await assert.rejects(core.dispatch({ from: 'codex:a', agent: 'codex', prompt: 'x', cwd: HOME, visible: false, permissionMode: 'danger-full-access' }), /more without asking/);
 });
 
 test('the plugin manifest keeps Codex away from the files that belong to the other agents', () => {

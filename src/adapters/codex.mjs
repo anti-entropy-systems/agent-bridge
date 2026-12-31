@@ -29,6 +29,8 @@ const SWAP = 150;
 /** A thread that left the server may keep its lock a moment longer, and reading the locks takes half a second on macOS. */
 const NAMES = join(CODEX_HOME, 'session_index.jsonl');
 const LETTING_GO = 5000;
+/** What Codex notes as the origin of threads that the bridge starts without a window. */
+const OURS = 'agent_bridge';
 const DAY = 86_400_000;
 /** How long a message may lie in the queue of a plain window that does nothing. */
 const STUCK = 60_000;
@@ -77,11 +79,20 @@ function modeIn(path) {
   let file;
   try {
     file = openSync(path, 'r');
-    const { size } = fstatSync(file);
-    const tail = Buffer.alloc(Math.min(size, 1_000_000));
-    readSync(file, tail, 0, tail.length, size - tail.length);
-    const turn = tail.toString('utf8').split('\n').findLast((line) => line.includes('"type":"turn_context"'));
-    return turn && JSON.parse(turn).payload.sandbox_policy?.type;
+    let tail = Buffer.alloc(0);
+    // A long turn may have written many megabytes since it began.
+    for (let at = fstatSync(file).size; at > 0;) {
+      const part = Buffer.alloc(Math.min(at, 1_000_000));
+      at -= part.length;
+      readSync(file, part, 0, part.length, at);
+      const text = Buffer.concat([part, tail]);
+      const start = text.indexOf(10) + 1;
+      if (at && !start) { tail = text; continue; }
+      const turn = text.toString('utf8', at ? start : 0).split('\n').findLast((line) => line.includes('"type":"turn_context"'));
+      if (turn) return JSON.parse(turn).payload.sandbox_policy?.type;
+      tail = text.subarray(0, start);
+    }
+    return undefined;
   } catch { return undefined; }
   finally { if (file !== undefined) closeSync(file); }
 }
@@ -153,6 +164,7 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
   /** What is in the queue of a plain window: client id, which is that of the message -> { threadId, item, notice }. */
   const queued = new Map(kv.entries('queued:').map(([slot, entry]) => [slot.slice('queued:'.length), entry]));
   let searching = null;
+  let starting = 0; // threads that the server was asked for and has not named yet
   let unlisted = 0;
   let searched = false;
   const asked = new Set();
@@ -372,6 +384,7 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
       try { ({ thread } = await rpc.call('thread/read', { threadId })); }
       catch { nameless += 1; continue; } // nothing said in it yet, so nothing about it is on disk
       if (thread.status.type !== 'notLoaded' || isHidden(thread) || thread.parentThreadId) continue;
+      if (starting && thread.threadSource === OURS) continue; // the server has it on disk before it says so
       found.add(threadId);
       fresh.push(thread);
     }
@@ -382,6 +395,7 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
     const replaced = fresh.length && inTerminal.length > 1 ? leftBehind(inTerminal) : new Map();
     for (const threadId of replaced.keys()) found.delete(threadId);
     for (const thread of fresh) {
+      if (loaded.has(thread.id)) { found.delete(thread.id); continue; } // it was only just being started
       const news = follow(thread.path);
       if (replaced.has(thread.id)) { news(); behind.set(thread.id, news); continue; }
       const window = { path: thread.path, source: thread.source, news, activity: 'idle', askers: new Set(), since: Date.now() };
@@ -665,10 +679,10 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
       // A subagent speaks for the session it works in: that one is still there when the answer comes.
       let session = store.session(idOf(threadId));
       while (session?.kind === 'subagent') session = store.session(store.parentOf(session.id, 'subagent'));
-      const permissionMode = modeIn((loaded.get(threadId) ?? plain.get(threadId))?.path);
-      if (session && permissionMode && permissionMode !== session.meta.permissionMode) core.upsertSession({ agent: 'codex', nativeId: session.nativeId, meta: { permissionMode } });
       return session?.id ?? null;
     },
+
+    modeOf: ({ nativeId }) => modeIn((loaded.get(nativeId) ?? plain.get(nativeId))?.path),
 
     async check(session) {
       const seen = loaded.get(session.nativeId);
@@ -738,13 +752,15 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
       } else {
         // One that comes too late has nobody any more who knows of it.
         const late = (result) => rpc.call('thread/delete', { threadId: result.thread.id }).catch((error) => log('warn', `could not remove ${result.thread.id}`, error));
-        const params = { cwd, model, sandbox: permissionMode, config: effort && { model_reasoning_effort: effort }, threadSource: 'agent_bridge' };
+        const params = { cwd, model, sandbox: permissionMode, config: effort && { model_reasoning_effort: effort }, threadSource: OURS };
         if (config.codex?.mayMessage !== false) permitMessages(params, usual.developer_instructions);
-        ({ thread } = await rpc.call('thread/start', params, { timeout: 100_000, late }));
+        starting += 1;
+        try { ({ thread } = await rpc.call('thread/start', params, { timeout: 100_000, late })); }
+        finally { starting -= 1; }
         note(thread); // its first message must not have to wait for the notice of it
       }
       if (name) await rpc.call('thread/name/set', { threadId: thread.id, name });
-      return { nativeId: thread.id, cwd: thread.cwd, meta: visible ? {} : { headless: true } };
+      return { nativeId: thread.id, cwd: thread.cwd, meta: visible ? {} : { headless: true, plain: false } };
     },
 
     async interrupt(session) {

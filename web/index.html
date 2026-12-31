@@ -407,7 +407,7 @@ svg{display:block}
 .pause-banner{display:flex;align-items:center;gap:12px;max-width:760px;margin:0 auto;padding:10px 12px;border:1px solid color-mix(in srgb,var(--danger) 40%,transparent);border-radius:10px;background:color-mix(in srgb,var(--danger) 7%,transparent);font-size:13px;color:var(--text);min-width:0}
 .pause-text{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;font-weight:600;white-space:nowrap}
 .pause-banner .btn{flex:0 0 auto}
-.pause-stack{position:sticky;top:-20px;z-index:3;margin:-20px -24px 12px;padding:20px 24px 10px;background:var(--bg);border-bottom:1px solid var(--line)}
+.pause-stack{position:sticky;top:-20px;z-index:3;max-height:24vh;overflow-y:auto;margin:-20px -24px 12px;padding:20px 24px 10px;background:var(--bg);border-bottom:1px solid var(--line)}
 .pause-stack .pause-banner + .pause-banner{margin-top:8px}
 .dlv.stale{color:var(--warn)}
 .dlv.stale i{background:var(--warn)}
@@ -1218,7 +1218,9 @@ svg{display:block}
  function isPaused(m) { return m.deliveries.some(isPausedDelivery); }
  function needsAttention(m) { return m.deliveries.some(isProblem); }
  function pairLabel(p) { return displayName(currentOf(p.a).id) + ' ↔ ' + displayName(currentOf(p.b).id); }
- function attentionCount() { return state.pauses.size + state.messages.filter(needsAttention).length; }
+ // Between sessions that are over there is nothing to resume, unless they are opened again.
+ function openPauses() { return Array.from(state.pauses.values()).filter(function (p) { return currentOf(p.a).live && currentOf(p.b).live; }); }
+ function attentionCount() { return openPauses().length + state.messages.filter(needsAttention).length; }
  function matchesFilter(m) {
   var f = state.filter;
   if (!f) return true;
@@ -1509,7 +1511,7 @@ svg{display:block}
   var msgs = visibleMessages();
   els.wsCount.textContent = msgs.length === state.messages.length ? t('count.all', { n: state.messages.length }) : t('count.filtered', { a: msgs.length, b: state.messages.length });
   var banners = []; // every paused pair, even one whose messages left the loaded window: its Resume must stay reachable
-  state.pauses.forEach(function (p) { banners.push(pauseBanner(p)); });
+  openPauses().forEach(function (p) { banners.push(pauseBanner(p)); });
   var col = s.querySelector('.stream-col') || h('div', { class: 'stream-col' });
   var old = new Map(Array.from(col.children, function (card) { return [card.getAttribute('data-id'), card]; }));
   var fresh = [];
@@ -1521,7 +1523,9 @@ svg{display:block}
    return card;
   });
   place(col, cards.length ? cards : [emptyBlock()]);
-  place(s, banners.length ? [h('div', { class: 'pause-stack' }, banners), col] : [col]);
+  var stack = h('div', { class: 'pause-stack' }, banners), shown = s.querySelector('.pause-stack');
+  if (shown && shown.isEqualNode(stack)) stack = shown;
+  place(s, banners.length ? [stack, col] : [col]);
   fresh.forEach(clampCards);
   s.scrollTop = follow ? s.scrollHeight : top;
   if (follow) state.newSinceFollow = 0;
@@ -1876,7 +1880,7 @@ svg{display:block}
  function handleEvent(name, raw) {
   var data = JSON.parse(raw);
   if (name === 'snapshot') { setConn('connected'); applySnapshot(data); }
-  else if (name === 'session') { state.sessions.set(data.id, data); schedulePanels(); }
+  else if (name === 'session') { state.sessions.set(data.id, data); if (state.pauses.size) scheduleRender(); else schedulePanels(); } // a pause goes with its sessions
   else if (name === 'message') { if (applyMessage(data) && !state.follow) state.newSinceFollow += 1; scheduleRender(); }
   else if (name === 'edge') { state.edges.push(data); schedulePanels(); }
   else if (name === 'pair') { applyPause(data); scheduleRender(); }

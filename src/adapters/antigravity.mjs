@@ -165,8 +165,10 @@ export default function create({ core, log, config, kv }) {
     let mine = false;
     let answer = '';
     let last = '';
+    let cut = false; // a turn that nobody stops ends with words, not with a call
     for (const line of lines) {
       const step = JSON.parse(line);
+      if (step.type === 'PLANNER_RESPONSE') cut = Boolean(step.tool_calls?.length) || step.status === 'CANCELED';
       if (step.type === 'USER_INPUT') mine = false;
       else if (step.type === 'SYSTEM_MESSAGE') {
         const sender = / sender=(\S+) /.exec(step.content)?.[1];
@@ -180,7 +182,7 @@ export default function create({ core, log, config, kv }) {
         if (mine && !step.tool_calls?.length) answer = step.content;
       }
     }
-    return answer || last;
+    return answer || (cut ? say('stopped unanswered') : last);
   }
 
   /** Conversations of one project message each other without the bridge; note it so that the graph and `hasReplied` know. */

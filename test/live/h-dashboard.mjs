@@ -80,6 +80,8 @@ try {
   const held = (await tell(cd.id, `For information: HELD-${run}, nothing is needed.`)).id;
   const spot = await until1(`return document.querySelector('#stream [data-id="${held}"] [data-action="reply"]') && (() => { const e = document.querySelector('#stream [data-id="${held}"] [data-action="reply"]'); e.scrollIntoView({ block: 'nearest' }); const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
   await js(`document.querySelector('#to').value = ${JSON.stringify(xd.id)}`);
+  const under = spot && await js(`const e = document.elementFromPoint(${spot.x}, ${spot.y}); return [e?.tagName, e?.id, e?.className, e?.closest('[data-id]')?.dataset.id === '${held}' ? 'its card' : 'NOT ITS CARD', 'view ' + innerWidth + 'x' + innerHeight].join(' ')`);
+  if (process.env.SHOT) { await p.shot(join(OUT, 'held.png')); console.log('SPOT', JSON.stringify(spot), under); }
   if (spot) {
     await p.on('Input.dispatchMouseEvent', { type: 'mousePressed', ...spot, button: 'left', clickCount: 1 });
     await tell(ag.id, `For information: HELD2-${run}, nothing is needed.`);
@@ -88,7 +90,7 @@ try {
     await sleep(200);
   }
   const chosen = await js(`return document.querySelector('#to').value`);
-  row(G, '按下“回复”时正好来了新消息：点击不丢，收件人不错', spot && chosen === cd.id, `writes to ${chosen === cd.id ? 'the right one' : chosen}`);
+  row(G, '按下“回复”时正好来了新消息：点击不丢，收件人不错', spot && chosen === cd.id, `writes to ${chosen === cd.id ? 'the right one' : chosen}; under the pointer: ${under || 'no reply button found'}`);
   await js(`document.querySelector('#reply-clear').click()`);
 
   // An agent asks its user, who answers on the page.

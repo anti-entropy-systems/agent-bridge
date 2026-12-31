@@ -431,8 +431,10 @@ export class Core {
 
   /** Start an independent session and hand it its task as a message from the dispatching session. */
   async dispatch({ from, agent, prompt, cwd, model, effort, name, permissionMode, args, visible = true }) {
-    const parent = this.sender(from, prompt);
+    let parent = this.sender(from, prompt);
     const adapter = this.adapter(agent);
+    const own = this.adapters.get(parent.agent)?.modeOf?.(parent); // it may have changed since the session was last heard of
+    if (own && own !== parent.meta.permissionMode) parent = this.upsertSession({ agent: parent.agent, nativeId: parent.nativeId, meta: { permissionMode: own } });
     const folder = cwd ?? parent.cwd;
     if (!folder) throw new BridgeError(say('no folder'));
     if (args && !(Array.isArray(args) && args.every((arg) => typeof arg === 'string'))) throw new BridgeError(say('bad arguments'));

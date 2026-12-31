@@ -57,11 +57,11 @@ function fakeApp() {
   };
   app.read = (id) => writeFileSync(join(box(id), 'read.json'), JSON.stringify(Object.fromEntries(app.mail(id).map((m) => [m.id, true]))));
   app.archive = (id) => writeFileSync(join(data, 'annotations', `${id}.pbtxt`), 'title:"x"  archived:true');
-  app.turn = (id, text) => {
+  app.turn = (id, text, more = {}) => {
     const dir = join(data, 'brain', id, '.system_generated', 'logs');
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, 'transcript_full.jsonl'), [
-      { type: 'PLANNER_RESPONSE', content: 'earlier' }, { type: 'SYSTEM_MESSAGE', content: 'mail' }, { type: 'PLANNER_RESPONSE', content: text },
+      { type: 'PLANNER_RESPONSE', content: 'earlier' }, { type: 'SYSTEM_MESSAGE', content: 'mail' }, { type: 'PLANNER_RESPONSE', content: text, ...more },
     ].map((s) => JSON.stringify(s)).join('\n'));
   };
   app.avatars = () => [...app.conversations.values()].filter((c) => c.tags?.includes('agent-bridge'));
@@ -417,6 +417,15 @@ test('sessions of different projects reach each other through avatars, those of 
   assert.deepEqual(all(), [[idOf(a), idOf(b)], [idOf(b), idOf(a)], [idOf(a), idOf(c)]]);
   assert.deepEqual([a, b, c].map((id) => app.mail(id).length), [1, 1, 1]);
   assert.equal(app.avatars().length, 3);
+});
+
+test('who waits for a conversation that is stopped in the middle of a call hears that, not what it said before', async () => {
+  const { app, core, claude, outsider } = await setup();
+  const { session } = await core.dispatch({ from: outsider.id, agent: 'antigravity', prompt: 'do it', cwd: app.root });
+  app.turn(session.nativeId, 'Let me run that.', { tool_calls: [{ name: 'run_command' }] });
+  app.set(session.nativeId, { status: IDLE, last_modified_time: stamp() });
+  await until('the word', () => claude.got.length);
+  assert.match(claude.got[0].body, /interrupted before it answered/);
 });
 
 test('an Antigravity session can dispatch into another project and gets the final text', async () => {
