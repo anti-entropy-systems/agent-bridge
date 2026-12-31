@@ -11,8 +11,8 @@ before(() => call('GET', '/health', undefined, { timeout: 20_000 }));
 after(async () => { await endLeads(); await call('POST', '/stop', {}, { start: false }).catch(() => {}); await cleanUp(); });
 
 const tool = async (name, args) => (await call('POST', '/tool', { name, args }, { timeout: 60_000 })).text;
-/** The id of the live session of that name. */
-const idOf = async (name) => (await tool('list_sessions', { query: name })).split('\n').find((line) => line.split('  ')[1] === name)?.split(' ')[0];
+/** The id of the live session of that name. One that is still starting is listed too, but has no id yet. */
+const idOf = async (name) => (await tool('list_sessions', { query: name })).split('\n').find((line) => /^(claude|codex):/.test(line) && line.split('  ')[1] === name)?.split(' ')[0];
 
 let boss;
 test('a Claude session registers, with its tools', async () => {

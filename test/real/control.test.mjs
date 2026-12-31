@@ -28,7 +28,7 @@ before(async () => {
   await core.start();
   const claude = lead('boss', { env: { AGENT_BRIDGE_PEER: 'the-boss' }, options: ['--permission-mode', 'acceptEdits'] });
   await claude.say('');
-  boss = await until('the boss', () => store.live().find((s) => s.name === 'boss' && s.meta.permissionMode));
+  boss = await until('the boss', () => store.live().find((s) => s.agent === 'claude' && s.meta.permissionMode));
 });
 afterEach((t) => { if (t.error) console.log(logs()); });
 after(async () => { await endLeads(); await core.stop(); http.close(); http.closeAllConnections(); await cleanUp(); });

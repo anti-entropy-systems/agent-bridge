@@ -22,7 +22,7 @@ const LOG = at('window.log');
 for (const key of Object.keys(process.env)) if (/^(CLAUDE|ANTHROPIC|OPENAI|CODEX|AGENT_BRIDGE_(?!VISIBLE|KEEP))/.test(key)) delete process.env[key];
 export const PORT = 40_000 + 2 * Math.floor(Math.random() * 3500);
 Object.assign(process.env, {
-  AGENT_BRIDGE_HOME: at('bridge'), AGENT_BRIDGE_PORT: String(PORT), AGENT_BRIDGE_ADAPTERS: 'claude,codex',
+  AGENT_BRIDGE_HOME: at('bridge'), AGENT_BRIDGE_PORT: String(PORT), AGENT_BRIDGE_ADAPTERS: 'claude,codex', AGENT_BRIDGE_LANG: 'en',
   // Without this the bridge would also serve the real ~/.claude.
   AGENT_BRIDGE_CLAUDE_DIRS: [at('claude'), at('claude-2')].join(delimiter), CLAUDE_CONFIG_DIR: at('claude'), CODEX_HOME: at('codex'),
   ANTHROPIC_BASE_URL: `http://127.0.0.1:${mock.port}`, ANTHROPIC_AUTH_TOKEN: 'none', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
