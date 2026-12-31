@@ -35,18 +35,18 @@ const peer = async (name, { dir = dirname(sock), file = `${randomUUID().replaceA
   writeFileSync(join(S, `${h.pid}.json`), JSON.stringify({ pid: h.pid, sessionId: randomUUID(), cwd: T, startedAt: Date.now(), peerProtocol: 1, kind: 'interactive', entrypoint: 'agent-bridge', pidDomain: e.pidDomain, messagingSocketPath: path, name, status: 'idle', ...entry }), { mode: 0o600 });
   return { h, server, path };
 };
-const all = [];
-const add = async (name, o) => { try { all.push([name, await peer(name, o)]); } catch (err) { console.log('could not make', name, err.message); } };
-await add('same-dir', {}); await add('own-dir', { dir: join(T, 'own') }); await add('odd-name', { file: `cc-msg-${randomUUID().replaceAll('-', '')}` });
-await add('no-domain', { entry: { pidDomain: undefined }, keyBody: { pidDomain: undefined } }); await add('wrong-start', { entry: { procStart: 'Mon Jan  1 00:00:00 2024' } }); await add('no-key', { key: false });
-await add('native-name', { file: basename(sock).replace(/[0-9a-f]{4}/, (x) => x.split('').reverse().join('')) });
-console.log('=== peers', all.map(([n, p]) => [n, p.h.pid, p.path].join(' ')).join('\n'));
-let t = a.turns(); a.say('[[call ListAgents {}]]'); await until(() => a.turns() > t); console.log('=== ListAgents\n' + a.results().at(-1));
-for (const [name, p] of all) { t = a.turns(); a.say(`[[call SendMessage {"to":"${name}","message":"hi ${name}"}]]`); await until(() => a.turns() > t); console.log('--- send to', name, '=>', a.results().at(-1)?.slice(0, 400)); }
-await sleep(500); console.log('=== frames received'); for (const [n, b] of seen) console.log(n, JSON.stringify(b.slice(0, 900)));
-// answer it as same-dir
-const me = all[0][1]; const key = JSON.parse(readFileSync(join(S, readdirSync(S).find((f) => f.startsWith(`${e.pid}.`) && f.endsWith('.key'))), 'utf8')); t = a.turns();
-const post = (from) => new Promise((r) => { const s = connect(sock, () => s.end(`${JSON.stringify({ type: 'auth', token: key.peerToken })}\n${JSON.stringify({ msgV: 1, msg_id: randomUUID(), type: 'user', message: { role: 'user', content: `<cross-session-message from="uds:${from}" from-name="codex: x">\n[[call SendMessage {"to":"$FROM","message":"pong"}]]\n</cross-session-message>` }, priority: 'next', from: `uds:${from}` })}\n`)); s.on('error', (x) => r(x.message)).on('close', () => r('closed')).resume(); });
-console.log('=== post', await post(me.path)); console.log('turned', await until(() => a.turns() > t, 8000)); console.log(a.results().at(-1)?.slice(0, 500)); await sleep(500); console.log('frames', JSON.stringify(seen.at(-1)).slice(0, 900));
-const proj = sh(`find ${CFG}/projects -name '*.jsonl'`); console.log('=== transcript', proj); console.log(sh(`grep -h origin ${proj.split('\n')[0]} | head -c 900`));
-for (const [, p] of all) { p.h.kill(); p.server.close(); } a.child.stdin.end(); mock.close(); setTimeout(() => process.exit(), 1500);
+
+const all = []; const own = await peer('own-dir', { dir: join(T, 'own') }); const same = await peer('same-dir', {});
+const key = JSON.parse(readFileSync(join(S, readdirSync(S).find((f) => f.startsWith(`${e.pid}.`) && f.endsWith('.key'))), 'utf8'));
+const frame = (from, order) => ({ msgV: 1, msg_id: randomUUID(), type: 'user', message: { role: 'user', content: `<cross-session-message from="uds:${from}" from-name="codex: x">\n${order}\n</cross-session-message>` }, priority: 'next', from: `uds:${from}` });
+const post = (lines) => new Promise((r) => { const s = connect(sock, () => s.end(lines.map((l) => JSON.stringify(l) + '\n').join(''))); s.on('error', (x) => r(x.message)).on('close', () => r('closed')).resume(); });
+for (const [what, from, auth] of [['answer to own-dir', own.path, true], ['answer to same-dir', same.path, true], ['no auth line', same.path, false], ['wrong token', same.path, 'bad']]) {
+  let t = a.turns(); seen.length = 0;
+  console.log('===', what, await post([...(auth ? [{ type: 'auth', token: auth === true ? key.peerToken : 'x' }] : []), frame(from, '[[call SendMessage {"to":"$FROM","message":"pong"}]]')]));
+  console.log('turned', await until(() => a.turns() > t, 5000), a.results().at(-1)?.slice(0, 700)); await sleep(300); console.log('frames', seen.length, JSON.stringify(seen.at(-1) ?? null).slice(0, 300));
+}
+// what a new session clears away
+const dir = dirname(sock); own.server.close(); const stale = join(dir, 'ab12cd34.sock'); const stale2 = join(dir, '999999.sock');
+for (const f of [stale, stale2]) { const c = spawn(process.execPath, ['-e', `require('net').createServer().listen(${JSON.stringify(f)}, () => process.kill(process.pid, 'SIGKILL'))`]); await new Promise((r) => c.on('exit', r)); }
+console.log('before', readdirSync(dir)); const b = claude('beta'); b.say('[[say hi]]'); await until(() => b.turns() > 0); await sleep(1500); console.log('after', readdirSync(dir), readdirSync(S));
+b.child.kill('SIGTERM'); await sleep(1500); console.log('after SIGTERM of beta', b.child.exitCode, b.child.signalCode, readdirSync(S)); same.h.kill(); a.child.stdin.end(); mock.close(); setTimeout(() => process.exit(), 1500);

@@ -16,3 +16,18 @@ jobs:
         with: { node-version: 24 }
       - run: npm install -g --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code
       - run: node probe/claude.mjs
+  codex:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: npm install -g @openai/codex
+      - if: runner.os == 'macOS'
+        run: brew install --cask iterm2 --no-quarantine || brew install --cask iterm2
+      - run: node probe/codex.mjs
