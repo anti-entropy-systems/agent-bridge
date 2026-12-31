@@ -149,10 +149,10 @@ export default function create({ core, log, config, kv }) {
   /** `working` covers subagents, so this is the end of the work and not only of a turn. */
   function finished(row, session) {
     if (session.kind === 'subagent') return core.endSession(session.id, 'finished');
-    const boss = store.parentOf(session.id, 'dispatched');
-    if (!boss || kv.get(`turn:${row.id}`) === row.at) return undefined;
+    const listeners = core.listeners(session.id);
+    if (!listeners.length || kv.get(`turn:${row.id}`) === row.at) return undefined;
     collect();
-    if (boss.startsWith('antigravity:')) noteMail(boss.slice('antigravity:'.length));
+    for (const id of listeners) if (id.startsWith('antigravity:')) noteMail(id.slice('antigravity:'.length));
     core.turnEnded(session.id, { text: finalText(row.id) }).catch((error) => log('error', `${session.id}: end of turn`, error));
     return kv.set(`turn:${row.id}`, row.at);
   }

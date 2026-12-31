@@ -214,7 +214,7 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
   }
 
   async function turnEnded(threadId) {
-    if (!store.parentOf(idOf(threadId), 'dispatched')) return;
+    if (!core.listeners(idOf(threadId)).length) return;
     const { data: [turn] } = await rpc.call('thread/turns/list', { threadId, limit: 1, sortDirection: 'desc', itemsView: 'full' });
     if (unread.has(threadId)) await settle(threadId);
     let text = turn?.error ? say('turn failed', { reason: turn.error.message }) : turn?.items.findLast((item) => item.type === 'agentMessage')?.text;
@@ -309,15 +309,17 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
     }
     unlisted = nameless;
     searched = true;
-    for (const [threadId, window] of plain) {
+    for (const [threadId, window] of [...plain]) {
       if (found.has(threadId)) continue;
       catchUp(threadId, window);
+      // Before the session ends: nobody shall see one that is over and a message to it that is still on its way.
+      for (const [id, entry] of [...queued]) if (entry.threadId === threadId) await withdraw(id, entry).catch((error) => log('warn', `could not take back ${id}`, error));
       plain.delete(threadId);
       kv.delete(`tools:${threadId}`);
       if (!loaded.has(threadId)) core.endSession(idOf(threadId), 'closed');
     }
     // Whoever opens the thread again some day must not find old mail in it.
-    for (const [id, entry] of queued) if (!plain.has(entry.threadId)) await withdraw(id, entry);
+    for (const [id, entry] of [...queued]) if (!plain.has(entry.threadId)) await withdraw(id, entry);
   }
 
   /** Read what a plain window has done since the last look. */

@@ -413,8 +413,14 @@ export class Core {
     return { session: this.store.session(child.id), message };
   }
 
-  /** A turn finished. Its final text goes to whoever waits for an answer and got none: `to`, or else the session that dispatched this one. */
-  async turnEnded(id, { text, to = [this.store.parentOf(id, 'dispatched')].filter(Boolean) } = {}) {
+  /** Who is told the last words of a session: the one that dispatched it, and the user if they have asked it something. In its own window it often just says the answer. */
+  listeners(id) {
+    const user = `${HUMAN}:dashboard`;
+    return [...new Set([this.store.parentOf(id, 'dispatched'), this.store.unanswered(user, id).length && user])].filter(Boolean);
+  }
+
+  /** A turn finished. Its final text goes to whoever waits for an answer and got none. */
+  async turnEnded(id, { text, to = this.listeners(id) } = {}) {
     this.setActivity(id, 'idle');
     for (const asker of to) {
       const boss = this.current(this.store.session(asker));

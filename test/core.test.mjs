@@ -198,6 +198,18 @@ test('a dispatched session reports back once per task, and only if it stayed sil
   assert.deepEqual(claude.delivered.map((d) => d.body), ['done', 'my reply']);
 });
 
+test('a window of the user answers what they asked on the dashboard, even if it only says it', async () => {
+  const { core, add } = setup();
+  add('codex', 'aaa');
+  const said = () => core.store.messages({ limit: 9 }).filter((m) => m.from === 'codex:aaa').map((m) => m.body);
+  await core.turnEnded('codex:aaa', { text: 'said to the user in the window' });
+  assert.deepEqual(said(), []);
+  await core.send({ from: core.user().id, to: 'codex:aaa', body: 'how far?' });
+  await core.turnEnded('codex:aaa', { text: 'half way' });
+  await core.turnEnded('codex:aaa', { text: 'something else, in the window' });
+  assert.deepEqual(said(), ['half way']);
+});
+
 test('what a session says before it has read a message is no answer to that message', async () => {
   const { core, add, claude, codex } = setup();
   add('claude', 'aaa');
