@@ -10,7 +10,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { BridgeError, NeedsUser } from '../core.mjs';
 import { endProgram } from '../end-program.mjs';
-import { checkArgs, checkMode, refuseArgs } from '../launch-options.mjs';
+import { checkArgs, checkMode } from '../launch-options.mjs';
 import { openTerminal } from '../terminal.mjs';
 import { CODEX_HOME, Rpc, ensureServer, findCodex, isServing, portOf, sameFile } from './codex-server.mjs';
 import { windowArgs } from './codex-window.mjs';
@@ -466,7 +466,7 @@ export default function create({ core, log, config, kv }) {
 
     async launch({ cwd: folder, model, effort, name, visible, parent, permissionMode, args }) {
       checkMode(permissionMode, { agent: 'Codex', modes: MODES, parent });
-      if (!visible) refuseArgs(args, 'a Codex session without a window has no command line. Leave visible out to open a window');
+      if (!visible && args?.length) throw new BridgeError('args cannot be given here: a Codex session without a window has no command line. Leave visible out to open a window');
       const extra = checkArgs(args, { reserved: RESERVED });
       const plan = windowArgs(extra, '.', []);
       if (!plan || plan.because) throw new BridgeError(`these args do not start a new session the bridge can reach${plan ? `: ${plan.because}` : ''}`);

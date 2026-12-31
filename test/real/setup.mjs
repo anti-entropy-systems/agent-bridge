@@ -42,7 +42,8 @@ if (process.platform === 'linux' && process.env.AGENT_BRIDGE_VISIBLE) writeFileS
 const read = (file) => (existsSync(file) ? readFileSync(file, 'utf8') : '');
 /** What the bridge, Codex and a window have to say, for the output of a failed test. */
 export const logs = () => [at('bridge', 'daemon.log'), at('bridge', 'codex-window.log'), at('bridge', 'codex', 'server.log'), LOG]
-  .map((file) => [file, read(file)]).filter(([, text]) => text).map(([file, text]) => `--- ${file}\n${JSON.stringify(text.slice(-3000)).replaceAll('\\n', '\n')}`).join('\n');
+  .map((file) => [file, read(file)]).filter(([, text]) => text).map(([file, text]) => `--- ${file}\n${JSON.stringify(text.slice(-3000)).replaceAll('\\n', '\n')}`).join('\n')
+  + ['claude', 'codex'].map((agent) => `\n--- last asked by ${agent}\n${requests(agent).slice(-2).map((line) => { const { body, step } = JSON.parse(line); return `${JSON.stringify((body.input ?? body.messages).slice(-2)).slice(-1200)} => ${JSON.stringify(step)}`; }).join('\n')}`).join('');
 
 export async function until(what, probe, timeout = 20_000) {
   for (const end = Date.now() + timeout; Date.now() < end; await sleep(100)) { const hit = await probe(); if (hit) return hit; }

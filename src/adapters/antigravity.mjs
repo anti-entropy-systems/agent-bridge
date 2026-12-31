@@ -454,7 +454,9 @@ export default function create({ core, log, config, kv }) {
     async notify(session, { message, recipient }) { tell(session.nativeId, message, recipient); },
 
     /** `visible` has no effect: the App lists every conversation. */
-    async launch({ cwd, model, effort, name }) {
+    async launch({ cwd, model, effort, name, permissionMode, args }) {
+      if (permissionMode !== undefined) throw new BridgeError('Antigravity takes what a conversation may do from the settings of the App and its projects, so it has no permission mode to give here');
+      if (args?.length) throw new BridgeError('args cannot be given here: an Antigravity conversation has no command line');
       if (!(await connect())) throw new NeedsUser(OFF);
       if (!cwd || !existsSync(cwd)) throw new BridgeError(`no such folder: ${cwd}`);
       if (effort && !model) throw new BridgeError('Antigravity has effort only as part of the model: give a model too, for example "gemini-4-carbon" with "high"');
@@ -467,6 +469,16 @@ export default function create({ core, log, config, kv }) {
     },
 
     async interrupt(session) { await server('CancelCascadeInvocation', { cascadeId: session.nativeId }); },
+
+    /** Stops it with its subagents and puts it in the App's archive, from where the user can take it up again. */
+    async close(session) {
+      await server('ForceStopCascadeTree', { conversationId: session.nativeId });
+      await app(CONVERSATIONS, 'UpdateConversation', { conversationId: session.nativeId, annotations: { archived: true } });
+    },
+
+    async setEngine() {
+      throw new NeedsUser('Antigravity lets only its own window change the model of a conversation: the model menu below it, which includes the effort');
+    },
 
     async health() {
       if (!(await connect())) return { ok: true, degraded: 'the App is not running, so messages to it fail' };

@@ -29,7 +29,3 @@ export function checkArgs(args = [], { reserved }) {
   if (taken) throw new BridgeError(`${taken.split('=')[0]} cannot be given in args: the bridge sets it itself, or has a parameter for it (permission_mode, model, effort, cwd, name)`);
   return args;
 }
-
-export function refuseArgs(args, why) {
-  if (args?.length) throw new BridgeError(`args cannot be given here: ${why}`);
-}
