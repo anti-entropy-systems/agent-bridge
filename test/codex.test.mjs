@@ -198,6 +198,15 @@ test('a message arrives as another session\'s, never as the user\'s, and is conf
   await until(() => store.message(message.id).state === 'confirmed', 'confirmed');
 });
 
+test('a message from the user at the dashboard says so, and can be answered', async () => {
+  const { server, live, core } = await setup();
+  server.start('one');
+  await live('one');
+  await core.send({ from: core.user().id, to: 'codex:one', body: 'how far?' });
+  const { params } = server.calls.find((c) => c.method === 'turn/start');
+  assert.match(params.toolOutput.output, /<source_thread_id>human:dashboard<\/source_thread_id>\n  <input>From your user, .*\n\nhow far\?<\/input>/);
+});
+
 test('a name given before the session is registered is kept', async () => {
   const { server, session, live } = await setup();
   server.start('one');

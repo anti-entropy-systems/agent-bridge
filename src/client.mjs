@@ -3,11 +3,12 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { lacksElevation, loadConfig, loadToken } from './config.mjs';
+import { say } from './text.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
-/** Variables that would make the daemon, and every agent it later launches, look like a child of this session. */
-const INHERITED = /^(CLAUDE|CODEX_THREAD|CODEX_SANDBOX|ANTIGRAVITY)/i;
+/** Variables that would make the daemon, and every agent it later launches, look like a child of this session, or give them its name. */
+const INHERITED = /^(CLAUDE|CODEX_THREAD|CODEX_SANDBOX|ANTIGRAVITY|AGENT_BRIDGE_PEER$)/i;
 
 export const cleanEnv = (env = process.env) =>
   Object.fromEntries(Object.entries(env).filter(([key]) => !INHERITED.test(key) || key === 'CLAUDE_CONFIG_DIR'));
@@ -28,7 +29,7 @@ const notUp = (error) => error.cause?.code === 'ECONNREFUSED' || error.status ==
 
 function spawnDaemon(config) {
   if (lacksElevation(config)) {
-    throw new Error('the bridge is not running, and this process may not start it: it has no administrator rights, and neither would the agents the bridge launches');
+    throw new Error(say('may not start'));
   }
   const script = join(HERE, 'daemon.mjs');
   const options = { windowsHide: true, stdio: 'ignore', cwd: config.home, env: cleanEnv() };

@@ -4,6 +4,21 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+- The dashboard is back: `agent-bridge dashboard` shows messages, sessions and the session graph live, and you can write to agents and answer them there. What you write is marked as coming from you.
+- `agent-bridge send`, `dispatch`, `set-model`, `interrupt` and `close` for people. They refuse to run inside an agent.
+- `dispatch --wait <seconds>` on the command line prints the answer of the new session.
+- `dispatch` takes a permission mode, and further arguments for the command line of `claude` or `codex` (`args`, or what follows `--`).
+- `list_sessions` and `agent-bridge sessions` show who dispatched a session, which ones are still starting, and with `dispatched_by` or `--by` those that failed to start and why.
+- Tools to close a dispatched session and to change the model or effort of a running one.
+- The recipient `*` for every live session.
+- A pair of sessions that exchanges more than 12 messages within 2 minutes is paused until you resume it (`loopGuard`).
+- Fixed names for the sessions of a folder with `.agent-bridge.json`, `.agent-bridge.local.json` or `AGENT_BRIDGE_PEER`, in the format of 0.2.
+- English and Chinese for what the bridge says to agents and on the command line (`language`, `AGENT_BRIDGE_LANG`).
+- An [HTTP API](docs/http-api.md) for scripts, with `client_msg_id` for safe retries, and the tools as MCP over HTTP. It differs from the one of 0.2.
+- `reply_to` when sending with the tools of the bridge. Without it, the message answered is still worked out.
+- `embedOrigins` lists pages that may show the dashboard in a frame.
+
 ## [1.0.0-alpha.3] - 2026-12-31
 
 A rewrite in Node.js, which shares no code with 0.2 and does not read its data.

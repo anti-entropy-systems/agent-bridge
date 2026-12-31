@@ -13,7 +13,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
-import { BridgeError, NeedsUser, explain } from '../core.mjs';
+import { BridgeError, explain, HUMAN, NeedsUser } from '../core.mjs';
 
 const CONVERSATIONS = 'product.v1.ConversationService';
 const SERVER = 'exa.language_server_pb.LanguageServerService';
@@ -35,7 +35,7 @@ const running = (pid) => { try { process.kill(pid, 0); return true; } catch (err
 const pathOf = (uri) => resolve(decodeURIComponent(uri.replace(/^file:\/\/\/?(?=[a-z](?::|%3a))/i, '').replace(/^file:\/\//, '')));
 const samePath = (a, b) => resolve(a).toLowerCase() === resolve(b).toLowerCase();
 const oneLine = (text) => text.replace(/\s+/g, ' ').trim();
-const labelOf = (s) => `${s.agent}: ${oneLine(s.name || `${s.cwd ? basename(s.cwd) : 'session'} ${s.nativeId.slice(0, 8)}`)}`;
+const labelOf = (s) => (s.agent === HUMAN ? s.name : `${s.agent}: ${oneLine(s.name || `${s.cwd ? basename(s.cwd) : 'session'} ${s.nativeId.slice(0, 8)}`)}`);
 const titleOf = (s) => `${MARK} ${labelOf(s)} (address only, do not type here)`;
 
 export default function create({ core, log, config, kv }) {
@@ -431,7 +431,7 @@ export default function create({ core, log, config, kv }) {
         from = await avatarFor(sender, project);
         if (!(await conversation(from))) { dropAvatar(from); from = await avatarFor(sender, project); }
         // The agent only sees a conversation id as the sender, which does not say who that is.
-        content = `From ${sender.agent} session "${oneLine(sender.name || sender.nativeId)}"${sender.cwd ? ` in ${sender.cwd}` : ''}:\n\n${message.body}`;
+        if (sender.agent !== HUMAN) content = `From ${sender.agent} session "${oneLine(sender.name || sender.nativeId)}"${sender.cwd ? ` in ${sender.cwd}` : ''}:\n\n${message.body}`;
       }
       const before = new Set(mailNames(id));
       await server('SendAgentMessage', {

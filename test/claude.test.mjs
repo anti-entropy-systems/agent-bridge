@@ -148,6 +148,19 @@ test('a message arrives in Claude\'s own form and can be answered at its `from`'
   assert.equal(avatars().length, 0);
 });
 
+test('a message from the user at the dashboard says so, and its answer goes back there', { skip: live }, async () => {
+  const claude = await fakeClaude();
+  const { core, store, stop } = await bridge();
+  const { id: user } = core.user();
+  await core.send({ from: user, to: `claude:${claude.sessionId}`, body: 'how far?' });
+  const [frame] = await until('the frame', () => claude.frames.length && claude.frames);
+  assert.match(frame.message.content, /^<cross-session-message from="uds:[^"]+" from-name="your user \(dashboard\)">\nFrom your user, .*\n\nhow far\?\n<\/cross-session-message>$/);
+  await claude.reply(avatars().find((a) => a.name === 'your user (dashboard)'), 'done');
+  const answer = await until('the answer', () => store.recentMessages(5, 0).find((m) => m.to === user));
+  assert.deepEqual([answer.body, answer.state], ['done', 'confirmed']);
+  await stop();
+});
+
 test('a message is confirmed by the transcript, not by its arrival in the queue', { skip: live }, async () => {
   const claude = await fakeClaude({ status: 'busy' });
   const { core, store, adapter, addCodex, stop } = await bridge();
