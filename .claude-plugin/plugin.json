@@ -1,6 +1,6 @@
 {
   "name": "agent-bridge",
-  "version": "1.0.0-alpha.4",
+  "version": "1.0.0-alpha.5",
   "description": "Messages between Claude Code, Codex and Antigravity sessions, through each one's own session messaging",
   "author": {
     "name": "LingXuanYin"

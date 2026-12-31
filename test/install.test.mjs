@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, delimiter, join } from 'node:path';
@@ -63,6 +64,27 @@ test('an update leaves no file of the old version behind', () => {
   writeFileSync(join(at.plugin, 'src', 'gone.mjs'), '');
   install(at);
   assert.equal(existsSync(join(at.plugin, 'src', 'gone.mjs')), false);
+});
+
+test('an update waits for a program that is still in the folder', { skip: process.platform !== 'win32' }, async () => {
+  const at = machine();
+  install(at);
+  const reader = spawn(process.execPath, ['-e', 'console.log(1); setTimeout(() => {}, 1000)'], { cwd: join(at.plugin, 'src'), stdio: ['ignore', 'pipe', 'ignore'] });
+  await once(reader.stdout, 'data');
+  install(at);
+  assert.ok(existsSync(join(at.plugin, 'plugin.json')) && existsSync(join(at.plugin, 'src', 'core.mjs')));
+});
+
+test('an update that could not empty the folder can be repeated', { skip: process.platform !== 'win32' }, async () => {
+  const at = machine();
+  install(at);
+  const reader = spawn(process.execPath, ['-e', 'console.log(1); process.stdin.resume()'], { cwd: join(at.plugin, 'src'), stdio: ['pipe', 'pipe', 'ignore'] });
+  await once(reader.stdout, 'data');
+  assert.throws(() => install(at), /EBUSY|EPERM/);
+  reader.stdin.end();
+  await once(reader, 'exit');
+  install(at);
+  assert.ok(existsSync(join(at.plugin, 'src', 'core.mjs')));
 });
 
 test('a linked plugin folder is unlinked, never emptied', () => {

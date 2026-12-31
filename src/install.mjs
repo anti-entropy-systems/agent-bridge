@@ -60,6 +60,15 @@ function launcherFiles(home, path) {
 
 const antigravityFolder = (home) => join(home, '.gemini', 'config', 'plugins', 'agent-bridge');
 
+/** The App looks at the files whenever they change, and Windows deletes nothing that is in use. `maxRetries` ignores EPERM. */
+function remove(path) {
+  for (let tries = 20; ; tries -= 1) {
+    try { return rmSync(path, { recursive: true }); }
+    catch (error) { if (!tries || !/^(EPERM|EBUSY|EACCES|ENOTEMPTY)$/.test(error.code)) throw error; }
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
+  }
+}
+
 /** Empties the folder but keeps it: the App runs the plugin's server from inside it, so Windows would not delete it. */
 function clearAntigravity(folder) {
   const found = lstatSync(folder, { throwIfNoEntry: false });
@@ -70,7 +79,9 @@ function clearAntigravity(folder) {
   if (readdirSync(folder).length && (!existsSync(manifest) || JSON.parse(readFileSync(manifest, 'utf8')).name !== 'agent-bridge')) {
     throw new Error(`${folder} exists and is not this bridge's; move it away first`);
   }
-  for (const name of readdirSync(folder)) rmSync(join(folder, name), { recursive: true });
+  // The manifest goes last, so that a folder that could not be emptied is still known as the bridge's.
+  const names = readdirSync(folder).sort((a, b) => (a === 'plugin.json') - (b === 'plugin.json'));
+  for (const name of names) remove(join(folder, name));
   return true;
 }
 

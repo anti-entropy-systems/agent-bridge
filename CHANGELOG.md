@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
-## [1.0.0-alpha.4] - 2026-12-31
+## [1.0.0-alpha.5] - 2026-12-31
 
 ### Added
 - The dashboard is back: `agent-bridge dashboard` shows messages, sessions and the session graph live, and you can write to agents and answer them there. What you write is marked as coming from you.
@@ -30,6 +30,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ### Fixed
 - Commands in a Codex window get the environment of its terminal again. The bridge took settings Codex merely lists for settings the user had made, and said so in every window.
+- Updating the plugin of Antigravity while the App looks at its files. A failed update could not be repeated.
 - Dispatching Claude Code on Windows works when it was installed with npm.
 - A Codex session without a window can use the tools of the bridge. Before, Codex waited for an approval nobody could give.
 
