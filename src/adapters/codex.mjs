@@ -141,7 +141,11 @@ export default function create({ core, log, config, kv }) {
     if (method === 'thread/started') started(params.thread);
     // A thread that is deleted or archived while open is unloaded without a word about closing.
     else if (/^thread\/(closed|deleted|archived)$/.test(method)) closed(threadId);
-    else if (method === 'thread/name/updated') { if (isLive(threadId)) register({ ...loaded.get(threadId), id: threadId, name: params.threadName }); }
+    else if (method === 'thread/name/updated') {
+      const seen = loaded.get(threadId);
+      if (seen) seen.name = params.threadName;
+      if (isLive(threadId)) register({ ...seen, id: threadId });
+    }
     else if (method === 'thread/status/changed' && params.status.type !== 'notLoaded') {
       const seen = loaded.get(threadId);
       if (seen) changed(threadId, seen, activityOf(params.status));
@@ -216,7 +220,7 @@ export default function create({ core, log, config, kv }) {
     const known = store.session(idOf(thread.id));
     core.upsertSession({
       agent: 'codex', nativeId: thread.id, kind: thread.parentThreadId ? 'subagent' : known?.kind, continues, parent,
-      name: thread.name ?? thread.agentNickname ?? undefined, cwd: thread.cwd, activity: seen.activity,
+      name: seen.name ?? thread.agentNickname ?? undefined, cwd: thread.cwd, activity: seen.activity,
       meta: known?.meta.unreachable ? { unreachable: false } : undefined,
     });
   }

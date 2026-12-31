@@ -198,6 +198,14 @@ test('a message arrives as another session\'s, never as the user\'s, and is conf
   await until(() => store.message(message.id).state === 'confirmed', 'confirmed');
 });
 
+test('a name given before the session is registered is kept', async () => {
+  const { server, session, live } = await setup();
+  server.start('one');
+  server.notify('thread/name/updated', { threadId: 'one', threadName: 'early' });
+  await live('one');
+  assert.equal(session('one').name, 'early');
+});
+
 test('a session that is deleted or archived while open is unregistered', async () => {
   const { server, store, live } = await setup();
   for (const how of ['deleted', 'archived']) {
