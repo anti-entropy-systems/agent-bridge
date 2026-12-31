@@ -93,7 +93,7 @@ function clearAntigravity(folder) {
 const accountsOf = (home, env, dirs) => claudeFolders({ dirs, env, home }).filter((folder) => existsSync(folder))
   .map((folder) => ({ folder, env: envFor(folder, cleanEnv(env), { env, home }) }));
 
-/** Without this, whoever had the plugin under its former name would have it twice. */
+/** Both agents know a marketplace by its source: as long as the former name is there, the present one cannot be added. */
 function retire(run, agent, env) {
   for (const args of [[agent === 'claude' ? 'uninstall' : 'remove', FORMER.plugin], ['marketplace', 'remove', FORMER.market]]) {
     try { run(agent, ['plugin', ...args], env); } catch { /* was not there */ }
@@ -120,16 +120,17 @@ export function install({
 
   for (const account of accountsOf(home, env, claudeDirs)) {
     serve(() => {
+      retire(run, 'claude', account.env);
       run('claude', ['plugin', 'marketplace', 'add', source], account.env);
       run('claude', ['plugin', 'marketplace', 'update', MARKET], account.env);
       run('claude', ['plugin', 'install', PLUGIN], account.env);
       run('claude', ['plugin', 'update', PLUGIN], account.env);
-      retire(run, 'claude', account.env);
       return `Claude Code: ${PLUGIN} in ${account.folder}`;
     });
   }
   if (files.length) {
     serve(() => {
+      retire(run, 'codex');
       try { run('codex', ['plugin', 'marketplace', 'add', source]); }
       catch {
         // Codex keeps a marketplace's first source; Claude Code moves to the new one by itself.
@@ -138,7 +139,6 @@ export function install({
       }
       if (!existsSync(source)) run('codex', ['plugin', 'marketplace', 'upgrade', MARKET]);
       addToCodex(home, run);
-      retire(run, 'codex');
       mkdirSync(join(home, '.local', 'bin'), { recursive: true });
       for (const { file, text } of files) writeFileSync(file, text, { mode: 0o755 });
       return `Codex: ${PLUGIN}, and "codex" in ${join(home, '.local', 'bin')}`;

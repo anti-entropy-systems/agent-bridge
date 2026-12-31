@@ -30,18 +30,18 @@ test('every agent gets the plugin its own way, repeatedly, and uninstall takes i
   const at = machine();
   for (let i = 0; i < 2; i += 1) assert.equal(install(at).length, 3);
   assert.deepEqual(at.ran.slice(0, at.ran.length / 2), [
+    // As long as the former name is there, the agents do not take the present one.
+    'claude plugin uninstall agent-bridge@agent-bridge',
+    'claude plugin marketplace remove agent-bridge',
     'claude plugin marketplace add anti-entropy-systems/agent-bridge',
     'claude plugin marketplace update anti-entropy',
     'claude plugin install agent-bridge@anti-entropy',
     'claude plugin update agent-bridge@anti-entropy',
-    // Under its former name it would be there twice.
-    'claude plugin uninstall agent-bridge@agent-bridge',
-    'claude plugin marketplace remove agent-bridge',
+    'codex plugin remove agent-bridge@agent-bridge',
+    'codex plugin marketplace remove agent-bridge',
     'codex plugin marketplace add anti-entropy-systems/agent-bridge',
     'codex plugin marketplace upgrade anti-entropy',
     'codex plugin add agent-bridge@anti-entropy',
-    'codex plugin remove agent-bridge@agent-bridge',
-    'codex plugin marketplace remove agent-bridge',
   ]);
   assert.ok(existsSync(join(at.plugin, 'bin', 'mcp.mjs')) && existsSync(join(at.plugin, 'skills', 'agent-bridge', 'SKILL.md')));
   assert.deepEqual(readdirSync(at.dirs.own), WINDOWS ? ['codex', 'codex.cmd', 'codex.ps1'] : ['codex']);
@@ -143,7 +143,7 @@ test('a new source replaces the one Codex already has', () => {
   let refused = false;
   const at = machine({ agents: ['.codex'], fails: (line) => line.includes('marketplace add') && !refused && (refused = true) });
   install({ ...at, source: 'someone/fork@v2' });
-  assert.deepEqual(at.ran.slice(0, 3), ['codex plugin marketplace add someone/fork@v2', 'codex plugin marketplace remove anti-entropy', 'codex plugin marketplace add someone/fork@v2']);
+  assert.deepEqual(at.ran.slice(2, 5), ['codex plugin marketplace add someone/fork@v2', 'codex plugin marketplace remove anti-entropy', 'codex plugin marketplace add someone/fork@v2']);
 });
 
 test('agents that are not on the machine are left out, and a useless PATH order is refused', () => {
