@@ -56,11 +56,11 @@ export const heard = (agent, ...words) => until(`${agent} hears ${words}`, () =>
 
 const leads = [];
 /** A Claude session with the plugin, which a test talks to as its user. */
-export function lead(name, { account = 'claude', env = {}, options = [] } = {}) {
+export function lead(name, { account = 'claude', env = {}, options = [], detached = false } = {}) {
   const child = spawn(claudeProgram(), [
     '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--plugin-dir', root, '--name', name,
     '--allowedTools', 'ListAgents,SendMessage,mcp__plugin_agent-bridge_agent-bridge', ...options,
-  ], { cwd: at('work'), env: { ...process.env, CLAUDE_CONFIG_DIR: at(account), ...env }, stdio: ['pipe', 'pipe', 'inherit'], windowsHide: true });
+  ], { cwd: at('work'), env: { ...process.env, CLAUDE_CONFIG_DIR: at(account), ...env }, stdio: ['pipe', 'pipe', 'inherit'], windowsHide: true, detached });
   const seen = [];
   let text = '';
   child.stdout.setEncoding('utf8').on('data', (chunk) => {

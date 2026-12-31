@@ -2,6 +2,7 @@
 // AGENT_BRIDGE_VISIBLE=1 also opens windows, which stay open when a test fails.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
+import { execFileSync } from 'node:child_process';
 import { DISPATCH, answer, at, cleanUp, endLeads, heard, lead, order, until } from './setup.mjs';
 
 const { call } = await import('../../src/client.mjs');
@@ -65,4 +66,18 @@ test('sessions of two accounts see each other, and write to each other without t
 test('sessions that end are unregistered', async () => {
   boss.child.stdin.end();
   await until('boss gone', async () => !(await idOf('boss')));
+});
+
+test('a daemon that a session started goes on when that session is killed with all it started', async () => {
+  const health = () => call('GET', '/health', undefined, { start: false }).catch(() => null);
+  await call('POST', '/stop', {}, { start: false });
+  await until('the end of the first daemon', async () => !(await health()));
+  // On Unix a group of its own, as a terminal gives it one.
+  const starter = lead('starter', { detached: process.platform !== 'win32' });
+  await starter.say('');
+  const { pid } = await until('a daemon', health);
+  if (process.platform === 'win32') execFileSync('taskkill', ['/T', '/F', '/PID', String(starter.child.pid)], { stdio: 'ignore' });
+  else process.kill(-starter.child.pid, 'SIGKILL');
+  await until('the session unregistered', async () => !(await idOf('starter')), 30_000);
+  assert.equal((await health())?.pid, pid);
 });

@@ -177,8 +177,11 @@ export function windowArgs(args, cwd, remote) {
 }
 
 /** Give a thread the environment of the terminal its window is in, as if Codex itself ran there. */
-export function useEnvironment({ params }, env) {
+export function useEnvironment({ params }, env, platform = process.platform) {
   const config = params.config ?? {};
   if (params.ephemeral || Object.keys(config).some((key) => key.startsWith('shell_environment_policy'))) return;
   params.config = { ...config, 'shell_environment_policy.inherit': 'none', 'shell_environment_policy.set': env };
+  // Once Codex has its snapshot of the shell, it writes all of these variables into the text of every command. A hundred of
+  // them make that longer than the 128 KiB that Linux takes as one argument, and then no command runs any more.
+  if (platform === 'linux') params.config['features.shell_snapshot'] = false;
 }

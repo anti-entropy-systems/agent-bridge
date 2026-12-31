@@ -328,8 +328,12 @@ test('the command line of a window gains the server and its own folder; anything
 test('the environment goes to the user\'s threads, unless they set a policy themselves', () => {
   const env = { A: '1' };
   const request = { method: 'thread/start', params: { config: { 'features.x': true } } };
-  useEnvironment(request, env);
-  assert.deepEqual(request.params.config, { 'features.x': true, 'shell_environment_policy.inherit': 'none', 'shell_environment_policy.set': env });
+  const whole = { 'features.x': true, 'shell_environment_policy.inherit': 'none', 'shell_environment_policy.set': env };
+  useEnvironment(request, env, 'darwin');
+  assert.deepEqual(request.params.config, whole);
+  request.params.config = { 'features.x': true };
+  useEnvironment(request, env, 'linux');
+  assert.deepEqual(request.params.config, { ...whole, 'features.shell_snapshot': false });
   for (const params of [{ ephemeral: true, config: {} }, { config: { 'shell_environment_policy.inherit': 'core' } }]) {
     const before = structuredClone(params);
     useEnvironment({ params }, env);

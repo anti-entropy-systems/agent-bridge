@@ -2,7 +2,7 @@
 // Use in place of `codex`: node codex.mjs <codex arguments>
 // New, resumed and forked windows open on the shared Codex server, where other sessions can reach them. Everything else,
 // and every window when that server is not to be had, goes to Codex unchanged.
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { Rpc, ensureServer, findCodex, serverToken } from '../src/adapters/codex-server.mjs';
 import { startRelay, useEnvironment, windowArgs } from '../src/adapters/codex-window.mjs';
@@ -71,5 +71,12 @@ if (launcher && process.platform === 'win32') {
   for (const signal of ['SIGTERM', 'SIGHUP']) process.on(signal, () => codex.kill(signal));
   process.on('SIGINT', () => {}); // Ctrl+C reaches Codex by itself
   codex.once('error', (error) => { process.stderr.write(`agent-bridge: could not start Codex (${error.message})\n`); process.exit(1); });
-  codex.once('exit', (code) => process.exit(code ?? 1));
+  codex.once('exit', (code, signal) => {
+    if (signal) {
+      // Killed, it leaves the terminal set up for itself: other screen, mouse reports, no cursor, no echo.
+      process.stdout.write('\x1b[?1049l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1004l\x1b[?2004l\x1b[?25h');
+      spawnSync('stty', ['sane'], { stdio: 'inherit' });
+    }
+    process.exit(code ?? 1);
+  });
 }
