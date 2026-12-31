@@ -1,7 +1,7 @@
 // A: everyone writes to everyone. Judged by the record of the recipient: is it there, marked as a message of a session, from the right one?
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { api, ask, calls, close, heard, kill, log, messagesSince, nameOf, openClaude, openCodex, OUT, row, startAll, tell, until, WORK } from './lib.mjs';
+import { api, ask, calls, close, heard, kill, log, messagesSince, nameOf, openClaude, openCodex, OUT, row, sessionOf, startAll, tell, until, WORK } from './lib.mjs';
 
 const OTHER = join(OUT, 'zz-user-work-2');
 mkdirSync(OTHER, { recursive: true });
@@ -37,7 +37,7 @@ const messages = messagesSince(at);
 for (const { from, to, word, hit } of cells) {
   const m = messages.find((x) => x.sender === from.id && x.recipient === to.id && x.body.includes(word));
   const sent = calls(from.id).find((c) => c.input.includes(word));
-  const named = hit && (hit.text.includes(from.id) || hit.text.includes(from.id.slice(from.id.indexOf(':') + 1)) || hit.text.includes(nameOf(from.tag)) || hit.text.includes(from.id.slice(0, from.id.indexOf('-')).split(':')[1]) || hit.sender);
+  const named = hit && (hit.text.includes(from.id) || hit.text.includes(from.id.slice(from.id.indexOf(':') + 1)) || hit.text.includes(nameOf(from.tag)) || hit.text.includes(from.id.slice(0, from.id.indexOf('-')).split(':')[1]) || (sessionOf(from.id)?.name && hit.text.includes(sessionOf(from.id).name.slice(0, 12))) || hit.sender);
   row('A 收发', `${from.label} → ${to.label}`, hit && hit.form !== 'USER TEXT' && named && (m?.state === 'confirmed' || (m?.native && m.state === 'sent')), // what two sessions of one agent say to each other, the bridge only sees go by
     hit ? `${sent?.tool ?? '?'} ⇒ ${hit.form}${hit.origin ? ` origin=${hit.origin}` : ''}; ${named ? 'sender named' : `SENDER NOT NAMED: ${hit.text.slice(0, 200)}`}; bridge: ${m ? `${m.state}${m.native ? ' native' : ''}` : 'NOT RECORDED'}` : `NOT IN ITS RECORD; tool ${sent?.tool ?? 'none called'}; bridge: ${m ? `${m.state} ${m.detail ?? ''}` : 'nothing'}`);
 }

@@ -3,7 +3,7 @@
 import { createServer, request } from 'node:http';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { adopt, api, close, heard, kill, log, nameOf, openClaude, openCodex, OUT, query, row, sessionOf, sleep, startAll, tell, until } from './lib.mjs';
+import { adopt, api, ask, close, heard, kill, log, nameOf, openClaude, openCodex, OUT, query, row, sessionOf, sleep, startAll, tell, until } from './lib.mjs';
 import { incoming, inGroup } from './records.mjs';
 
 const G = 'H 仪表盘';

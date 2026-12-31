@@ -56,7 +56,7 @@ export const answerTo = async (message, wait = 45) => (await api('GET', `/api/an
 /** Ask as the user and wait for the answer. */
 export const ask = async (to, body, wait = 45) => { const m = await tell(to, body); return m.state === 'failed' ? `NOT SENT: ${m.detail}` : answerTo(m, wait); };
 
-export const MODELS = { claude: { model: 'haiku' }, codex: { model: 'gpt-6-luna', effort: 'low' }, antigravity: { model: 'flash_lite' } };
+export const MODELS = { claude: { model: 'haiku' }, codex: { model: process.env.CODEX_MODEL ?? 'gpt-6.2-sol', effort: 'medium' }, antigravity: { model: process.env.ANTIGRAVITY_MODEL ?? 'flash' } };
 export const READY = 'This is an automated test of messaging between sessions. Do not read, create or change files unless a message of your user says so. Do exactly what your user asks, nothing more. Do not reply to messages that begin with NOTE. First say READY, and nothing else; after that, every message that comes in is a new task of its own';
 export async function start(agent, tag, { from = 'user', prompt = READY, cwd = agent === 'codex' ? CODEX_DIR : WORK, visible = false, ...more } = {}) {
   const { session, message } = await api('POST', '/api/dispatch', { from, agent, name: nameOf(tag), prompt, cwd, ...(agent !== 'antigravity' && { visible }), ...MODELS[agent], ...more });
@@ -145,11 +145,11 @@ async function opened(agent, pid, name, ms = 40_000) {
   if (s) created(agent, s.id);
   return { pid, id: s?.id, session: s, name };
 }
-export async function openClaude(tag, args = [], cwd = WORK) {
-  return opened('claude', openWindow(claudeProgram(), ['--name', nameOf(tag), '--model', 'haiku', '--dangerously-skip-permissions', ...args], cwd), nameOf(tag));
+export async function openClaude(tag, args = [], cwd = WORK, model = MODELS.claude.model) {
+  return opened('claude', openWindow(claudeProgram(), ['--name', nameOf(tag), '--model', model, '--dangerously-skip-permissions', ...args], cwd), nameOf(tag));
 }
 /** `plain`: without the launcher of the bridge, as an editor or an old window. */
-export async function openCodex(tag, { plain = false, args = [], prompt = `${nameOf(tag)}: ${READY}` } = {}) {
+export async function openCodex(tag, { plain = false, args = [], model = MODELS.codex.model, prompt = `${nameOf(tag)}: ${READY}` } = {}) {
   const file = plain ? findCodex().program : join(homedir(), '.local/bin/codex.cmd');
-  return opened('codex', openWindow(file, ['-m', 'gpt-6-luna', '-c', 'model_reasoning_effort=low', ...args, prompt], CODEX_DIR), nameOf(tag));
+  return opened('codex', openWindow(file, [...(model ? ['-m', model, '-c', `model_reasoning_effort=${MODELS.codex.effort}`] : []), ...args, prompt], CODEX_DIR), nameOf(tag));
 }

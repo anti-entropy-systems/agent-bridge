@@ -109,7 +109,7 @@ const parts = {
   /** The model of the next turn, by the agent's own record of that turn. */
   async engine() {
     const [list, cb, xb] = await Promise.all([all('eng'), boss('claude', 'eng-cb'), boss('codex', 'eng-xb')]);
-    const NEW = { claude: 'sonnet', codex: 'gpt-6.2-sol', antigravity: 'flash' };
+    const NEW = { claude: 'sonnet', codex: 'gpt-6-luna', antigravity: 'pro' };
     const modelOf = (id) => {
       const list2 = recordOf(id).map((e) => (agentOf(id) === 'claude' ? e.type === 'assistant' && e.message.model : agentOf(id) === 'codex' ? e.type === 'turn_context' && `${e.payload.model} ${e.payload.effort ?? ''}` : e.type === 'PLANNER_RESPONSE' && e.model)).filter((m) => m && m !== '<synthetic>');
       return list2.at(-1);
@@ -119,7 +119,7 @@ const parts = {
       const agent = agentOf(w.id);
       for (const [who, args, act] of [
         ['用户', { model: NEW[agent] }, (a) => user('set_model', { session: w.id, ...a })],
-        ['agent', { effort: 'medium' }, (a) => (agent === 'claude' ? xb : cb).order('set_model', { session: w.id, ...a })],
+        ['agent', { effort: 'high' }, (a) => (agent === 'claude' ? xb : cb).order('set_model', { session: w.id, ...a })],
       ]) {
         const before = modelOf(w.id);
         const text = await act(args);
@@ -129,7 +129,7 @@ const parts = {
         await sleep(1500); // the record is written a moment later
         const now = modelOf(w.id);
         const wanted = args.model ?? args.effort;
-        const right = !CAN[w.kind] ? (!before || now === before) && /用户|窗口|App/.test(text) : agent === 'claude' && args.effort ? /已|Changed|medium/.test(text) : now?.includes(wanted);
+        const right = !CAN[w.kind] ? (!before || now === before) && /用户|窗口|App/.test(text) : agent === 'claude' && args.effort ? /已|Changed|high/.test(text) : now?.includes(wanted);
         row('D 换模型', `${who} 给 ${w.label} 换${args.model ? '模型' : '思考强度'}：${CAN[w.kind] ? '下一轮生效' : '拒绝并说明原因'}`, right && said && !said.startsWith('NOT SENT'), `${text?.replaceAll('\n', ' ').slice(0, 180)}; ${before} → ${now}; answered ${said}`);
       }
       const good = modelOf(w.id)?.split(' ')[0];

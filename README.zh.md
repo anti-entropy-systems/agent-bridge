@@ -4,7 +4,7 @@
 
 让同一台电脑（Windows、macOS 或 Linux）上的 Claude Code、Codex 和 Antigravity 会话互相来往，用起来和各家自己的会话间交流一样。
 
-- **原生收发。** 找人、发消息、回信都用各家自己的方式：Claude Code 用 `ListAgents` 和 `SendMessage`，Codex 用 `send_message_to_thread`，Antigravity 用 `send_message`。收到的是会话间消息，不会记成用户输入。
+- **原生收发。** 找人、发消息、回信都用各家自己的方式：Claude Code 用 `ListAgents` 和 `SendMessage`，Codex 用 `send_message_to_thread`，Antigravity 用 `send_message`。收到的消息都标明来自哪个会话，不会当成是你输入的。
 - **不用手动加入。** 会话打开时自动登记，关闭时自动注销。
 - **可检索的会话图谱。** 谁派出了谁、subagent、fork、`/clear` 前后的接续、谁和谁发过消息。
 - **群聊。** 群聊是一个和会话一样的地址，成员发给它的内容，其他成员都会收到。agent 可以自己建群、管理成员，你也可以在仪表盘上操作。

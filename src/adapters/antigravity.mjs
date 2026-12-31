@@ -242,6 +242,20 @@ export default function create({ core, log, config, kv }) {
 
   // --- what Antigravity agents send to an avatar -----------------------------------
 
+  let mark = null;
+  let idleTicks = 0;
+  /** Whether mail may have been sent since the last look: only a conversation that runs sends any, and there can be thousands of mailboxes. */
+  function stirred() {
+    const db = new DatabaseSync(join(data, 'conversation_summaries.db'), { readOnly: true });
+    let now;
+    try { now = db.prepare("SELECT max(last_modified_time) AS at, sum(status = 'CASCADE_RUN_STATUS_RUNNING') AS running FROM conversation_summaries").get(); } finally { db.close(); }
+    const same = now.at === mark && !now.running;
+    mark = now.at;
+    idleTicks = same ? idleTicks + 1 : 0;
+    // Once more after the last change, and now and then in case the App has written something down late.
+    return idleTicks < 2 || idleTicks % 60 === 0;
+  }
+
   function collect() {
     for (const [id, avatar] of avatars) {
       // Mail between two Antigravity sessions stays where the App keeps it until the App is there to take it to the other one.
@@ -323,7 +337,7 @@ export default function create({ core, log, config, kv }) {
       if (at) core.scheduleSync();
       else for (const s of mine()) core.setActivity(s.id, 'unknown');
     }
-    collect();
+    if (stirred()) collect();
     checkUnread();
     if (!at) return;
     scan();

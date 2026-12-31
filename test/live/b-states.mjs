@@ -172,7 +172,7 @@ const parts = {
       const now = await until(next, 10_000);
       if (now) adopt(agentOf(now), now);
       const stale = (await listed(w.id)).filter((s) => s.id === w.id);
-      row('B /clear', `${w.label}：接着算同一个会话，旧 id 不再列出`, over && now && now !== w.id && !stale.length, `old ${sessionOf(w.id).status} (${sessionOf(w.id).end_reason}); new ${now ?? 'NONE'}${now ? '' : `\n${screen(w.pid).slice(-500)}`}`);
+      row('B /clear', `${w.label}：接着算同一个会话，旧 id 不再列出`, sessionOf(w.id).status === 'ended' && now && now !== w.id && !stale.length, `old ${sessionOf(w.id).status} (${sessionOf(w.id).end_reason}); new ${now ?? 'NONE'}${now ? '' : `\n${screen(w.pid).slice(-500)}`}`);
       const m2 = await from(hc.id, w.id, `Send the sender of this message a message with exactly: OLD-${w.kind}-${RUN}`);
       const at = Date.now();
       const back = await until(() => messagesSince(at - 2000).find((x) => x.recipient === hc.id && x.body.includes(`OLD-${w.kind}`)), 40_000);

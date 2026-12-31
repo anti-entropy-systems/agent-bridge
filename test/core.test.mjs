@@ -326,6 +326,19 @@ test('graph and search find related sessions', async () => {
   assert.deepEqual(core.store.search({ query: '100%' }), []);
 });
 
+test('a name stays good after /clear, whatever the new session is called', async () => {
+  const { core, add, codex } = setup();
+  add('claude', 'aaa');
+  add('codex', 'long ago', { name: 'worker' }); core.endSession('codex:long ago', 'closed');
+  add('codex', 'bbb', { name: 'worker' });
+  add('codex', 'ccc', { name: 'something else', continues: 'bbb' });
+  await core.send({ from: 'claude:aaa', to: 'worker', body: 'hi' });
+  assert.equal(codex.delivered.at(-1).to, 'codex:ccc');
+  add('codex', 'ddd', { name: 'worker' });
+  await core.send({ from: 'claude:aaa', to: 'worker', body: 'hi' });
+  assert.equal(codex.delivered.at(-1).to, 'codex:ddd');
+});
+
 test('an ambiguous name is refused with the candidates', async () => {
   const { core, add } = setup();
   add('claude', 'aaa'); add('codex', 'one', { name: 'w' }); add('codex', 'two', { name: 'w' });

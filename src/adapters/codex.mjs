@@ -1,5 +1,6 @@
-// Codex sessions reach each other through the app-server they share: `turn/start` with a `toolOutput` puts a message in a
-// thread's context as another session's, wakes an idle thread and joins a busy one. Windows opened by bin/codex.mjs share the
+// Codex sessions reach each other through the app-server they share: `turn/start` wakes an idle thread and joins a busy one.
+// A message goes in as input within the `<codex_delegation>` that marks it as another session's. The server also takes one as a
+// `toolOutput`, but in a thread that has talked before, models then mostly answer the last words of the user once more. Windows opened by bin/codex.mjs share the
 // server that codex-server.mjs keeps. A plain `codex` window, or one of an editor, runs alone and lets nobody else write to its
 // thread, but it takes what is in Codex's own queue (`codex queue`) as soon as it is idle.
 // Observed on codex-cli 0.180.0.
@@ -54,7 +55,7 @@ export function envelope(source, text) {
   return `<codex_delegation>\n  <source_thread_id>${source}</source_thread_id>\n  <input>${inert(text)}</input>\n</codex_delegation>`;
 }
 
-const comesFrom = (item, source) => item.type === 'functionCallOutput' && item.kind === 'delegation'
+const comesFrom = (item, source) => (item.type === 'userMessage' || (item.type === 'functionCallOutput' && item.kind === 'delegation'))
   && (!source || JSON.stringify(item).includes(`<source_thread_id>${source}</source_thread_id>`));
 const lastWords = (items) => items.findLast((item) => item.type === 'agentMessage' && item.text?.trim())?.text;
 
@@ -156,7 +157,7 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
   const windows = new Map();
   /** Windows the bridge opened: tag -> resolve. */
   const awaited = new Map();
-  /** Messages handed over but not seen in the thread yet: thread id -> [{ id, output, turn, at }]. On disk too, for the next start. */
+  /** Messages handed over but not seen in the thread yet: thread id -> [{ id, turn, at }]. On disk too, for the next start. */
   const unread = new Map();
   for (const [slot, { threadId, ...given }] of kv.entries('handed:')) expect(threadId, { ...given, id: slot.slice('handed:'.length), at: Date.now() });
   let rpc = null;
@@ -395,7 +396,8 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
   function catchUp(threadId, window) {
     let events = [];
     try { events = window.news(); }
-    catch (error) { fault = say('codex no record', { version: rpc?.version, reason: error.message }); }
+    // The file of a thread that has just been deleted is gone, and soon the window as well.
+    catch (error) { if (error.code !== 'ENOENT') fault = say('codex no record', { version: rpc?.version, reason: error.message }); }
     for (const { type, id, text, stopped } of events) {
       if (type === 'read') {
         const entry = queued.get(id);
@@ -506,7 +508,7 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
   function expect(threadId, given) { unread.set(threadId, [...(unread.get(threadId) ?? []), given]); }
 
   function giveUp(threadId) {
-    for (const { id } of unread.get(threadId)) kv.delete(`handed:${id}`);
+    for (const { id } of unread.get(threadId) ?? []) kv.delete(`handed:${id}`);
     unread.delete(threadId);
   }
 
@@ -529,7 +531,7 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
     }
   }
 
-  async function hand(session, source, text) {
+  async function hand(session, source, text, clientUserMessageId) {
     await connect();
     if (!loaded.has(session.nativeId)) {
       if (session.meta.headless) await wake(session);
@@ -542,12 +544,10 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
         }
       }
     }
-    const output = envelope(source, text);
     const { turn } = await handOver('turn/start', {
-      threadId: session.nativeId, input: [],
-      toolOutput: { kind: 'delegation', namespace: 'codex_tui', name: 'send_message_to_thread', output },
+      threadId: session.nativeId, clientUserMessageId, input: [{ type: 'text', text: envelope(source, text), text_elements: [] }],
     });
-    return { output, turn: turn.id };
+    return { turn: turn.id };
   }
 
   /**
@@ -556,7 +556,7 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
    * do, the server takes many seconds until it starts the turn.
    */
   async function settle(threadId) {
-    const waiting = unread.get(threadId);
+    const waiting = unread.get(threadId) ?? [];
     const seen = loaded.get(threadId);
     const quiet = !seen || (seen.activity === 'idle' && Date.now() - seen.since > 2 * TICK);
     // Asked for first: a message that comes in between would otherwise look as if its turn had ended without it.
@@ -568,11 +568,11 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
       // Ids of turns grow with time: one that is missing is either too old for the list, or not in it yet.
       return its ? its.status !== 'inProgress' : turns.length > 0 && turn < turns.at(-1).id;
     };
-    const left = waiting.filter((message) => {
-      const item = data.map((entry) => entry.item).find((i) => JSON.stringify(i).includes(JSON.stringify(message.output)));
-      if (item) {
-        const native = item.type === 'functionCallOutput' && item.kind === 'delegation';
-        fault = native ? null : say('codex kind', { type: item.type });
+    // In the meantime more may have been handed over, and another call of this may have settled some.
+    const left = (unread.get(threadId) ?? []).filter((message) => {
+      if (!waiting.includes(message)) return true;
+      if (data.some(({ item }) => item.clientId === message.id)) {
+        fault = null;
         core.messageStatus(message.id, 'confirmed');
       } else if (isOver(message)) {
         core.messageStatus(message.id, 'failed', new BridgeError(say('not read', { reason: say(seen ? 'interrupted before' : 'it ended') })));
@@ -580,9 +580,7 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
       kv.delete(`handed:${message.id}`);
       return false;
     });
-    // More may have been handed over in the meantime.
-    const since = unread.get(threadId).slice(waiting.length);
-    if (left.length + since.length) unread.set(threadId, [...left, ...since]);
+    if (left.length) unread.set(threadId, left);
     else unread.delete(threadId);
   }
 
@@ -626,6 +624,8 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
 
   return {
     agent: 'codex',
+    // Told to answer with a tool, larger models find that they may not. What it says last is passed on anyway.
+    fromUser: 'codex from user',
 
     async start() {
       timer = setInterval(async () => {
@@ -680,12 +680,12 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
       const text = sender.agent === HUMAN || sender.agent === GROUP ? message.body : say('text of session', { from, text: message.body });
       if (await isPlain(session)) {
         // An answer needs no answer, and to be told how to give one is read as having to.
-        const how = message.replyTo && sender.agent !== GROUP && kv.get(`tools:${session.nativeId}`) ? []
+        const how = sender.agent === HUMAN || (message.replyTo && sender.agent !== GROUP && kv.get(`tools:${session.nativeId}`)) ? []
           : [say(sender.agent === GROUP ? 'codex answer group' : 'codex answer', { to: sender.id })];
         await enqueue(session.nativeId, envelope(source, [text, ...how].join('\n\n')), message);
         return { state: 'sent' };
       }
-      const given = await hand(session, source, text);
+      const given = await hand(session, source, text, message.id);
       expect(session.nativeId, { ...given, id: message.id, at: Date.now() });
       kv.set(`handed:${message.id}`, { threadId: session.nativeId, ...given });
       return { state: 'sent' };

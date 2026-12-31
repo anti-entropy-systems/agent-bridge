@@ -29,7 +29,7 @@ export const GROUP = 'group';
 
 export const excerpt = (text) => { const line = text.replace(/\s+/g, ' ').trim(); return line.length > 160 ? `${line.slice(0, 160)}…` : line; };
 
-const fromUser = (body, quoted) => [say('from user'), ...(quoted ? [say('about message', { text: excerpt(quoted) })] : []), '', body].join('\n');
+const fromUser = (body, quoted, how = 'from user') => [say(how), ...(quoted ? [say('about message', { text: excerpt(quoted) })] : []), '', body].join('\n');
 
 const isNumbered = (alias, name) => alias === name || (alias?.startsWith(`${name}-`) && /^\d+$/.test(alias.slice(name.length + 1)));
 
@@ -158,12 +158,15 @@ export class Core {
     if (ref === 'user') return this.user();
     const exact = this.store.session(ref);
     let hits = exact ? [exact] : this.store.match(ref);
-    if (hits.some((s) => s.status === 'live')) hits = hits.filter((s) => s.status === 'live');
+    const isLive = (s) => s.status === 'live';
+    // A name stays good after /clear, even where the new session has another one.
+    if (!hits.some(isLive)) hits = hits.map((s) => this.current(s));
+    if (hits.some(isLive)) hits = hits.filter(isLive);
     if (hits.some((s) => s.alias === ref)) hits = hits.filter((s) => s.alias === ref);
     const lineages = new Set(hits.map((s) => s.lineage));
     if (!lineages.size) throw new BridgeError(say('no match', { ref }));
     if (lineages.size > 1) {
-      const list = hits.slice(0, 8).map((s) => [s.id, s.name ?? say('unnamed'), s.cwd].filter(Boolean).join('  ')).join('\n');
+      const list = [...lineages].slice(0, 8).map((lineage) => hits.find((s) => s.lineage === lineage)).map((s) => [s.id, s.name ?? say('unnamed'), s.cwd].filter(Boolean).join('  ')).join('\n');
       throw new BridgeError(say('ambiguous', { ref, list }));
     }
     return this.current(hits[0]);
@@ -363,7 +366,7 @@ export class Core {
     const sender = this.store.session(message.from);
     this.store.setMessage(id, { state: 'sending', to: recipient.id }, this.now());
     try {
-      const body = sender.agent === HUMAN && recipient.agent !== GROUP ? fromUser(message.body, message.replyTo && this.store.message(message.replyTo).body)
+      const body = sender.agent === HUMAN && recipient.agent !== GROUP ? fromUser(message.body, message.replyTo && this.store.message(message.replyTo).body, this.adapter(recipient.agent).fromUser)
         : sender.agent === GROUP ? this.groups.wrap(sender, message) : message.body;
       const { state, detail } = recipient.agent === HUMAN ? { state: 'confirmed' }
         : recipient.agent === GROUP ? await this.groups.deliver(recipient, message, sender)

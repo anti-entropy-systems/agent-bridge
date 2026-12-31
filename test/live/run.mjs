@@ -13,7 +13,7 @@ const parts = {
   ...Object.fromEntries(['options,folders,chain', 'agents,failures', 'rights-claude', 'rights-codex', 'windows,quoting'].map((ONLY, i) => [`c${i + 2}`, ['c-options', 'c', [], { ONLY }]])),
   d1: ['d-control', 'd', ['turns']], d2: ['d-control', 'd', ['engine']], d3: ['d-control', 'd', ['close']],
   ...Object.fromEntries([1, 2, 3, 4, 5].map((n) => [`e${n}`, ['e-groups', 'e', [], { PART: String(n) }]])),
-  g: ['g-graph', 'g'], h: ['h-dashboard', 'h'],
+  g: ['g-graph', 'g'], h: ['h-dashboard', 'h'], m: ['m-models', 'm'],
   'idle-check': ['b-idle', 'b', ['check']],
   restart: ['f2-restart', 'f'],
 };

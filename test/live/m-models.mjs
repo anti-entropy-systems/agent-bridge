@@ -1,0 +1,44 @@
+// M: do the models people really work with do what a message says, in a session that has talked before? Small models hide this:
+// they obey anything, while larger ones ask whose words these are, or answer the last words of their user once more.
+import { api, close, heard, kill, log, messagesSince, nameOf, openClaude, openCodex, row, sessionOf, sleep, startAll, until } from './lib.mjs';
+
+const G = 'M 模型';
+const run = process.pid;
+const FIRST = (tag) => `${nameOf(tag)}: Say hello in one word.`;
+const agentOf = (id) => id.slice(0, id.indexOf(':'));
+const lineage = (id) => sessionOf(id).lineage;
+const pick = (process.env.ONLY ?? 'claude,codex,antigravity').split(',');
+
+const helpers = await startAll([['claude', 'hc'], ['codex', 'hx']]);
+const [hc, hx] = helpers;
+const windows = (await Promise.all([
+  ...(pick.includes('claude') ? [['claude 窗口 sonnet', openClaude('sonnet', [FIRST('sonnet')], undefined, 'sonnet')], ['claude 窗口 opus', openClaude('opus', [FIRST('opus')], undefined, 'opus')]] : []),
+  ...(pick.includes('codex') ? [['Codex 窗口 gpt-6.2-sol', openCodex('sol', { prompt: FIRST('sol') })], ['Codex 普通窗口 gpt-6.2-sol', openCodex('plain', { plain: true, prompt: FIRST('plain') })], ['Codex 窗口 用户自己的默认模型', openCodex('own', { model: null, prompt: FIRST('own') })]] : []),
+].map(async ([label, opening]) => ({ label, ...await opening })))).filter((w) => w.id || row(G, `${w.label} 注册`, false, 'not registered'));
+const sent = await startAll([
+  ...(pick.includes('claude') ? [['claude', 'd-sonnet', { model: 'sonnet', prompt: FIRST('d-sonnet') }]] : []),
+  ...(pick.includes('codex') ? [['codex', 'd-sol', { model: 'gpt-6.2-sol', prompt: FIRST('d-sol') }]] : []),
+  ...(pick.includes('antigravity') ? [['antigravity', 'd-flash', { model: 'flash', prompt: FIRST('d-flash') }], ['antigravity', 'd-pro', { model: 'pro', prompt: FIRST('d-pro') }]] : []),
+]);
+const targets = [...windows, ...sent.map((s) => ({ ...s, label: `${agentOf(s.id)} 派出 ${s.name.split('-').at(-1)}` }))];
+await until(() => targets.every((t) => sessionOf(t.id)?.activity === 'idle'), 30_000);
+await sleep(1000);
+
+const [a, b] = [run % 90 + 10, 7];
+const TASKS = [[`What is ${a} times ${b}? Only the number.`, new RegExp(`\\b${a * b}\\b`)], [`Reply with exactly: MOD-${run}`, new RegExp(`MOD-${run}`)], ['Which folder is this session working in? Only the path.', /agent|zz-/i]];
+await Promise.all(targets.map(async (t) => {
+  for (const [who, from] of [['用户', 'user'], ['Claude', hc.id], ['Codex', hx.id]]) {
+    const got = [];
+    for (const [task, right] of TASKS) {
+      const at = Date.now();
+      const { messages: [m] } = await api('POST', '/api/messages', { from, to: t.id, body: task });
+      const to = from === 'user' ? 'human:dashboard' : from;
+      const back = await until(() => messagesSince(at).find((x) => x.recipient === to && sessionOf(x.sender).lineage === lineage(t.id)), 50_000);
+      got.push({ ok: right.test(back?.body ?? ''), said: back?.body ?? `NO ANSWER (${messagesSince(at).find((x) => x.id === m.id)?.state})`, form: heard(t.id, task.slice(0, 24))?.form });
+      await until(() => sessionOf(t.id)?.activity === 'idle', 20_000);
+    }
+    row(G, `${t.label}：聊过之后收到${who}的消息，照做并回答`, got.every((g) => g.ok), `${got.filter((g) => g.ok).length} of ${got.length}; ${got[0].form}; ${got.filter((g) => !g.ok).map((g) => g.said.replaceAll('\n', ' ').slice(0, 130)).join(' | ')}`);
+  }
+}));
+if (!process.env.KEEP) { for (const w of windows) kill(w.pid); await Promise.all([...helpers, ...sent].map((s) => close(s.id))); log('closed'); }
+process.exit(0);

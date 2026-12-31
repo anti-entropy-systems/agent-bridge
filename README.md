@@ -4,7 +4,7 @@ English | [简体中文](README.zh.md)
 
 Lets the Claude Code, Codex and Antigravity sessions on one computer, be it Windows, macOS or Linux, work with each other the way each of them already works with its own sessions.
 
-- **Native messaging.** Each agent finds, messages and answers the others with its own means: Claude Code with `ListAgents` and `SendMessage`, Codex with `send_message_to_thread`, Antigravity with `send_message`. Messages arrive as messages between sessions, never as user input.
+- **Native messaging.** Each agent finds, messages and answers the others with its own means: Claude Code with `ListAgents` and `SendMessage`, Codex with `send_message_to_thread`, Antigravity with `send_message`. Messages arrive marked as coming from another session, never as if your user had typed them.
 - **Nothing to join.** Sessions are registered when they open and unregistered when they close.
 - **A session graph you can search.** Who dispatched whom, subagents, forks, what a session was before `/clear`, and who has written to whom.
 - **Group chats.** A group is an address like a session: what a member writes to it reaches all the others. Agents create and manage groups themselves, or you do on the dashboard.

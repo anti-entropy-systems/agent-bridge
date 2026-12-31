@@ -471,8 +471,7 @@ export default function create({ core, log, config, kv }) {
           seen();
           break;
         case 'PostToolUse':
-          recordNativeSend(id, payload);
-          break;
+          return recordNativeSend(id, payload) ?? await correctAddress(id, payload);
         case 'Stop': {
           seen();
           noteFork(id, payload.transcript_path);
@@ -698,12 +697,25 @@ export default function create({ core, log, config, kv }) {
   function recordNativeSend(from, { tool_input: input, tool_response: response }) {
     const text = typeof response === 'string' ? response : JSON.stringify(response ?? '');
     const id = /msg_id\\*":\\*"([0-9a-f-]{36})/.exec(text)?.[1];
-    if (!id || typeof input?.to !== 'string') return;
+    if (!id || typeof input?.to !== 'string') return undefined;
     const name = input.to.replace(/ \[[0-9a-f]{4,}\]$/, ''); // how Claude tells namesakes apart
     const hits = registry.entries().filter((e) => e.sessionId && (input.to === `uds:${e.messagingSocketPath}` || name === e.name));
-    if (hits.length !== 1) return;
+    if (hits.length !== 1) return undefined;
     const to = adopt(hits[0]);
     if (to.id !== from) core.recordMessage({ id, from, to: to.id, body: input.message });
+    return undefined;
+  }
+
+  /** SendMessage knows no ids of the bridge, and no names without the agent before them. Say what it takes for the session that was meant. */
+  async function correctAddress(from, { tool_input: input, tool_response: response }) {
+    if (!/success\\*":\s*false/.test(JSON.stringify(response ?? '')) || typeof input?.to !== 'string') return undefined;
+    let to;
+    try { to = core.resolve(input.to); } catch { return undefined; }
+    if (to.status !== 'live' || to.id === from) return undefined;
+    const pipe = to.agent === 'claude' ? to.meta.pipe : (await avatarFor(to)).pipe;
+    if (!pipe) return undefined;
+    const name = to.agent === 'claude' ? to.name ?? to.nativeId.slice(0, 8) : avatarName(to);
+    return { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: say('native address', { ref: input.to, name, address: `uds:${pipe}` }) } };
   }
 
   return adapter;

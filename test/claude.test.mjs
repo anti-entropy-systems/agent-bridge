@@ -204,6 +204,19 @@ test('a message handed over right before a restart is still confirmed', { skip: 
   await second.stop();
 });
 
+test('an id SendMessage does not know is answered with the address it takes', { skip: live }, async () => {
+  const claude = await fakeClaude({});
+  const { core, adapter, addCodex, stop } = await bridge();
+  await claude.hook(adapter, 'SessionStart', { source: 'startup' });
+  const { session, avatar } = await addCodex();
+  const failed = (to) => claude.hook(adapter, 'PostToolUse', { tool_name: 'SendMessage', tool_input: { to, message: 'x' }, tool_response: [{ type: 'text', text: JSON.stringify({ success: false, message: `No agent named '${to}' is reachable.` }) }] });
+  for (const ref of [session.id, 'zz-probe']) assert.ok((await failed(ref)).hookSpecificOutput.additionalContext.endsWith(`to = uds:${avatar.messagingSocketPath}`));
+  assert.equal(await failed('nobody'), undefined);
+  core.endSession(session.id, 'closed');
+  assert.equal(await failed(session.id), undefined);
+  await stop();
+});
+
 test('held and refused messages change state and are told to the right side', { skip: live }, async () => {
   const claude = await fakeClaude();
   const { core, store, codex, addCodex, stop } = await bridge();

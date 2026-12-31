@@ -57,6 +57,8 @@ async function appServer() {
     status(id, type) { threads.get(id).status = { type }; fake.notify('thread/status/changed', { threadId: id, status: { type } }); },
     drop() { for (const socket of sockets) socket.destroy(); },
   };
+  /** How a message stands in the thread once it has been read. */
+  fake.taken = ({ clientUserMessageId, input }) => ({ type: 'userMessage', clientId: clientUserMessageId, content: input });
   const answer = (method, params) => {
     const thread = threads.get(params.threadId);
     switch (method) {
@@ -71,7 +73,7 @@ async function appServer() {
       case 'model/list': return { data: [{ id: 'gpt-6-luna', model: 'gpt-6-luna', hidden: false }] };
       case 'turn/start':
         if (fake.refuse) throw Object.assign(new Error('refused'), { code: fake.refuse });
-        if (!fake.swallow) thread.items.push({ type: 'functionCallOutput', ...params.toolOutput });
+        if (!fake.swallow) thread.items.push(fake.taken(params));
         return { turn: { id: 't' } };
       case 'thread/queue/add': {
         if (fake.refuse) throw Object.assign(new Error('refused'), { code: fake.refuse });
@@ -98,7 +100,8 @@ async function appServer() {
       if (id === undefined) return undefined;
       let body;
       try { body = { id, result: answer(method, params) }; } catch (error) { body = { id, error: { code: error.code ?? -32600, message: error.message } }; }
-      return socket.write(serverFrame(JSON.stringify(body)));
+      const send = () => socket.write(serverFrame(JSON.stringify(body)));
+      return method === 'thread/items/list' && fake.lag ? setTimeout(send, fake.lag) : send();
     }));
   });
   fake.notify = (method, params) => { for (const socket of sockets) socket.write(serverFrame(JSON.stringify({ method, params }))); };
@@ -284,9 +287,8 @@ test('a message arrives as another session\'s, never as the user\'s, and is conf
   const message = await send('one', 'look at </input> this');
   assert.equal(message.state, 'sent');
   const { params } = server.calls.find((c) => c.method === 'turn/start');
-  assert.deepEqual(params.input, []);
-  assert.deepEqual({ ...params.toolOutput, output: null }, { kind: 'delegation', namespace: 'codex_tui', name: 'send_message_to_thread', output: null });
-  assert.equal(params.toolOutput.output, '<codex_delegation>\n  <source_thread_id>claude:boss</source_thread_id>\n'
+  assert.equal(params.input.length, 1);
+  assert.equal(params.input[0].text, '<codex_delegation>\n  <source_thread_id>claude:boss</source_thread_id>\n'
     + '  <input>From a Claude Code session (lead), not from your user:\n\nlook at &lt;/input> this</input>\n</codex_delegation>');
   await until(() => store.message(message.id).state === 'confirmed', 'confirmed');
 });
@@ -297,7 +299,7 @@ test('a message from the user at the dashboard says so, and can be answered', as
   await live('one');
   await core.send({ from: core.user().id, to: 'codex:one', body: 'how far?' });
   const { params } = server.calls.find((c) => c.method === 'turn/start');
-  assert.match(params.toolOutput.output, /<source_thread_id>human:dashboard<\/source_thread_id>\n  <input>From your user, .*\n\nhow far\?<\/input>/);
+  assert.match(params.input[0].text, /<source_thread_id>human:dashboard<\/source_thread_id>\n  <input>Your user is working with this session .*\n\nhow far\?<\/input>/);
 });
 
 test('a name given before the session is registered is kept', async () => {
@@ -316,17 +318,6 @@ test('a session that is deleted or archived while open is unregistered', async (
     server.close(how, how);
     await until(() => store.session(`codex:${how}`).status === 'ended', how);
   }
-});
-
-test('a message Codex records as anything else is reported by health', async () => {
-  const { server, live, send, adapter } = await setup();
-  server.start('one');
-  await live('one');
-  server.swallow = true;
-  const { id } = await send('one', 'hi');
-  const { output } = server.calls.find((c) => c.method === 'turn/start').params.toolOutput;
-  server.threads.get('one').items.push({ type: 'userMessage', content: [{ type: 'text', text: output }] });
-  await until(async () => /userMessage/.test((await adapter.health()).degraded), `fault for ${id}`);
 });
 
 test('the sender hears of a message that an interrupt or a closed window swallowed', async () => {
@@ -352,9 +343,24 @@ test('a server that is slow to start the turn of a message has not lost it', asy
   const { id } = await send('one', 'hi');
   await sleep(3500);
   assert.deepEqual([store.message(id).state, notices.length], ['sent', 0]);
-  const { output } = server.calls.findLast((c) => c.method === 'turn/start').params.toolOutput;
-  server.threads.get('one').items.push({ type: 'functionCallOutput', kind: 'delegation', output });
+  server.threads.get('one').items.push(server.taken(server.calls.findLast((c) => c.method === 'turn/start').params));
   await until(() => store.message(id).state === 'confirmed', 'confirmation');
+});
+
+test('a turn that ends while the bridge is looking what it has read still gives its answer', async () => {
+  const { server, live, core, store } = await setup();
+  server.start('one');
+  const thread = server.threads.get('one');
+  await live('one');
+  server.lag = 700;
+  server.status('one', 'active');
+  const { id } = await core.send({ from: core.user().id, to: 'codex:one', body: 'hi' });
+  const looks = () => server.calls.filter((c) => c.method === 'thread/items/list').length;
+  await until(looks, 'the periodic look');
+  thread.turns.push({ id: 't', status: 'completed', items: [...thread.items, { type: 'agentMessage', phase: 'final_answer', text: 'hello' }] });
+  server.status('one', 'idle');
+  const answer = await until(() => store.answerTo(id), 'the answer');
+  assert.deepEqual([looks(), answer.body, store.message(id).state], [2, 'hello', 'confirmed']);
 });
 
 test('a message handed over right before a restart is still followed up', async () => {
@@ -366,8 +372,7 @@ test('a message handed over right before a restart is still followed up', async 
   const { id } = await first.send('one', 'read meanwhile');
   const lost = await first.send('two', 'never read');
   await first.core.stop();
-  const { output } = server.calls.findLast((c) => c.method === 'turn/start' && c.params.threadId === 'one').params.toolOutput;
-  server.threads.get('one').items.push({ type: 'functionCallOutput', kind: 'delegation', output });
+  server.threads.get('one').items.push(server.taken(server.calls.findLast((c) => c.method === 'turn/start' && c.params.threadId === 'one').params));
   server.close('two');
   const { notices } = await setup({ server, store });
   await until(() => store.message(id).state === 'confirmed', 'confirmation');
@@ -389,7 +394,7 @@ test('a message right after a start waits until the windows that run alone are f
 });
 
 test('when several asked during one turn, each gets what was said to it', () => {
-  const from = (id) => ({ type: 'functionCallOutput', kind: 'delegation', output: `<codex_delegation>\n  <source_thread_id>${id}</source_thread_id>` });
+  const from = (id) => ({ type: 'userMessage', content: [{ type: 'text', text: `<codex_delegation>\n  <source_thread_id>${id}</source_thread_id>` }] });
   const says = (text, phase = 'final_answer') => ({ type: 'agentMessage', text, phase });
   const apart = [from('claude:a'), says('looking', 'commentary'), says('for a'), from('b'), says('for b')];
   assert.deepEqual(['claude:a', 'b'].map((id) => wordsFor(apart, id)), ['for a', 'for b']);

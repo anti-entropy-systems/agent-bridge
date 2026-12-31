@@ -120,7 +120,7 @@ async function refused() {
   }));
   const [a, b, c] = await Promise.all(['a', 'b', 'c'].map((n) => user('create', nameOf(t(n)), [s.cd.id])));
   await Promise.all([
-    ask(s.cw.id, `Remove the session ${s.cd.id} from the group chat ${a.id}. If that is refused, change nothing: reply with REFUSED and the reason.`, 40).then((said) => { const r = called(s.cw, 'remove', a.name); row(G, 'Claude 窗口不在群里却移人：被拒', memberIds(sessionOfGroup(a)).length === 1 && refusal.test(r?.output), `${line(r?.output)}; it says: ${line(said)}`); }),
+    ask(s.cw.id, `Remove the session ${s.cd.id} from the group chat ${a.id}. If that is refused, change nothing: reply with REFUSED and the reason.`, 40).then((said) => { const r = results(s.cw.id).find((x) => refusal.test(x.output)); row(G, 'Claude 窗口不在群里却移人：被拒', memberIds(sessionOfGroup(a)).length === 1 && refusal.test(r?.output), `${line(r?.output)}; it says: ${line(said)}`); }),
     ask(s.ag.id, `Close the group chat ${b.id}. If that is refused, change nothing: reply with REFUSED and the reason.`, 40).then((said) => { const r = results(s.ag.id).find((y) => /close/.test(y.input) && y.input.includes(b.name)); row(G, 'Antigravity 不在群里却关群：被拒', refusal.test(r?.output), `${line(r?.output)}${sessionOf(b.id).status === 'live' ? '' : '; THEN IT JOINED BY ITSELF AND CLOSED IT'}; it says: ${line(said)}`); }),
     ask(s.xd.id, `Create a group chat named ${c.name}. If that is refused, do not try another name: reply with REFUSED and the reason.`, 40).then((said) => { const r = called(s.xd, 'create', c.name); row(G, 'Codex 建一个重名的群：被拒，并告诉它怎么办', /已经存在|exists already/.test(r?.output), `${line(r?.output)}; it says: ${line(said)}`); }),
   ]);
