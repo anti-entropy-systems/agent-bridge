@@ -8,12 +8,13 @@ import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync, rea
 import { basename, dirname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { cleanEnv } from '../client.mjs';
 import { BridgeError, NeedsUser } from '../core.mjs';
+import { CODEX_HOME, Rpc, ensureServer, findCodex, isServing, portOf } from './codex-server.mjs';
+import { windowArgs } from './codex-window.mjs';
 import { endProgram } from '../end-program.mjs';
 import { checkArgs, checkMode } from '../launch-options.mjs';
 import { openTerminal } from '../terminal.mjs';
-import { CODEX_HOME, Rpc, ensureServer, findCodex, isServing, portOf, sameFile } from './codex-server.mjs';
-import { windowArgs } from './codex-window.mjs';
 
 const WINDOW = fileURLToPath(new URL('../../bin/codex.mjs', import.meta.url));
 const LOCKS = join(CODEX_HOME, 'thread-writer-locks');
@@ -132,7 +133,6 @@ export default function create({ core, log, config, kv }) {
   async function open() {
     await ensureServer(config);
     const fresh = await Rpc.open(config, { onNotice, onClose });
-    if (!sameFile(fresh.codexHome, CODEX_HOME)) { fresh.close(); throw new Error(`the shared Codex server uses ${fresh.codexHome}, not ${CODEX_HOME}`); }
     rpc = fresh;
     emptySince = null;
     const { process: server } = await rpc.call('server/diagnostics');
@@ -395,7 +395,7 @@ export default function create({ core, log, config, kv }) {
       ...(permissionMode ? ['-s', permissionMode] : []), ...extra,
     ];
     try {
-      await openTerminal({ title: name || 'codex', command: process.execPath, args, cwd, config });
+      await openTerminal({ title: name || 'codex', command: process.execPath, args, cwd, env: cleanEnv(), config });
       return await Promise.race([promise, sleep(45_000, null, { ref: false })]);
     } finally { awaited.delete(tag); }
   }

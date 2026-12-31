@@ -79,8 +79,8 @@ test('Codex without a window: options, a new engine, and closing it for good', a
   assert.equal(first.reasoning?.effort, 'low');
   assert.match(JSON.stringify(first.input), /read-only/);
   // It becomes known when the session uses the bridge, and is then the limit for what that session may ask for.
-  await core.send({ from: boss.id, to: session.id, body: order('mcp__codex_tui.dispatch', { agent: 'claude', prompt: 'x', cwd: at('nowhere') }) });
-  await until('its mode', () => store.session(session.id).meta.permissionMode === 'read-only');
+  await turn(session, order('mcp__codex_tui.dispatch', { agent: 'claude', prompt: 'x', cwd: at('nowhere') }), 'there is no folder');
+  assert.equal(store.session(session.id).meta.permissionMode, 'read-only');
   await adapters.codex.setEngine(session, { model: 'mock-2', effort: 'high' });
   const second = await say(session, 'TWO-x1');
   assert.deepEqual([second.model, second.reasoning?.effort], ['mock-2', 'high']);

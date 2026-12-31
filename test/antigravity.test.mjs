@@ -10,7 +10,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { after, test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import create from '../src/adapters/antigravity.mjs';
-import { Core } from '../src/core.mjs';
+import { BridgeError, Core, NeedsUser } from '../src/core.mjs';
 import { Store } from '../src/store.mjs';
 
 const WINDOWS = process.platform === 'win32';
@@ -101,6 +101,7 @@ function fakeApp() {
       return {};
     },
     CancelCascadeInvocation: () => ({}),
+    ForceStopCascadeTree: ({ conversationId }) => { app.set(conversationId, { status: IDLE }); return { stoppedConversationIds: [conversationId] }; },
   };
   app.open = async () => {
     app.server = createServer(async (req, res) => {
@@ -412,4 +413,19 @@ test('an agent that calls a tool is known by its conversation, and sees addresse
   assert.equal(await adapter.identify({ meta: {} }), null);
   assert.equal((await adapter.health()).ok, true);
   assert.ok(!JSON.stringify(logs).includes('secret'));
+});
+
+test('closing stops and archives; what only the App can do is said, not ignored', async () => {
+  const app = await fakeApp();
+  await app.open();
+  const { core, adapter, stop } = await bridge(app);
+  const options = { cwd: app.data, name: 'x' };
+  await assert.rejects(adapter.launch({ ...options, permissionMode: 'turbo' }), BridgeError);
+  await assert.rejects(adapter.launch({ ...options, args: ['-x'] }), BridgeError);
+  assert.equal(app.calls.some((c) => c.method === 'CreateConversation'), false);
+  const session = core.upsertSession({ agent: 'antigravity', ...await adapter.launch(options) });
+  await assert.rejects(adapter.setEngine(session, { model: 'flash' }), NeedsUser);
+  await adapter.close(session);
+  assert.deepEqual([app.calls.some((c) => c.method === 'ForceStopCascadeTree'), app.conversations.get(session.nativeId).annotations.archived], [true, true]);
+  await stop();
 });

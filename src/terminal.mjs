@@ -4,7 +4,6 @@ import { randomUUID } from 'node:crypto';
 import { accessSync, constants, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { cleanEnv } from './client.mjs';
 import { BridgeError } from './core.mjs';
 
 /** How the usual terminals of Linux take a title and a command. The first one found is used. */
@@ -52,7 +51,7 @@ export function opener({ title, file, choice, platform = process.platform, env =
 }
 
 /** Resolves once the terminal has been asked to open; the command may take a little longer to run. */
-export async function openTerminal({ title, command, args, cwd, config, env = cleanEnv() }) {
+export async function openTerminal({ title, command, args, cwd, env, config }) {
   if (process.platform === 'win32') {
     const line = ['-w', '0', 'new-tab', '--title', title, '-d', cwd, '--', command, ...args].map((arg) => arg.replaceAll(';', '\\;'));
     const options = { cwd, env, stdio: 'ignore', windowsHide: true };

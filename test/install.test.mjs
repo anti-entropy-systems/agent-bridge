@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { delimiter, join } from 'node:path';
+import { basename, delimiter, join } from 'node:path';
 import { after, test } from 'node:test';
 import { install, uninstall } from '../src/install.mjs';
 
@@ -21,8 +21,8 @@ function machine({ agents = ['.claude', '.codex', '.gemini/config'], order = ['o
   mkdirSync(codex, { recursive: true });
   writeFileSync(join(codex, 'codex.js'), '');
   const ran = [];
-  const run = (agent, args) => { const line = [agent, ...args].join(' '); ran.push(line); if (fails(line, ran)) throw new Error('no'); };
-  return { home, path: order.map((name) => dirs[name]).join(delimiter), dirs, run, ran, plugin: join(home, '.gemini/config/plugins/agent-bridge') };
+  const run = (agent, args, env) => { const line = [...(env?.CLAUDE_CONFIG_DIR ? [basename(env.CLAUDE_CONFIG_DIR)] : []), agent, ...args].join(' '); ran.push(line); if (fails(line, ran)) throw new Error('no'); };
+  return { home, env: {}, claudeDirs: [], path: order.map((name) => dirs[name]).join(delimiter), dirs, run, ran, plugin: join(home, '.gemini/config/plugins/agent-bridge') };
 }
 
 test('every agent gets the plugin its own way, repeatedly, and uninstall takes it all back', () => {
@@ -46,6 +46,15 @@ test('every agent gets the plugin its own way, repeatedly, and uninstall takes i
     'codex plugin remove agent-bridge@agent-bridge', 'codex plugin marketplace remove agent-bridge',
   ]);
   assert.deepEqual([existsSync(at.plugin), readdirSync(at.dirs.own)], [false, []]);
+});
+
+test('every account of Claude Code gets the plugin', () => {
+  const at = machine({ agents: ['.claude', '.claude-work/sessions'] });
+  assert.equal(install(at).length, 2);
+  assert.deepEqual(at.ran.filter((line) => line.includes('plugin install')), ['claude plugin install agent-bridge@agent-bridge', '.claude-work claude plugin install agent-bridge@agent-bridge']);
+  at.ran.length = 0;
+  uninstall(at);
+  assert.equal(at.ran.length, 4);
 });
 
 test('an update leaves no file of the old version behind', () => {

@@ -22,7 +22,7 @@ for (const [file, text] of [
 ]) { mkdirSync(join(NPM, file, '..'), { recursive: true }); writeFileSync(join(NPM, file), text); }
 process.env.PATH = join(HOME, 'npm') + delimiter + process.env.PATH;
 const { default: create, envelope } = await import('../src/adapters/codex.mjs');
-const { frames, startRelay, textFrame, useEnvironment, windowArgs } = await import('../src/adapters/codex-window.mjs');
+const { frames, heads, startRelay, textFrame, useEnvironment, windowArgs } = await import('../src/adapters/codex-window.mjs');
 
 const cleanups = [];
 after(async () => { for (const clean of cleanups.reverse()) await clean(); rmSync(HOME, { recursive: true, force: true, maxRetries: 5 }); });
@@ -382,6 +382,79 @@ test('the relay changes requests that open a thread and passes every other byte 
   await wait(expected.length);
   assert.ok(all().equals(expected));
   assert.match(Buffer.concat(received).toString(), /from server/);
+});
+
+test('the relay tells which thread a window has opened, however the answer is cut up', async () => {
+  const seen = [];
+  const read = heads((text) => seen.push(text), 20);
+  const stream = Buffer.concat(['{"id":1}', 'x'.repeat(200), 'y'.repeat(70_000), 'end'].map((text) => serverFrame(text)));
+  for (let i = 0; i < stream.length; i += 7) read(stream.subarray(i, i + 7));
+  assert.deepEqual(seen, ['{"id":1}', 'x'.repeat(20), 'y'.repeat(20), 'end']);
+
+  const { server } = await setup();
+  const opened = [];
+  const relay = await startRelay({ target: async () => server.port, edit() {}, opened: (id) => opened.push(id) });
+  const window = new WebSocket(`ws://127.0.0.1:${relay.port}`);
+  cleanups.push(() => { window.close(); relay.close(); });
+  await new Promise((resolve) => { window.onopen = resolve; });
+  const ask = (id, method, params) => window.send(JSON.stringify({ id, method, params }));
+  ask(1, 'thread/read', { threadId: 'none' });
+  ask(2, 'thread/start', { cwd: '/', ephemeral: true });
+  ask('three', 'thread/start', { cwd: '/' });
+  await until(() => opened.length, 'the report');
+  assert.deepEqual(opened, ['new-1']);
+});
+
+test('the bridge knows the window and the name a launcher reports, before or after the session is registered', async () => {
+  const { server, core, adapter, live } = await setup();
+  const given = new Map();
+  const upsert = core.upsertSession.bind(core);
+  core.upsertSession = (session) => { if (session.alias) given.set(session.nativeId, session.alias); return upsert(session); };
+  const report = (threadId, pid) => adapter.onHook({ event: 'window', payload: { threadId, pid }, env: { AGENT_BRIDGE_PEER: `name-${threadId}` } });
+  await report('early', 11);
+  server.start('early');
+  server.start('late', { cwd: 'C:\\2' });
+  await until(() => live('early') && live('late'), 'registration');
+  await report('late', 12);
+  assert.deepEqual(['early', 'late'].map((id) => core.store.session(`codex:${id}`).meta.window), [11, 12]);
+  assert.deepEqual([...given], [['early', 'name-early'], ['late', 'name-late']]);
+});
+
+test('engine, rights and closing go through the server; what has no command line takes no args', async () => {
+  const { server, core, adapter } = await setup();
+  const parent = { agent: 'claude', meta: { permissionMode: 'acceptEdits' } };
+  const launch = (options) => adapter.launch({ cwd: HOME, visible: false, parent, ...options });
+  await assert.rejects(launch({ args: ['--search'] }), /no command line/);
+  await assert.rejects(launch({ permissionMode: 'plan' }), /Codex has no permission mode "plan"/);
+  await assert.rejects(launch({ permissionMode: 'danger-full-access' }), /more without asking/);
+  await assert.rejects(launch({ visible: true, args: ['--sandbox', 'read-only'] }), /--sandbox cannot be given in args/);
+  await assert.rejects(launch({ visible: true, args: ['-c', 'approval_policy="never"'] }), /cannot be given in args/);
+  await assert.rejects(launch({ visible: true, args: ['--add-dir', '/x'] }), /does not work with the shared server/);
+  await assert.rejects(launch({ visible: true, args: ['exec'] }), /do not start a new session/);
+
+  const launched = await launch({ permissionMode: 'workspace-write' });
+  assert.equal(server.calls.findLast((c) => c.method === 'thread/start').params.sandbox, 'workspace-write');
+  const session = core.upsertSession({ agent: 'codex', ...launched });
+  await adapter.setEngine(session, { model: 'other', effort: 'high' });
+  assert.deepEqual(server.calls.at(-1), { method: 'thread/settings/update', params: { threadId: session.nativeId, model: 'other', effort: 'high' } });
+  await adapter.close(session);
+  assert.equal(server.calls.at(-1).method, 'thread/unsubscribe');
+  assert.equal(core.store.session(session.id).meta.headless, false);
+
+  server.start('by-hand');
+  const other = await until(() => core.store.session('codex:by-hand'), 'registration');
+  await assert.rejects(adapter.close(other), /closed by hand/);
+});
+
+test('what a session may do is read from its thread when it uses the bridge', async () => {
+  const { server, core, adapter, live } = await setup();
+  const path = join(HOME, 'rollout.jsonl');
+  const turn = (type) => `${JSON.stringify({ type: 'turn_context', payload: { sandbox_policy: { type } } })}\n`;
+  writeFileSync(path, `${turn('read-only')}{"type":"event_msg"}\n${turn('danger-full-access')}{"type":"event_msg"}\n`);
+  server.start('a', { path });
+  await until(() => live('a'), 'registration');
+  await adapter.identify({ meta: { threadId: 'a' } });
+  assert.equal(core.store.session('codex:a').meta.permissionMode, 'danger-full-access');
 });
 
 test('the plugin manifest keeps Codex away from the files that belong to the other agents', () => {

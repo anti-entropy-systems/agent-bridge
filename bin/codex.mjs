@@ -4,7 +4,7 @@
 // and every window when that server is not to be had, goes to Codex unchanged.
 import { spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { CODEX_HOME, Rpc, ensureServer, findCodex, sameFile, serverToken } from '../src/adapters/codex-server.mjs';
+import { Rpc, ensureServer, findCodex, serverToken } from '../src/adapters/codex-server.mjs';
 import { startRelay, useEnvironment, windowArgs } from '../src/adapters/codex-window.mjs';
 import { call } from '../src/client.mjs';
 import { lacksElevation, loadConfig, logger } from '../src/config.mjs';
@@ -29,7 +29,6 @@ async function share() {
   const rpc = await Rpc.open(config);
   let policy;
   try {
-    if (!sameFile(rpc.codexHome, CODEX_HOME)) throw new Error(`the shared server uses ${rpc.codexHome}`);
     // Codex lists every setting there is, with null for those the user has not made.
     policy = Object.values((await rpc.call('config/read', { cwd })).config.shell_environment_policy ?? {}).some((value) => value !== null);
   } finally { rpc.close(); }

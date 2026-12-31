@@ -5,21 +5,24 @@ import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rm
 import { homedir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { LAUNCHER_MARK as MARK, findCodex, locateCodex } from './adapters/codex-server.mjs';
+import { findCodex, locateCodex } from './adapters/codex-server.mjs';
+import { claudeFolders, claudeProgram, envFor } from './adapters/claude-registry.mjs';
 import { cleanEnv } from './client.mjs';
+import { loadConfig } from './config.mjs';
 
+const WINDOWS = process.platform === 'win32';
 const ROOT = fileURLToPath(new URL('..', import.meta.url)).replace(/[\\/]$/, '');
 const SOURCE = 'anti-entropy-systems/agent-bridge';
 const MARKET = 'agent-bridge';
 const PLUGIN = `agent-bridge@${MARKET}`;
-const WINDOWS = process.platform === 'win32';
+const MARK = 'agent-bridge launcher';
 const FOR_ANTIGRAVITY = ['plugin.json', 'mcp_config.json', 'package.json', 'skills', 'bin', 'src'];
 
 /** Run an agent's own command line. A session's variables would make it act as that session's child. */
-function runAgent(agent, args) {
-  const { launcher, program } = agent === 'codex' ? findCodex() : { program: agent };
+function runAgent(agent, args, env = cleanEnv()) {
+  const { launcher, program } = agent === 'codex' ? findCodex() : { program: claudeProgram() };
   const [file, before] = launcher ? [process.execPath, [launcher]] : [program, []];
-  try { return execFileSync(file, [...before, ...args], { env: cleanEnv(), encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 120_000, windowsHide: true }); }
+  try { return execFileSync(file, [...before, ...args], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 120_000, windowsHide: true }); }
   catch (error) { throw new Error(`"${agent} ${args.join(' ')}" failed: ${(error.stderr || error.stdout || error.message).trim()}`); }
 }
 
@@ -71,16 +74,20 @@ function clearAntigravity(folder) {
   return true;
 }
 
-export function install({ source = SOURCE, home = homedir(), path = process.env.PATH ?? '', run = runAgent } = {}) {
+/** One plugin per account of Claude Code: each has its own settings. */
+const accountsOf = (home, env, dirs) => claudeFolders({ dirs, env, home }).filter((folder) => existsSync(folder))
+  .map((folder) => ({ folder, env: envFor(folder, cleanEnv(env), { env, home }) }));
+
+export function install({ source = SOURCE, home = homedir(), path = process.env.PATH ?? '', env = process.env, claudeDirs = loadConfig().claude?.dirs, run = runAgent } = {}) {
   const done = [];
   const files = existsSync(join(home, '.codex')) ? launcherFiles(home, path) : [];
 
-  if (existsSync(join(home, '.claude'))) {
-    run('claude', ['plugin', 'marketplace', 'add', source]);
-    run('claude', ['plugin', 'marketplace', 'update', MARKET]);
-    run('claude', ['plugin', 'install', PLUGIN]);
-    run('claude', ['plugin', 'update', PLUGIN]);
-    done.push(`Claude Code: ${PLUGIN}`);
+  for (const account of accountsOf(home, env, claudeDirs)) {
+    run('claude', ['plugin', 'marketplace', 'add', source], account.env);
+    run('claude', ['plugin', 'marketplace', 'update', MARKET], account.env);
+    run('claude', ['plugin', 'install', PLUGIN], account.env);
+    run('claude', ['plugin', 'update', PLUGIN], account.env);
+    done.push(`Claude Code: ${PLUGIN} in ${account.folder}`);
   }
   if (files.length) {
     try { run('codex', ['plugin', 'marketplace', 'add', source]); }
@@ -105,17 +112,17 @@ export function install({ source = SOURCE, home = homedir(), path = process.env.
   return done;
 }
 
-export function uninstall({ home = homedir(), path = process.env.PATH ?? '', run = runAgent } = {}) {
+export function uninstall({ home = homedir(), path = process.env.PATH ?? '', env = process.env, claudeDirs = loadConfig().claude?.dirs, run = runAgent } = {}) {
   const done = [];
-  const attempt = (agent, ...commands) => {
+  const attempt = (agent, commands, ...more) => {
     for (const args of commands) {
-      try { run(agent, ['plugin', ...args]); done.push(`${agent}: ${args.join(' ')}`); }
+      try { run(agent, ['plugin', ...args], ...more); done.push(`${agent}: ${args.join(' ')}`); }
       catch (error) { done.push(`${agent}: nothing removed (${error.message})`); }
     }
   };
-  if (existsSync(join(home, '.claude'))) attempt('claude', ['uninstall', PLUGIN], ['marketplace', 'remove', MARKET]);
+  for (const account of accountsOf(home, env, claudeDirs)) attempt('claude', [['uninstall', PLUGIN], ['marketplace', 'remove', MARKET]], account.env);
   if (existsSync(join(home, '.codex'))) {
-    attempt('codex', ['remove', PLUGIN], ['marketplace', 'remove', MARKET]);
+    attempt('codex', [['remove', PLUGIN], ['marketplace', 'remove', MARKET]]);
     for (const { file, present } of launcherFiles(home, path)) if (present) { rmSync(file); done.push(`removed ${file}`); }
   }
   const folder = antigravityFolder(home);
