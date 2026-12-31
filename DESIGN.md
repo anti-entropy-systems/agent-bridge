@@ -1,0 +1,66 @@
+# agent-bridge 设计
+
+让 Claude Code、Codex、Antigravity App 的会话互相来往，用起来和各家自己的会话间交流一样。
+
+## 硬性要求
+
+1. **收**：进入对方上下文的必须是会话间消息，看得出发件人，能照原生方式回信。会记成用户输入的入口不合格。
+2. **发**：agent 用自己平时联系其他会话的工具发给外部会话。
+3. **dispatch**：新会话收到的第一条任务也是会话间消息，发件人是派出它的会话。
+4. **状态**只取自原生信号。取不到就是 `unknown`，不用超时去猜。
+5. **发不到就直接报错**：不排队，不稍后重试。agent 能自己解决的（id 错、会话已结束）告诉 agent；其余的要求 agent 转告用户，写明需要用户做什么。
+6. **全程管理员权限**：默认用户的所有 agent 都以管理员身份运行。daemon、占位进程、dispatch 出来的会话都不得降权，也不采用依赖普通权限的方案。
+7. **不反复弹信任**：hook 命令固定不变，逻辑放在 daemon 里；dispatch 到新目录时不弹信任确认。
+
+## 结构
+
+```
+hook / MCP（各 agent 进程内，瘦客户端）
+        │ 127.0.0.1 HTTP + token
+        ▼
+daemon ── core（登记、图谱、路由、dispatch）── store（SQLite）
+        └─ adapters/{claude,codex,antigravity}
+```
+
+daemon 由第一个 hook 或 MCP 调用拉起，全机一个。
+
+## 概念
+
+- **session**：主键是 `<agent>:<原生 id>`。名字只用来显示和查找，可以重复。
+- **lineage**：同一个窗口里 `/clear` 前后的会话属于同一条 lineage。发给已结束会话的消息，会转给同一 lineage 里还活着的那个；绝不转给别的 lineage。
+- **avatar**：某个外部会话在某一家里的原生替身，以 lineage 为单位。
+  - Claude：会话登记文件 + named pipe + 一个占位进程。
+  - Antigravity：一个已归档、从没跑过的 conversation，信件由 App 存着，不唤醒也不跑模型。App 禁止跨项目发消息，所以每条 lineage 在每个用到它的项目里各一个。
+  - Codex：没有替身。窗口都连在一个共享的 app-server 上，外部消息由它直接放进 thread，记录与原生的跨 thread 消息同型；Codex 往外发用 bridge 补上的 `send_message_to_thread`。server 独立于 daemon，daemon 重启不影响窗口。
+- **unreachable**：看得到但送不进去的会话，例如没经过 `bin/codex.mjs` 打开的 Codex 窗口。会列出，但没有 avatar，发送立即报错。
+- **edge**：`dispatched`（派出）、`subagent`、`forked`、`continued`（/clear 接续）。`messaged` 由消息记录算出，不单独存。
+
+## 消息状态
+
+`sending` → `sent` 已交给原生管线 → `confirmed` 已在对方上下文里看到。
+异常：`held`（对方那边等用户批准）、`failed`（包括对方没读就结束了）、`unconfirmed`（daemon 在投递途中重启，不重发，避免重复）。
+同一收件人按顺序投递。
+
+## adapter 接口
+
+`src/adapters/<agent>.mjs` 默认导出 `create({ core, log, config, kv })`，返回：
+
+| 成员 | 说明 |
+|---|---|
+| `agent` | `'claude' \| 'codex' \| 'antigravity'` |
+| `start()` / `stop()` | daemon 启动与退出。`stop` 收回自己放出去的 avatar；Antigravity 的例外，它们要在停机时存信 |
+| `onHook({ event, payload, env })` | 可选，只有 Claude 用。归一化 hook，调用 `core.upsertSession` / `endSession` / `turnEnded`。返回值原样写到 hook 的 stdout |
+| `identify({ env, meta })` | 由 MCP 请求的环境变量或 `_meta` 得出调用者的 session id，认不出返回 `null` |
+| `check(session)` | 返回 `{ alive: true \| false \| null, activity?, name? }`。`null` 表示无法判断，保持现状 |
+| `deliver(session, message, sender)` | 投递，返回 `{ state: 'sent' \| 'confirmed' \| 'held', detail? }`。发不到就 throw：`BridgeError` 是 agent 能解决的，`NeedsUser` 和其他错误会附上「转告用户」 |
+| `syncAvatars(foreign)` | 参数是应当出现在这一家的全部外部会话（每条 lineage 一个），增删都以它为准，要幂等 |
+| `launch({ cwd, model, effort, name, visible, parent })` | 启动空会话，返回 `{ nativeId, pid?, cwd?, meta? }`。不带任务，任务由 core 随后投递 |
+| `interrupt(session)` | 中断当前 turn |
+| `addressOf(session, caller)` | 可选。某个外部会话在这一家里的原生地址，供 `list_sessions` 显示；没有就返回 `undefined` |
+| `notify(session, { message, recipient })` | 可选。告诉发件人那条消息变成了 `held` / `failed` |
+| `health()` | 返回 `{ ok, degraded? }` |
+| `routes` | 可选。`{ 'POST /codex/...': (req, res) => {} }`，挂到 daemon 的 HTTP 上，自行鉴权 |
+
+adapter 收到本家会话发给某个 avatar 的消息时，调用 `core.send({ from, to, body })`。
+
+token、peerToken 之类的凭据不进 store、日志和 API 输出。

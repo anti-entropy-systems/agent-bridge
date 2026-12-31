@@ -1,0 +1,45 @@
+import { execFileSync } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+
+export const HOME = process.env.AGENT_BRIDGE_HOME ?? join(homedir(), '.agent-bridge');
+
+const readJson = (file) => {
+  try { return JSON.parse(readFileSync(file, 'utf8')); }
+  catch (error) { if (error.code === 'ENOENT') return {}; throw new Error(`${file}: ${error.message}`); }
+};
+
+export function loadConfig() {
+  mkdirSync(HOME, { recursive: true });
+  const file = readJson(join(HOME, 'config.json'));
+  const adapters = process.env.AGENT_BRIDGE_ADAPTERS?.split(',').filter(Boolean) ?? file.adapters;
+  return { ...file, adapters, port: Number(process.env.AGENT_BRIDGE_PORT ?? file.port ?? 47788), home: HOME };
+}
+
+export function loadToken() {
+  const file = join(HOME, 'token');
+  // 'wx' lets exactly one of several processes starting together create the token.
+  try { writeFileSync(file, randomBytes(24).toString('hex'), { flag: 'wx', mode: 0o600 }); }
+  catch (error) { if (error.code !== 'EEXIST') throw error; }
+  return readFileSync(file, 'utf8').trim();
+}
+
+/** Every agent the daemon launches inherits its rights, so on Windows it must have been started as administrator. */
+export function lacksElevation(config) {
+  if (process.platform !== 'win32' || config.requireElevation === false) return false;
+  // By full path: Git Bash puts an unrelated whoami first.
+  const whoami = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'whoami.exe');
+  const groups = execFileSync(whoami, ['/groups', '/fo', 'csv', '/nh'], { encoding: 'utf8', windowsHide: true });
+  return !/S-1-16-(12288|16384)/.test(groups);
+}
+
+export function logger(name) {
+  mkdirSync(HOME, { recursive: true });
+  const file = join(HOME, `${name}.log`);
+  return (level, text, error) => {
+    const suffix = error ? `: ${error.stack ?? error}` : '';
+    appendFileSync(file, `${new Date().toISOString()} ${level} ${text}${suffix}\n`);
+  };
+}

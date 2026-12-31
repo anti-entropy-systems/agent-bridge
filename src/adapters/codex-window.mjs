@@ -1,0 +1,140 @@
+// Sits between one Codex window and the shared app-server, inside the process that started the window.
+// The server runs every shell command with its own environment. Codex lets a client set a thread's environment only in the
+// requests that open a thread, and its window has no option for that but the command line, where any process can read it.
+import { connect, createServer } from 'node:net';
+import { resolve } from 'node:path';
+
+const OPENS = /"method":"thread\/(start|resume|fork)"/;
+const TEXT = 1;
+
+/** Split a client's WebSocket byte stream into frames; `raw` is the frame as it came. */
+export function frames(onFrame) {
+  let held = Buffer.alloc(0);
+  return (chunk) => {
+    held = held.length ? Buffer.concat([held, chunk]) : chunk;
+    for (;;) {
+      if (held.length < 2) return;
+      const short = held[1] & 0x7f;
+      const lengthEnd = short === 127 ? 10 : short === 126 ? 4 : 2;
+      const start = lengthEnd + (held[1] & 0x80 ? 4 : 0);
+      if (held.length < start) return;
+      const size = short === 127 ? Number(held.readBigUInt64BE(2)) : short === 126 ? held.readUInt16BE(2) : short;
+      if (held.length < start + size) return;
+      const raw = held.subarray(0, start + size);
+      held = held.subarray(start + size);
+      onFrame({
+        raw, fin: Boolean(raw[0] & 0x80), opcode: raw[0] & 0x0f,
+        text: () => unmask(raw.subarray(start), start > lengthEnd ? raw.subarray(lengthEnd, start) : null).toString('utf8'),
+      });
+    }
+  };
+}
+
+function unmask(payload, mask) {
+  const out = Buffer.from(payload);
+  if (mask) for (let i = 0; i < out.length; i += 1) out[i] ^= mask[i & 3];
+  return out;
+}
+
+/** A whole client text frame. Its mask is zero: the mask only guards proxies, and this never leaves the machine. */
+export function textFrame(text) {
+  const payload = Buffer.from(text);
+  const head = Buffer.alloc(payload.length < 126 ? 6 : payload.length < 65536 ? 8 : 14);
+  head[0] = 0x80 | TEXT;
+  if (payload.length < 126) head[1] = 0x80 | payload.length;
+  else if (payload.length < 65536) { head[1] = 0x80 | 126; head.writeUInt16BE(payload.length, 2); }
+  else { head[1] = 0x80 | 127; head.writeBigUInt64BE(BigInt(payload.length), 2); }
+  return Buffer.concat([head, payload]);
+}
+
+/**
+ * `target()` resolves to the server's port, starting the server if it has to; the window reconnects by itself when that fails.
+ * `edit({ method, params })` changes a request that opens a thread, in place.
+ */
+export async function startRelay({ target, edit, log = () => {} }) {
+  const relay = createServer(async (window) => {
+    window.on('error', () => {}).pause();
+    let server;
+    try { server = connect(await target(), '127.0.0.1'); }
+    catch (error) { log('warn', 'no Codex server to connect a window to', error); return window.destroy(); }
+    server.on('error', () => {}).on('close', () => window.destroy());
+    window.on('close', () => server.destroy());
+    server.pipe(window);
+
+    let parts = null;
+    const read = frames((frame) => {
+      if (frame.opcode === TEXT && !frame.fin) { parts = [frame]; return; }
+      if (parts && frame.opcode === 0) { parts.push(frame); if (!frame.fin) return; }
+      const whole = parts && frame.opcode === 0 ? parts : [frame];
+      if (whole === parts) parts = null;
+      const text = whole[0].opcode === TEXT ? whole.map((f) => f.text()).join('') : '';
+      if (!OPENS.test(text.slice(0, 4096)) && !OPENS.test(text.slice(-4096))) { for (const f of whole) server.write(f.raw); return; }
+      const request = JSON.parse(text);
+      if (/^thread\/(start|resume|fork)$/.test(request.method)) edit(request);
+      server.write(textFrame(JSON.stringify(request)));
+    });
+
+    let handshake = Buffer.alloc(0);
+    const greet = (chunk) => {
+      handshake = Buffer.concat([handshake, chunk]);
+      const end = handshake.indexOf('\r\n\r\n');
+      if (end < 0) return;
+      window.off('data', greet).on('data', read);
+      // Without extensions the server cannot agree to compress, so frames stay readable.
+      server.write(handshake.subarray(0, end + 4).toString('latin1').replace(/^sec-websocket-extensions:.*\r\n/gim, ''), 'latin1');
+      if (handshake.length > end + 4) read(handshake.subarray(end + 4));
+    };
+    window.on('data', greet).resume();
+  });
+  await new Promise((resolve, reject) => relay.once('error', reject).listen(0, '127.0.0.1', resolve));
+  return { port: relay.address().port, close: () => relay.close() };
+}
+
+// --- the command line -------------------------------------------------------
+
+const TAKES_VALUE = /^(-[cmpsa]|--(config|enable|disable|model|profile|sandbox|ask-for-approval))$/;
+const LEFT_ALONE = /^(--(remote|remote-auth-token-env|no-daemon|help|version)(=.*)?|-h|-V)$/;
+/** Codex refuses these together with a shared server, or cannot carry them over to one. */
+const UNSHARED = /^--(add-dir|worktree|oss|local-provider|cloud|env)(=.*)?$/;
+
+/**
+ * The command line that puts a window on the shared server, given `remote`, the options that name it.
+ * Returns null for everything that is not a window, and `{ because }` for a window that has to stay a plain one.
+ */
+export function windowArgs(args, cwd, remote) {
+  const kept = [];
+  const words = [];
+  let folder;
+  let command = -1;
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i];
+    if (arg === '--') { kept.push(...args.slice(i)); break; }
+    if (LEFT_ALONE.test(arg)) return null;
+    if (UNSHARED.test(arg)) return { because: `${arg.split('=')[0]} does not work with the shared server` };
+    const inline = /^(?:--cd=|-C=?)(.+)$/s.exec(arg);
+    if (inline) { folder = inline[1]; continue; }
+    if (arg === '-C' || arg === '--cd') { folder = args[i += 1]; continue; }
+    kept.push(arg);
+    if (TAKES_VALUE.test(arg)) { if (i + 1 < args.length) kept.push(args[i += 1]); continue; }
+    if (arg === '-i' || arg === '--image') { while (i + 1 < args.length && !args[i + 1].startsWith('-')) kept.push(args[i += 1]); continue; }
+    if (arg.startsWith('-')) continue;
+    // One bare word is a subcommand, including ones this list has never heard of. Only two of them open a window.
+    if (!words.length && /^[a-z][a-z-]*$/.test(arg)) {
+      if (arg !== 'resume' && arg !== 'fork') return null;
+      command = kept.length;
+    }
+    words.push(arg);
+  }
+  // A session named by id keeps its own folder. Everything else would start in the server's.
+  const reopened = command > 0 && words.length > 1 && !kept.includes('--last');
+  const place = folder ? ['-C', resolve(cwd, folder)] : reopened ? [] : ['-C', cwd];
+  kept.splice(Math.max(command, 0), 0, ...remote, ...place);
+  return { args: kept };
+}
+
+/** Give a thread the environment of the terminal its window is in, as if Codex itself ran there. */
+export function useEnvironment({ params }, env) {
+  const config = params.config ?? {};
+  if (params.ephemeral || Object.keys(config).some((key) => key.startsWith('shell_environment_policy'))) return;
+  params.config = { ...config, 'shell_environment_policy.inherit': 'none', 'shell_environment_policy.set': env };
+}

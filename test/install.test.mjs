@@ -1,0 +1,113 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { delimiter, join } from 'node:path';
+import { after, test } from 'node:test';
+import { install, uninstall } from '../src/install.mjs';
+
+const root = join(import.meta.dirname, '..');
+const made = [];
+after(() => made.forEach((dir) => rmSync(dir, { recursive: true, force: true })));
+
+function machine({ agents = ['.claude', '.codex', '.gemini/config'], order = ['own', 'npm'], fails = () => false } = {}) {
+  const home = mkdtempSync(join(tmpdir(), 'bridge-install-'));
+  made.push(home);
+  for (const dir of agents) mkdirSync(join(home, dir), { recursive: true });
+  const dirs = { own: join(home, '.local', 'bin'), npm: join(home, 'npm') };
+  mkdirSync(dirs.own, { recursive: true });
+  mkdirSync(join(dirs.npm, 'node_modules', '@openai', 'codex'), { recursive: true });
+  const ran = [];
+  const run = (agent, args) => { const line = [agent, ...args].join(' '); ran.push(line); if (fails(line, ran)) throw new Error('no'); };
+  return { home, path: order.map((name) => dirs[name]).join(delimiter), dirs, run, ran, plugin: join(home, '.gemini/config/plugins/agent-bridge') };
+}
+
+test('every agent gets the plugin its own way, repeatedly, and uninstall takes it all back', () => {
+  const at = machine();
+  for (let i = 0; i < 2; i += 1) assert.equal(install(at).length, 3);
+  assert.deepEqual(at.ran.slice(0, at.ran.length / 2), [
+    'claude plugin marketplace add anti-entropy-systems/agent-bridge',
+    'claude plugin marketplace update agent-bridge',
+    'claude plugin install agent-bridge@agent-bridge',
+    'claude plugin update agent-bridge@agent-bridge',
+    'codex plugin marketplace add anti-entropy-systems/agent-bridge',
+    'codex plugin marketplace upgrade agent-bridge',
+    'codex plugin add agent-bridge@agent-bridge',
+  ]);
+  assert.ok(existsSync(join(at.plugin, 'bin', 'mcp.mjs')) && existsSync(join(at.plugin, 'skills', 'agent-bridge', 'SKILL.md')));
+  assert.equal(readdirSync(at.dirs.own).length, 3);
+  at.ran.length = 0;
+  uninstall(at);
+  assert.deepEqual(at.ran, [
+    'claude plugin uninstall agent-bridge@agent-bridge', 'claude plugin marketplace remove agent-bridge',
+    'codex plugin remove agent-bridge@agent-bridge', 'codex plugin marketplace remove agent-bridge',
+  ]);
+  assert.deepEqual([existsSync(at.plugin), readdirSync(at.dirs.own)], [false, []]);
+});
+
+test('an update leaves no file of the old version behind', () => {
+  const at = machine();
+  install(at);
+  writeFileSync(join(at.plugin, 'src', 'gone.mjs'), '');
+  install(at);
+  assert.equal(existsSync(join(at.plugin, 'src', 'gone.mjs')), false);
+});
+
+test('a linked plugin folder is unlinked, never emptied', () => {
+  const at = machine();
+  const work = join(at.home, 'work');
+  mkdirSync(work);
+  writeFileSync(join(work, 'precious'), '');
+  mkdirSync(join(at.plugin, '..'), { recursive: true });
+  symlinkSync(work, at.plugin, 'junction');
+  install(at);
+  assert.deepEqual(readdirSync(work), ['precious']);
+  assert.ok(existsSync(join(at.plugin, 'plugin.json')));
+});
+
+test('something else in the way is left alone', () => {
+  const at = machine();
+  writeFileSync(join(at.dirs.own, 'codex.cmd'), '@echo mine');
+  assert.throws(() => install(at), /codex\.cmd exists and is not this bridge's/);
+  assert.deepEqual(at.ran, []);
+  const other = machine({ agents: ['.gemini/config'] });
+  mkdirSync(other.plugin, { recursive: true });
+  writeFileSync(join(other.plugin, 'mine'), '');
+  assert.throws(() => install(other), /not this bridge's/);
+  assert.deepEqual(readdirSync(other.plugin), ['mine']);
+});
+
+test('a new source replaces the one Codex already has', () => {
+  let refused = false;
+  const at = machine({ agents: ['.codex'], fails: (line) => line.includes('marketplace add') && !refused && (refused = true) });
+  install({ ...at, source: 'someone/fork@v2' });
+  assert.deepEqual(at.ran.slice(0, 3), ['codex plugin marketplace add someone/fork@v2', 'codex plugin marketplace remove agent-bridge', 'codex plugin marketplace add someone/fork@v2']);
+});
+
+test('agents that are not on the machine are left out, and a useless PATH order is refused', () => {
+  const at = machine({ agents: ['.claude'], order: ['own'] });
+  assert.equal(install(at).length, 1);
+  assert.ok(at.ran.every((line) => line.startsWith('claude ')));
+  assert.throws(() => install(machine({ order: ['npm', 'own'] })), /has to be on PATH before/);
+});
+
+test('every manifest carries the same version', () => {
+  const versions = ['package.json', 'plugin.json', '.claude-plugin/plugin.json', '.codex-plugin/plugin.json'].map((f) => JSON.parse(readFileSync(join(root, f), 'utf8')).version);
+  assert.equal(new Set(versions).size, 1, versions.join());
+});
+
+test('the launchers pass arguments through unchanged', { skip: process.platform !== 'win32' }, () => {
+  const at = machine();
+  install(at);
+  const probe = join(at.home, 'probe.mjs');
+  writeFileSync(probe, 'console.log(JSON.stringify(process.argv.slice(2)))');
+  const args = ['exec', 'two words', 'a=b', '--flag'];
+  for (const [name, run] of [
+    ['codex.cmd', (file) => execFileSync('cmd.exe', ['/d', '/c', file, ...args])],
+    ['codex.ps1', (file) => execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', file, ...args])],
+  ]) {
+    const file = join(at.dirs.own, name);
+    writeFileSync(file, readFileSync(file, 'utf8').replaceAll(join(root, 'bin', 'codex.mjs'), probe));
+    assert.deepEqual(JSON.parse(run(file).toString()), args, name);
+  }
+});

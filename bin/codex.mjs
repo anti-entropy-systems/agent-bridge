@@ -1,0 +1,60 @@
+#!/usr/bin/env node
+// Use in place of `codex`: node codex.mjs <codex arguments>
+// New, resumed and forked windows open on the shared Codex server, where other sessions can reach them. Everything else,
+// and every window when that server is not to be had, goes to Codex unchanged.
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { CODEX_HOME, Rpc, ensureServer, findCodex, serverToken } from '../src/adapters/codex-server.mjs';
+import { startRelay, useEnvironment, windowArgs } from '../src/adapters/codex-window.mjs';
+import { call } from '../src/client.mjs';
+import { lacksElevation, loadConfig, logger } from '../src/config.mjs';
+
+const TOKEN = 'AGENT_BRIDGE_CODEX_TOKEN';
+/** The bridge passes this when it opens a window itself, to recognise the session that appears. */
+const LAUNCH = '--bridge-launch';
+
+const args = process.argv.slice(2);
+const launch = args[0] === LAUNCH ? args.splice(0, 2)[1] : null;
+const { launcher } = findCodex();
+
+async function share() {
+  const cwd = process.cwd();
+  if (!process.stdin.isTTY || windowArgs(args, cwd, []) === null) return args;
+  const plan = windowArgs(args, cwd, []);
+  if (plan.because) throw new Error(plan.because);
+
+  const config = loadConfig();
+  if (lacksElevation(config)) throw new Error('this terminal has no administrator rights');
+  await ensureServer(config);
+  const rpc = await Rpc.open(config);
+  let policy;
+  try {
+    if (resolve(rpc.codexHome).toLowerCase() !== resolve(CODEX_HOME).toLowerCase()) throw new Error(`the shared server uses ${rpc.codexHome}`);
+    policy = (await rpc.call('config/read', { cwd })).config.shell_environment_policy;
+  } finally { rpc.close(); }
+  if (policy) process.stderr.write('agent-bridge: config.toml sets shell_environment_policy, so commands get the shared server\'s environment, not this terminal\'s\n');
+
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(CODEX_THREAD_ID|AGENT_BRIDGE_CODEX_TOKEN)$/i.test(key)));
+  let tag = launch && `agent_bridge_${launch}`;
+  const relay = await startRelay({
+    target: () => ensureServer(config),
+    log: logger('codex-window'),
+    edit(request) {
+      if (!policy) useEnvironment(request, env);
+      if (tag && request.method === 'thread/start' && !request.params.ephemeral) { request.params.threadSource = tag; tag = null; }
+    },
+  });
+  process.env[TOKEN] = serverToken(config).token;
+  // The daemon notices windows by watching the server, so it has to be running.
+  call('GET', '/health').catch((error) => logger('codex-window')('warn', 'the bridge daemon did not start', error));
+  return windowArgs(args, cwd, ['--remote', `ws://127.0.0.1:${relay.port}`, '--remote-auth-token-env', TOKEN]).args;
+}
+
+const final = await share().catch((error) => {
+  process.stderr.write(`agent-bridge: opening plain Codex, which other sessions cannot message (${error.message})\n`);
+  return args;
+});
+
+// Codex's own launcher takes over in this process, which also keeps the relay alive for as long as the window is open.
+process.argv = [process.execPath, launcher, ...final];
+await import(pathToFileURL(launcher));

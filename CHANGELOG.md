@@ -1,8 +1,25 @@
 # Changelog
 
-All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/) (still 0.x: minor versions may change behavior).
+All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/) (1.0.0 is in alpha).
 
 ## [Unreleased]
+
+## [1.0.0-alpha.1] - 2026-12-31
+
+A rewrite in Node.js, which shares no code with 0.2 and does not read its data.
+
+### Added
+- Sessions message each other through each agent's own session messaging, across Antigravity projects too.
+- `dispatch` starts an independent session of any agent from any other.
+- A session graph with search: dispatched, subagent, forked, continued after `/clear`, messaged.
+- `agent-bridge install` and `uninstall`.
+
+### Changed
+- A message that cannot be delivered is an error at once. Nothing is queued.
+- Windows only for now.
+
+### Removed
+- The dashboard, the HTTP API of 0.2, and support for DeepSeek Harness. They remain in v0.2.2.
 
 ## [0.2.2] - 2026-12-19
 

@@ -1,0 +1,5 @@
+{
+  "mcpServers": {
+    "agent-bridge": { "command": "node", "args": ["${CLAUDE_PLUGIN_ROOT}/bin/mcp.mjs", "claude"] }
+  }
+}

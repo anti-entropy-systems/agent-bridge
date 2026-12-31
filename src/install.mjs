@@ -1,0 +1,121 @@
+// Installs the plugin the way each agent's own users would: Claude Code and Codex take it from a marketplace, Antigravity
+// reads it from its plugin folder. On top of that come launchers, because Codex windows have to be opened through the bridge.
+import { execFileSync } from 'node:child_process';
+import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { delimiter, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { findCodex } from './adapters/codex-server.mjs';
+import { cleanEnv } from './client.mjs';
+
+const ROOT = fileURLToPath(new URL('..', import.meta.url)).replace(/[\\/]$/, '');
+const SOURCE = 'anti-entropy-systems/agent-bridge';
+const MARKET = 'agent-bridge';
+const PLUGIN = `agent-bridge@${MARKET}`;
+const MARK = 'agent-bridge launcher';
+const FOR_ANTIGRAVITY = ['plugin.json', 'mcp_config.json', 'package.json', 'skills', 'bin', 'src'];
+
+/** Run an agent's own command line. A session's variables would make it act as that session's child. */
+function runAgent(agent, args) {
+  const [file, before] = agent === 'codex' ? [process.execPath, [findCodex().launcher]] : [agent, []];
+  try { return execFileSync(file, [...before, ...args], { env: cleanEnv(), encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 120_000, windowsHide: true }); }
+  catch (error) { throw new Error(`"${agent} ${args.join(' ')}" failed: ${(error.stderr || error.stdout || error.message).trim()}`); }
+}
+
+const same = (a, b) => resolve(a).toLowerCase() === resolve(b).toLowerCase();
+
+function launchers() {
+  const script = join(ROOT, 'bin', 'codex.mjs');
+  return {
+    'codex.cmd': `@rem ${MARK}\r\n@node "${script}" %*\r\n`,
+    'codex.ps1': `# ${MARK}\r\nif ($MyInvocation.ExpectingInput) { $input | & node "${script}" $args } else { & node "${script}" $args }\r\nexit $LASTEXITCODE\r\n`,
+    codex: `#!/bin/sh\n# ${MARK}\nexec node "${script.replaceAll('\\', '/')}" "$@"\n`,
+  };
+}
+
+/** The launcher files and what is there now. Throws if they could not work, or would replace something else. */
+function launcherFiles(home, path) {
+  const folders = path.split(delimiter).filter(Boolean);
+  const codex = folders.findIndex((dir) => existsSync(join(dir, 'node_modules', '@openai', 'codex')));
+  if (codex < 0) return [];
+  const own = join(home, '.local', 'bin');
+  const at = folders.findIndex((dir) => same(dir, own));
+  if (at < 0 || at > codex) throw new Error(`${own} has to be on PATH before ${folders[codex]}, so that "codex" opens windows the bridge can reach`);
+  return Object.entries(launchers()).map(([name, text]) => {
+    const file = join(own, name);
+    const present = existsSync(file);
+    if (present && !readFileSync(file, 'utf8').includes(MARK)) throw new Error(`${file} exists and is not this bridge's; move it away first`);
+    return { file, text, present };
+  });
+}
+
+const antigravityFolder = (home) => join(home, '.gemini', 'config', 'plugins', 'agent-bridge');
+
+/** Empties the folder but keeps it: the App runs the plugin's server from inside it, so Windows would not delete it. */
+function clearAntigravity(folder) {
+  const found = lstatSync(folder, { throwIfNoEntry: false });
+  if (!found) return false;
+  // What a link leads to belongs to somebody else.
+  if (found.isSymbolicLink()) { unlinkSync(folder); return true; }
+  const manifest = join(folder, 'plugin.json');
+  if (readdirSync(folder).length && (!existsSync(manifest) || JSON.parse(readFileSync(manifest, 'utf8')).name !== 'agent-bridge')) {
+    throw new Error(`${folder} exists and is not this bridge's; move it away first`);
+  }
+  for (const name of readdirSync(folder)) rmSync(join(folder, name), { recursive: true });
+  return true;
+}
+
+export function install({ source = SOURCE, home = homedir(), path = process.env.PATH ?? '', run = runAgent } = {}) {
+  const done = [];
+  const files = existsSync(join(home, '.codex')) ? launcherFiles(home, path) : [];
+
+  if (existsSync(join(home, '.claude'))) {
+    run('claude', ['plugin', 'marketplace', 'add', source]);
+    run('claude', ['plugin', 'marketplace', 'update', MARKET]);
+    run('claude', ['plugin', 'install', PLUGIN]);
+    run('claude', ['plugin', 'update', PLUGIN]);
+    done.push(`Claude Code: ${PLUGIN}`);
+  }
+  if (files.length) {
+    try { run('codex', ['plugin', 'marketplace', 'add', source]); }
+    catch {
+      // Codex keeps a marketplace's first source; Claude Code moves to the new one by itself.
+      run('codex', ['plugin', 'marketplace', 'remove', MARKET]);
+      run('codex', ['plugin', 'marketplace', 'add', source]);
+    }
+    if (!existsSync(source)) run('codex', ['plugin', 'marketplace', 'upgrade', MARKET]);
+    run('codex', ['plugin', 'add', PLUGIN]);
+    mkdirSync(join(home, '.local', 'bin'), { recursive: true });
+    for (const { file, text } of files) writeFileSync(file, text);
+    done.push(`Codex: ${PLUGIN}, and "codex" in ${join(home, '.local', 'bin')}`);
+  }
+  if (existsSync(join(home, '.gemini', 'config'))) {
+    const folder = antigravityFolder(home);
+    clearAntigravity(folder);
+    mkdirSync(folder, { recursive: true });
+    for (const name of FOR_ANTIGRAVITY) cpSync(join(ROOT, name), join(folder, name), { recursive: true });
+    done.push(`Antigravity: ${folder}`);
+  }
+  return done;
+}
+
+export function uninstall({ home = homedir(), path = process.env.PATH ?? '', run = runAgent } = {}) {
+  const done = [];
+  const attempt = (agent, ...commands) => {
+    for (const args of commands) {
+      try { run(agent, ['plugin', ...args]); done.push(`${agent}: ${args.join(' ')}`); }
+      catch (error) { done.push(`${agent}: nothing removed (${error.message})`); }
+    }
+  };
+  if (existsSync(join(home, '.claude'))) attempt('claude', ['uninstall', PLUGIN], ['marketplace', 'remove', MARKET]);
+  if (existsSync(join(home, '.codex'))) {
+    attempt('codex', ['remove', PLUGIN], ['marketplace', 'remove', MARKET]);
+    for (const { file, present } of launcherFiles(home, path)) if (present) { rmSync(file); done.push(`removed ${file}`); }
+  }
+  const folder = antigravityFolder(home);
+  if (clearAntigravity(folder)) {
+    try { rmSync(folder, { recursive: true, force: true }); } catch { /* empty, and gone once the App lets go of it */ }
+    done.push(`removed ${folder}`);
+  }
+  return done;
+}

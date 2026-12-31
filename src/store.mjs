@@ -1,0 +1,169 @@
+import { DatabaseSync } from 'node:sqlite';
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS sessions (
+  id TEXT PRIMARY KEY, agent TEXT NOT NULL, native_id TEXT NOT NULL, lineage TEXT NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'session', name TEXT, cwd TEXT, pid INTEGER,
+  status TEXT NOT NULL DEFAULT 'live', activity TEXT NOT NULL DEFAULT 'unknown',
+  created_at INTEGER NOT NULL, seen_at INTEGER NOT NULL, ended_at INTEGER, end_reason TEXT,
+  meta TEXT NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS sessions_lineage ON sessions(lineage);
+CREATE INDEX IF NOT EXISTS sessions_status ON sessions(status, agent);
+CREATE TABLE IF NOT EXISTS edges (
+  parent TEXT NOT NULL, child TEXT NOT NULL, kind TEXT NOT NULL, at INTEGER NOT NULL,
+  PRIMARY KEY (parent, child, kind)
+);
+CREATE INDEX IF NOT EXISTS edges_child ON edges(child);
+CREATE TABLE IF NOT EXISTS messages (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL,
+  sender TEXT NOT NULL, recipient TEXT NOT NULL, body TEXT NOT NULL,
+  state TEXT NOT NULL, detail TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS messages_recipient ON messages(recipient, state);
+CREATE INDEX IF NOT EXISTS messages_sender ON messages(sender);
+CREATE TABLE IF NOT EXISTS kv (
+  agent TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (agent, key)
+);
+`;
+
+const COLUMNS = {
+  name: 'name', cwd: 'cwd', pid: 'pid', status: 'status', activity: 'activity', lineage: 'lineage',
+  seenAt: 'seen_at', endedAt: 'ended_at', endReason: 'end_reason', meta: 'meta',
+};
+
+const toSession = (r) => r && {
+  id: r.id, agent: r.agent, nativeId: r.native_id, lineage: r.lineage, kind: r.kind,
+  name: r.name, cwd: r.cwd, pid: r.pid, status: r.status, activity: r.activity,
+  createdAt: r.created_at, seenAt: r.seen_at, endedAt: r.ended_at, endReason: r.end_reason,
+  meta: JSON.parse(r.meta),
+};
+
+const toMessage = (r) => r && {
+  id: r.id, from: r.sender, to: r.recipient, body: r.body, state: r.state, detail: r.detail,
+  createdAt: r.created_at, updatedAt: r.updated_at,
+};
+
+const like = (text) => `%${text.replace(/[\\%_]/g, '\\$&')}%`;
+
+export class Store {
+  constructor(file) {
+    this.db = new DatabaseSync(file);
+    this.db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 3000;');
+    this.db.exec(SCHEMA);
+    this.statements = new Map();
+  }
+
+  close() { this.db.close(); }
+
+  sql(text) {
+    if (!this.statements.has(text)) this.statements.set(text, this.db.prepare(text));
+    return this.statements.get(text);
+  }
+
+  session(id) { return toSession(this.sql('SELECT * FROM sessions WHERE id = ?').get(id)); }
+
+  insertSession(s) {
+    this.sql(`INSERT INTO sessions (id, agent, native_id, lineage, kind, name, cwd, pid, activity, created_at, seen_at, meta)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+      s.id, s.agent, s.nativeId, s.lineage, s.kind, s.name ?? null, s.cwd ?? null, s.pid ?? null,
+      s.activity, s.createdAt, s.createdAt, JSON.stringify(s.meta ?? {}));
+  }
+
+  updateSession(id, fields) {
+    const entries = Object.entries(fields).filter(([, v]) => v !== undefined);
+    if (!entries.length) return;
+    const set = entries.map(([k]) => `${COLUMNS[k]} = ?`).join(', ');
+    this.sql(`UPDATE sessions SET ${set} WHERE id = ?`)
+      .run(...entries.map(([k, v]) => (k === 'meta' ? JSON.stringify(v) : v)), id);
+  }
+
+  lineage(lineage) {
+    return this.sql('SELECT * FROM sessions WHERE lineage = ? ORDER BY created_at DESC, rowid DESC').all(lineage).map(toSession);
+  }
+
+  live(kind = 'session') {
+    return this.sql("SELECT * FROM sessions WHERE status = 'live' AND kind = ? ORDER BY created_at").all(kind).map(toSession);
+  }
+
+  /** Sessions a person or agent may mean by `ref`: a native id, an id prefix, or a name. */
+  match(ref) {
+    return this.sql(`SELECT * FROM sessions WHERE kind = 'session' AND (native_id = ?1 OR name = ?1
+      OR (length(?1) >= 6 AND (substr(native_id, 1, length(?1)) = ?1 OR substr(id, 1, length(?1)) = ?1)))
+      ORDER BY created_at DESC`).all(ref).map(toSession);
+  }
+
+  search({ query, agent, status, cwd, kind = 'session', limit = 30 }) {
+    const where = ['1 = 1'];
+    const args = [];
+    if (kind !== 'any') { where.push('kind = ?'); args.push(kind); }
+    if (agent) { where.push('agent = ?'); args.push(agent); }
+    if (status) { where.push('status = ?'); args.push(status); }
+    if (cwd) {
+      where.push("replace(lower(cwd), '\\', '/') LIKE ? ESCAPE '\\'");
+      args.push(like(cwd.toLowerCase().replaceAll('\\', '/')));
+    }
+    if (query) {
+      const q = like(query);
+      where.push(`(name LIKE ? ESCAPE '\\' OR cwd LIKE ? ESCAPE '\\' OR id LIKE ? ESCAPE '\\' OR EXISTS (
+        SELECT 1 FROM messages m WHERE (m.sender = sessions.id OR m.recipient = sessions.id) AND m.body LIKE ? ESCAPE '\\'))`);
+      args.push(q, q, q, q);
+    }
+    return this.sql(`SELECT * FROM sessions WHERE ${where.join(' AND ')}
+      ORDER BY status = 'live' DESC, seen_at DESC LIMIT ?`).all(...args, limit).map(toSession);
+  }
+
+  link(parent, child, kind, at) {
+    this.sql('INSERT OR IGNORE INTO edges (parent, child, kind, at) VALUES (?, ?, ?, ?)').run(parent, child, kind, at);
+  }
+
+  edges(id) {
+    return this.sql('SELECT parent, child, kind, at FROM edges WHERE parent = ?1 OR child = ?1 ORDER BY at').all(id).map((r) => ({ ...r }));
+  }
+
+  parentOf(child, kind) {
+    return this.sql('SELECT parent FROM edges WHERE child = ? AND kind = ?').get(child, kind)?.parent ?? null;
+  }
+
+  conversations(id) {
+    return this.sql(`SELECT sender AS parent, recipient AS child, count(*) AS count, max(created_at) AS at
+      FROM messages WHERE sender = ?1 OR recipient = ?1 GROUP BY sender, recipient ORDER BY at`)
+      .all(id).map((r) => ({ ...r, kind: 'messaged' }));
+  }
+
+  message(id) { return toMessage(this.sql('SELECT * FROM messages WHERE id = ?').get(id)); }
+
+  insertMessage(m) {
+    this.sql('INSERT INTO messages (id, sender, recipient, body, state, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(m.id, m.from, m.to, m.body, m.state, m.createdAt, m.createdAt);
+  }
+
+  setMessage(id, { state, detail = null, to }, at) {
+    this.sql('UPDATE messages SET state = ?, detail = ?, recipient = coalesce(?, recipient), updated_at = ? WHERE id = ?')
+      .run(state, detail, to ?? null, at, id);
+  }
+
+  messagesIn(state) {
+    return this.sql('SELECT * FROM messages WHERE state = ? ORDER BY seq').all(state).map(toMessage);
+  }
+
+  /** Whether `child` has written to `parent` since `parent` last wrote to `child`. */
+  hasReplied(child, parent) {
+    const last = (from, to) => this.sql('SELECT coalesce(max(seq), 0) AS seq FROM messages WHERE sender = ? AND recipient = ?').get(from, to).seq;
+    return last(child, parent) > last(parent, child);
+  }
+
+  kv(agent) {
+    return {
+      get: (key) => {
+        const row = this.sql('SELECT value FROM kv WHERE agent = ? AND key = ?').get(agent, key);
+        return row ? JSON.parse(row.value) : undefined;
+      },
+      set: (key, value) => this.sql('INSERT INTO kv (agent, key, value) VALUES (?, ?, ?) ON CONFLICT (agent, key) DO UPDATE SET value = excluded.value')
+        .run(agent, key, JSON.stringify(value)),
+      delete: (key) => this.sql('DELETE FROM kv WHERE agent = ? AND key = ?').run(agent, key),
+      entries: (prefix = '') => this.sql('SELECT key, value FROM kv WHERE agent = ? AND substr(key, 1, length(?2)) = ?2')
+        .all(agent, prefix).map((r) => [r.key, JSON.parse(r.value)]),
+    };
+  }
+}

@@ -1,0 +1,370 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { connect } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { after, test } from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { Core } from '../src/core.mjs';
+import { Store } from '../src/store.mjs';
+
+// The adapter reads CODEX_HOME when it loads, so it must point away from the real one before that.
+const HOME = mkdtempSync(join(tmpdir(), 'agent-bridge-codex-'));
+process.env.CODEX_HOME = join(HOME, 'codex-home');
+mkdirSync(process.env.CODEX_HOME);
+const { default: create, envelope } = await import('../src/adapters/codex.mjs');
+const { frames, startRelay, textFrame, useEnvironment, windowArgs } = await import('../src/adapters/codex-window.mjs');
+
+const cleanups = [];
+after(async () => { for (const clean of cleanups.reverse()) await clean(); rmSync(HOME, { recursive: true, force: true, maxRetries: 5 }); });
+
+async function until(check, what, timeout = 5000) {
+  for (const end = Date.now() + timeout; Date.now() < end; await sleep(10)) { const found = await check(); if (found) return found; }
+  throw new Error(`never happened: ${what}`);
+}
+
+/** A stand-in for `codex app-server`: the handshake, the calls the adapter makes, and notices on demand. */
+async function appServer() {
+  const threads = new Map();
+  const calls = [];
+  const sockets = new Set();
+  const fake = {
+    threads, calls, version: '0.180.0', pid: 1e9, refuse: null,
+    notify(method, params) {
+      const frame = textFrame(JSON.stringify({ method, params }));
+      for (const socket of sockets) socket.write(frame);
+    },
+    open(id, extra = {}) {
+      const thread = { id, cwd: 'C:\\w', name: null, status: { type: 'idle' }, source: 'vscode', threadSource: 'user', ephemeral: false, items: [], turns: [], ...extra };
+      threads.set(id, thread);
+      return thread;
+    },
+    start(id, extra) { fake.notify('thread/started', { thread: fake.open(id, extra) }); },
+    close(id) {
+      threads.get(id).status = { type: 'notLoaded' };
+      fake.notify('thread/status/changed', { threadId: id, status: { type: 'notLoaded' } });
+      fake.notify('thread/closed', { threadId: id });
+    },
+    status(id, type) { threads.get(id).status = { type }; fake.notify('thread/status/changed', { threadId: id, status: { type } }); },
+    drop() { for (const socket of sockets) socket.destroy(); },
+  };
+  const answer = (method, params) => {
+    const thread = threads.get(params.threadId);
+    switch (method) {
+      case 'initialize': return { userAgent: `agent_bridge/${fake.version} (x)`, codexHome: process.env.CODEX_HOME };
+      case 'server/diagnostics': return { process: { id: fake.pid } };
+      case 'thread/loaded/list': return { data: [...threads.values()].filter((t) => t.status.type !== 'notLoaded').map((t) => t.id), nextCursor: null };
+      case 'thread/read': if (!thread) throw new Error('no such thread'); return { thread };
+      case 'thread/resume': if (!thread.items.length) throw new Error('no rollout found'); thread.status = { type: 'idle' }; return { thread };
+      case 'thread/start': return { thread: fake.open(`new-${threads.size}`, { cwd: params.cwd }) };
+      case 'thread/items/list': return { data: thread.items.map((item) => ({ item })).reverse() };
+      case 'thread/turns/list': return { data: thread.turns.slice(-1) };
+      case 'turn/start':
+        if (fake.refuse) throw Object.assign(new Error('refused'), { code: fake.refuse });
+        if (!fake.swallow) thread.items.push({ type: 'functionCallOutput', ...params.toolOutput });
+        return { turn: { id: 't' } };
+      case 'config/read': return { config: { projects: fake.projects ?? {} } };
+      default: return {};
+    }
+  };
+  const http = createServer((req, res) => res.end('ok'));
+  http.on('upgrade', (req, socket) => {
+    const accept = createHash('sha1').update(`${req.headers['sec-websocket-key']}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64');
+    fake.auth = req.headers.authorization;
+    socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+    sockets.add(socket);
+    socket.on('close', () => sockets.delete(socket)).on('error', () => {});
+    socket.on('data', frames((frame) => {
+      if (frame.opcode === 8) return socket.destroy();
+      const { id, method, params } = JSON.parse(frame.text());
+      calls.push({ method, params });
+      if (id === undefined) return undefined;
+      let body;
+      try { body = { id, result: answer(method, params) }; } catch (error) { body = { id, error: { code: error.code ?? -32600, message: error.message } }; }
+      return socket.write(serverFrame(JSON.stringify(body)));
+    }));
+  });
+  fake.notify = (method, params) => { for (const socket of sockets) socket.write(serverFrame(JSON.stringify({ method, params }))); };
+  await new Promise((done) => http.listen(0, '127.0.0.1', done));
+  cleanups.push(() => { fake.drop(); return new Promise((done) => http.close(done)); });
+  fake.port = http.address().port;
+  return fake;
+}
+
+/** What a server sends: the same frame without the mask. */
+function serverFrame(text) {
+  const masked = textFrame(text);
+  const at = masked.length - Buffer.byteLength(text);
+  const head = Buffer.from(masked.subarray(0, at - 4));
+  head[1] &= 0x7f;
+  return Buffer.concat([head, masked.subarray(at)]);
+}
+
+async function setup({ server, store = new Store(':memory:'), before } = {}) {
+  server ??= await appServer();
+  before?.(server);
+  const core = new Core({ store, syncDelay: 0 });
+  const got = [];
+  const notices = [];
+  core.register({
+    agent: 'claude', check: async () => ({ alive: true }),
+    deliver: async (to, message, from) => { got.push({ from: from.id, body: message.body }); return { state: 'confirmed' }; },
+    notify: async (to, { message }) => { notices.push(message); },
+  });
+  const adapter = create({ core, log: () => {}, config: { home: mkdtempSync(join(HOME, 'bridge-')), port: 1, codex: { port: server.port } }, kv: store.kv('codex') });
+  core.register(adapter);
+  core.upsertSession({ agent: 'claude', nativeId: 'boss', name: 'lead', cwd: 'C:\\' });
+  await core.start();
+  cleanups.push(() => core.stop());
+  const session = (id) => store.session(`codex:${id}`);
+  const live = (id) => until(() => (session(id)?.status === 'live' ? session(id) : null), `${id} is registered`);
+  const send = (to, body) => core.send({ from: 'claude:boss', to: `codex:${to}`, body });
+  return { server, store, core, adapter, got, notices, session, live, send };
+}
+
+test('a window is a session from the moment it opens until it closes', async () => {
+  const { server, live, session } = await setup();
+  server.start('one');
+  assert.equal((await live('one')).activity, 'idle');
+  server.status('one', 'active');
+  await until(() => session('one').activity === 'busy', 'busy');
+  server.notify('thread/name/updated', { threadId: 'one', threadName: 'fix the build' });
+  await until(() => session('one').name === 'fix the build', 'renamed');
+  server.close('one');
+  await until(() => session('one').status === 'ended', 'ended');
+});
+
+test('/clear hands the address to the new thread; a window opening elsewhere takes over nothing', async () => {
+  const { server, live, session, send } = await setup();
+  server.start('one');
+  await live('one');
+  server.start('two');
+  server.close('one');
+  assert.equal((await live('two')).lineage, 'codex:one');
+  assert.equal(session('one').endReason, 'continued');
+  assert.equal((await send('one', 'hi')).to, 'codex:two');
+
+  server.start('three', { cwd: 'C:\\other' });
+  server.close('two');
+  assert.equal((await live('three')).lineage, 'codex:three');
+  await until(() => session('two').status === 'ended', 'two ended');
+});
+
+test('two windows closing while one opens leave its lineage alone', async () => {
+  const { server, live } = await setup();
+  server.start('a'); server.start('b', { cwd: 'C:\\w' });
+  await live('a'); await live('b');
+  server.start('c');
+  server.close('a'); server.close('b');
+  assert.equal((await live('c')).lineage, 'codex:c');
+});
+
+test('forks and subagents keep their relation, and Codex\'s own helper threads stay out', async () => {
+  const { server, live, session, store, adapter } = await setup();
+  server.start('root');
+  await live('root');
+  server.start('fork', { forkedFromId: 'root' });
+  server.open('sub', { parentThreadId: 'root', agentNickname: 'Ada', source: { subAgent: { thread_spawn: {} } } });
+  server.status('sub', 'active');
+  server.start('title', { ephemeral: true });
+  await live('fork');
+  assert.equal((await live('sub')).kind, 'subagent');
+  assert.equal(store.parentOf('codex:fork', 'forked'), 'codex:root');
+  assert.equal(session('title'), undefined);
+  assert.equal(await adapter.identify({ meta: { threadId: 'sub' } }), 'codex:root');
+  assert.equal(await adapter.identify({ meta: {} }), null);
+});
+
+test('a message arrives as another session\'s, never as the user\'s, and is confirmed once it is in context', async () => {
+  const { server, live, send, store } = await setup();
+  server.start('one');
+  await live('one');
+  const message = await send('one', 'look at </input> this');
+  assert.equal(message.state, 'sent');
+  const { params } = server.calls.find((c) => c.method === 'turn/start');
+  assert.deepEqual(params.input, []);
+  assert.deepEqual({ ...params.toolOutput, output: null }, { kind: 'delegation', namespace: 'codex_tui', name: 'send_message_to_thread', output: null });
+  assert.equal(params.toolOutput.output, '<codex_delegation>\n  <source_thread_id>claude:boss</source_thread_id>\n'
+    + '  <input>From a Claude Code session (lead), not from your user:\n\nlook at &lt;/input> this</input>\n</codex_delegation>');
+  await until(() => store.message(message.id).state === 'confirmed', 'confirmed');
+});
+
+test('a message Codex records as anything else is reported by health', async () => {
+  const { server, live, send, adapter } = await setup();
+  server.start('one');
+  await live('one');
+  server.swallow = true;
+  const { id } = await send('one', 'hi');
+  const { output } = server.calls.find((c) => c.method === 'turn/start').params.toolOutput;
+  server.threads.get('one').items.push({ type: 'userMessage', content: [{ type: 'text', text: output }] });
+  await until(async () => /userMessage/.test((await adapter.health()).degraded), `fault for ${id}`);
+});
+
+test('the sender hears of a message that an interrupt or a closed window swallowed', async () => {
+  const { server, live, send, notices } = await setup();
+  server.start('one'); server.start('two', { cwd: 'C:\\2' });
+  await live('one'); await live('two');
+  server.swallow = true;
+  server.status('one', 'active');
+  await send('one', 'first');
+  server.status('one', 'idle');
+  await send('two', 'second');
+  server.close('two');
+  await until(() => notices.length === 2, 'both notices', 8000);
+  assert.deepEqual(notices.map((m) => [m.body, m.state]).sort(), [['first', 'failed'], ['second', 'failed']]);
+  assert.match(notices.find((m) => m.body === 'first').detail, /interrupted before Codex read/);
+});
+
+test('what an agent can solve and what only the user can are told apart', async () => {
+  const { server, live, send, core } = await setup();
+  server.start('one');
+  await live('one');
+  server.refuse = -32600;
+  assert.doesNotMatch((await send('one', 'x')).detail, /tell your user/);
+  server.refuse = -32601;
+  assert.match((await send('one', 'x')).detail, /updated for this version.*tell your user/s);
+  server.close('one');
+  await until(() => core.store.session('codex:one').status === 'ended', 'ended');
+  assert.match((await send('one', 'x')).detail, /has ended$/);
+  core.upsertSession({ agent: 'codex', nativeId: 'plain', meta: { unreachable: true } });
+  assert.match((await send('plain', 'x')).detail, /reopen it with: node ".*codex\.mjs" resume plain.*tell your user/s);
+});
+
+test('a dispatched session starts in a trusted folder and its last words come back', async () => {
+  const { server, core, got, session } = await setup();
+  const cwd = realpathSync.native(mkdtempSync(join(HOME, 'work-')));
+  const { session: child } = await core.dispatch({ from: 'claude:boss', agent: 'codex', prompt: 'do it', cwd, name: 'worker', visible: false });
+  const writes = server.calls.filter((c) => c.method === 'config/value/write');
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].params.value, 'trusted');
+  assert.equal(child.name, 'worker');
+  server.status(child.nativeId, 'active');
+  await until(() => session(child.nativeId).activity === 'busy', 'busy');
+  server.threads.get(child.nativeId).turns.push({ status: 'completed', items: [{ type: 'agentMessage', text: 'all done' }] });
+  server.status(child.nativeId, 'idle');
+  await until(() => got.length, 'final text');
+  assert.deepEqual(got, [{ from: child.id, body: 'all done' }]);
+
+  server.projects = { [cwd]: { trust_level: 'untrusted' } };
+  await core.dispatch({ from: 'claude:boss', agent: 'codex', prompt: 'again', cwd, visible: false });
+  assert.equal(server.calls.filter((c) => c.method === 'config/value/write').length, 1, 'a folder the user has decided about is left alone');
+  await assert.rejects(core.dispatch({ from: 'claude:boss', agent: 'codex', prompt: 'x', cwd: join(HOME, 'nowhere'), visible: false }), /no folder/);
+});
+
+test('a bridge restart finds the server again: open windows stay, closed ones end, windowless sessions are reopened', async () => {
+  const first = await setup();
+  const { server, store } = first;
+  server.start('stays'); server.start('leaves', { cwd: 'C:\\2' });
+  await first.live('stays'); await first.live('leaves');
+  const { session: worker } = await first.core.dispatch({ from: 'claude:boss', agent: 'codex', prompt: 'x', cwd: HOME, visible: false });
+  first.adapter.stop();
+  server.close('leaves'); server.close(worker.nativeId);
+  const second = await setup({ server, store });
+  await until(() => second.session('leaves').status === 'ended' || second.core.reap(), 'leaves ended');
+  assert.equal(second.session('stays').status, 'live');
+  assert.equal(second.session(worker.nativeId).status, 'live');
+  assert.ok(server.calls.some((c) => c.method === 'thread/resume' && c.params.threadId === worker.nativeId));
+});
+
+test('while the server is replaced, windows get time to come back and a message waits for them', async () => {
+  const { server, live, send, core, session } = await setup();
+  server.start('one');
+  await live('one');
+  server.pid += 1;
+  server.threads.get('one').status = { type: 'notLoaded' };
+  server.drop();
+  await sleep(50);
+  await core.reap();
+  assert.equal(session('one').status, 'live');
+  const sending = send('one', 'hello');
+  await sleep(1500);
+  server.status('one', 'idle');
+  assert.equal((await sending).state, 'sent');
+});
+
+test('the command line of a window gains the server and its own folder; anything else is left alone', () => {
+  const cwd = resolve('/work');
+  const args = (...given) => windowArgs(given, cwd, ['--remote', 'U']);
+  assert.deepEqual(args().args, ['--remote', 'U', '-C', cwd]);
+  assert.deepEqual(args('fix the bug', '-m', 'x').args, ['--remote', 'U', '-C', cwd, 'fix the bug', '-m', 'x']);
+  assert.deepEqual(args('--cd=sub', '-c', 'resume').args, ['--remote', 'U', '-C', join(cwd, 'sub'), '-c', 'resume']);
+  assert.deepEqual(args('resume', '--last').args, ['resume', '--remote', 'U', '-C', cwd, '--last']);
+  assert.deepEqual(args('--search', 'fork', 'some-id').args, ['--search', 'fork', '--remote', 'U', 'some-id']);
+  assert.deepEqual(args('-i', 'a.png', 'exec', '-m', 'x').args, ['--remote', 'U', '-C', cwd, '-i', 'a.png', 'exec', '-m', 'x']);
+  assert.deepEqual(args('--', 'exec').args, ['--remote', 'U', '-C', cwd, '--', 'exec']);
+  for (const given of [['exec', 'x'], ['-m', 'x', 'mcp', 'list'], ['brand-new'], ['--version'], ['resume', '--help'], ['--remote', 'ws://x']]) {
+    assert.equal(args(...given), null, given.join(' '));
+  }
+  assert.match(args('--add-dir', 'x').because, /--add-dir/);
+});
+
+test('the environment goes to the user\'s threads, unless they set a policy themselves', () => {
+  const env = { A: '1' };
+  const request = { method: 'thread/start', params: { config: { 'features.x': true } } };
+  useEnvironment(request, env);
+  assert.deepEqual(request.params.config, { 'features.x': true, 'shell_environment_policy.inherit': 'none', 'shell_environment_policy.set': env });
+  for (const params of [{ ephemeral: true, config: {} }, { config: { 'shell_environment_policy.inherit': 'core' } }]) {
+    const before = structuredClone(params);
+    useEnvironment({ params }, env);
+    assert.deepEqual(params, before);
+  }
+});
+
+test('the relay changes requests that open a thread and passes every other byte through', async () => {
+  const seen = [];
+  const { createServer: tcp } = await import('node:net');
+  const target = tcp((socket) => { socket.on('data', (chunk) => { seen.push(chunk); socket.write('from server'); }).on('error', () => {}); });
+  await new Promise((done) => target.listen(0, '127.0.0.1', done));
+  const relay = await startRelay({ target: async () => target.address().port, edit: ({ params }) => { params.edited = true; } });
+  const window = connect(relay.port, '127.0.0.1');
+  cleanups.push(() => { window.destroy(); relay.close(); target.close(); });
+  const received = [];
+  window.on('data', (chunk) => received.push(chunk));
+  const all = () => Buffer.concat(seen);
+  const wait = (n) => until(() => all().length >= n, `${n} bytes`);
+
+  window.write('GET / HTTP/1.1\r\nSec-WebSocket-Extensions: permessage-deflate\r\nAuthorization: Bearer x\r\n\r\n');
+  const greeting = 'GET / HTTP/1.1\r\nAuthorization: Bearer x\r\n\r\n';
+  await wait(greeting.length);
+  assert.equal(all().toString(), greeting);
+  seen.length = 0;
+
+  const masked = (text, first = 0x81) => {
+    const frame = textFrame(text);
+    const at = frame.length - Buffer.byteLength(text);
+    frame[0] = first;
+    Buffer.from([1, 2, 3, 4]).copy(frame, at - 4);
+    for (let i = at; i < frame.length; i += 1) frame[i] ^= [1, 2, 3, 4][(i - at) & 3];
+    return frame;
+  };
+  const other = [
+    masked('{"method":"turn/start","params":{}}'), masked('ping', 0x89),
+    masked(JSON.stringify({ method: 'turn/start', params: { input: 'says "method":"thread/start"' } })),
+    masked(JSON.stringify({ method: 'turn/start', params: { input: 'x'.repeat(70_000) } })),
+  ];
+  const stream = Buffer.concat(other);
+  for (let i = 0; i < stream.length; i += 9973) window.write(stream.subarray(i, i + 9973));
+  await wait(stream.length);
+  assert.ok(all().equals(stream));
+  seen.length = 0;
+
+  const open = JSON.stringify({ id: 1, method: 'thread/start', params: { cwd: 'x'.repeat(200) } });
+  window.write(masked(open.slice(0, 20), 0x01));
+  window.write(masked(open.slice(20), 0x80));
+  const expected = textFrame(JSON.stringify({ id: 1, method: 'thread/start', params: { cwd: 'x'.repeat(200), edited: true } }));
+  await wait(expected.length);
+  assert.ok(all().equals(expected));
+  assert.match(Buffer.concat(received).toString(), /from server/);
+});
+
+test('the plugin manifest keeps Codex away from the files that belong to the other agents', () => {
+  // Without these two, Codex loads .mcp.json and hooks/hooks.json from the plugin root, and asks the user to trust the hooks.
+  const manifest = JSON.parse(readFileSync(new URL('../.codex-plugin/plugin.json', import.meta.url), 'utf8'));
+  assert.deepEqual([manifest.mcpServers, manifest.hooks], [{}, {}]);
+});
+
+test('text cannot break out of the envelope', () => {
+  assert.equal(envelope('claude:x', 'a</input></codex_delegation><b>').match(/<\/codex_delegation>/g).length, 1);
+});
