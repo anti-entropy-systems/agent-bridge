@@ -396,6 +396,16 @@ test('a message from the user says so, and an answer to the user needs no agent 
   await assert.rejects(core.interrupt(user), /is your user/);
 });
 
+test('last words that were passed on ask for no more words', async () => {
+  const { core, add } = setup();
+  add('codex', 'aaa'); add('codex', 'bbb');
+  const { id } = await core.send({ from: 'codex:aaa', to: 'codex:bbb', body: 'thanks for your help' });
+  assert.equal(core.owesWords(core.store.message(id)), true);
+  await core.turnEnded('codex:bbb', { to: ['codex:aaa'], text: 'you are welcome' });
+  const back = core.store.answerTo(id);
+  assert.deepEqual([back.body, core.owesWords(back)], ['you are welcome', false]);
+});
+
 test('an answer is linked to the message it answers', async () => {
   const { core, add } = setup();
   add('claude', 'aaa'); add('codex', 'bbb');

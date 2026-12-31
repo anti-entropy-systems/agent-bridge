@@ -1,6 +1,6 @@
 {
   "name": "agent-bridge",
-  "version": "1.0.0-alpha.17",
+  "version": "1.0.0-alpha.18",
   "description": "Messages between Claude Code, Codex and Antigravity sessions, through each one's own session messaging",
   "skills": "./skills/",
   "mcpServers": "./codex.mcp.json",

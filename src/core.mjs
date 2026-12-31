@@ -242,13 +242,13 @@ export class Core {
    * `clientId` is the sender's own id for it: sending the same one again only tells what became of it.
    * It is on record before this first gives way: two calls with one id, or a turn that ends right after, must find it.
    */
-  async send({ from, to, body, replyTo, clientId }) {
+  async send({ from, to, body, replyTo, clientId, passedOn }) {
     const sender = this.sender(from, body);
     if (replyTo) this.message(replyTo);
     if (this.sentAs(sender, clientId).length) return (await this.settled(sender, clientId))[0];
     const recipient = this.at(to, sender) ?? this.resolve(to);
     if (recipient.lineage === sender.lineage) throw new BridgeError(say('to itself'));
-    return this.post(sender, recipient, body, { replyTo, clientId });
+    return this.post(sender, recipient, body, { replyTo, clientId, passedOn });
   }
 
   /** Send to every live session of an agent. Resolves with one message for each; some may have failed. */
@@ -309,10 +309,10 @@ export class Core {
     return { asked: open.find((m) => !waits(m)), unread: open.some(waits) };
   }
 
-  async post(sender, recipient, body, { replyTo, batch, clientId }) {
+  async post(sender, recipient, body, { replyTo, batch, clientId, passedOn }) {
     const id = randomUUID();
     this.store.insertMessage({
-      id, from: sender.id, to: recipient.id, body, batch, clientId, state: 'sending', createdAt: this.now(),
+      id, from: sender.id, to: recipient.id, body, batch, clientId, passedOn, state: 'sending', createdAt: this.now(),
       replyTo: replyTo ?? (sender.agent === HUMAN || sender.agent === GROUP ? null : this.open(recipient.id, sender.id).asked?.id),
     });
     const refusal = this.loops(sender, recipient);
@@ -428,6 +428,17 @@ export class Core {
     return [...new Set([this.store.parentOf(id, 'dispatched'), this.store.unanswered(user, id).length && user])].filter(Boolean);
   }
 
+  /**
+   * Whether the sender of a message is owed what its reader says last, should that answer it no other way. Not for the answer
+   * to a question of the reader, whose words are for somebody else then, and not for words passed on like this: that would never end.
+   */
+  owesWords({ from, replyTo, passedOn }) {
+    const { agent } = this.store.session(from);
+    if (agent === GROUP || passedOn) return false;
+    const about = replyTo && this.store.message(replyTo);
+    return agent === HUMAN || !about || about.passedOn || Boolean(about.replyTo);
+  }
+
   /** A turn finished. Its final text goes to whoever waits for an answer and got none. `text` may be a function: several may have asked in one turn. */
   async turnEnded(id, { text, to = this.listeners(id) } = {}) {
     this.setActivity(id, 'idle');
@@ -437,7 +448,9 @@ export class Core {
       const { asked, unread } = this.open(boss.id, id);
       if (boss.status !== 'live' || (!asked && (unread || this.store.hasReplied(id, boss.id)))) continue;
       const said = typeof text === 'function' ? text(boss) : text;
-      await this.send({ from: id, to: boss.id, body: said?.trim() || say('silent end'), replyTo: asked?.id });
+      // That it said nothing matters to those who wait for it, not to one who may only have told it something.
+      if (!said?.trim() && !this.listeners(id).includes(asker)) continue;
+      await this.send({ from: id, to: boss.id, body: said?.trim() || say('silent end'), replyTo: asked?.id, passedOn: true });
     }
   }
 

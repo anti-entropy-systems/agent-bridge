@@ -38,7 +38,7 @@ CREATE TABLE IF NOT EXISTS kv (
 /** Columns that came after the first release, for databases made before. */
 const ADDED = {
   sessions: { active_at: 'INTEGER', alias: 'TEXT' },
-  messages: { reply_to: 'TEXT', batch: 'TEXT', client_id: 'TEXT', native: 'INTEGER NOT NULL DEFAULT 0', needs_user: 'INTEGER NOT NULL DEFAULT 0' },
+  messages: { reply_to: 'TEXT', batch: 'TEXT', client_id: 'TEXT', native: 'INTEGER NOT NULL DEFAULT 0', needs_user: 'INTEGER NOT NULL DEFAULT 0', passed_on: 'INTEGER NOT NULL DEFAULT 0' },
 };
 
 const COLUMNS = {
@@ -56,6 +56,7 @@ const toSession = (r) => r && {
 const toMessage = (r) => r && {
   id: r.id, from: r.sender, to: r.recipient, body: r.body, state: r.state, detail: r.detail,
   replyTo: r.reply_to, clientId: r.client_id, batch: r.batch, native: Boolean(r.native), needsUser: Boolean(r.needs_user),
+  passedOn: Boolean(r.passed_on), // last words of a turn, which the bridge sent on; the session itself sent nothing
   createdAt: r.created_at, updatedAt: r.updated_at,
 };
 
@@ -178,9 +179,9 @@ export class Store {
   message(id) { return toMessage(this.sql('SELECT * FROM messages WHERE id = ?').get(id)); }
 
   insertMessage(m) {
-    this.sql(`INSERT INTO messages (id, sender, recipient, body, state, reply_to, batch, client_id, native, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-      .run(m.id, m.from, m.to, m.body, m.state, m.replyTo ?? null, m.batch ?? null, m.clientId ?? null, m.native ? 1 : 0, m.createdAt, m.createdAt);
+    this.sql(`INSERT INTO messages (id, sender, recipient, body, state, reply_to, batch, client_id, native, passed_on, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(m.id, m.from, m.to, m.body, m.state, m.replyTo ?? null, m.batch ?? null, m.clientId ?? null, m.native ? 1 : 0, m.passedOn ? 1 : 0, m.createdAt, m.createdAt);
     for (const id of [m.from, m.to]) this.updateSession(id, { activeAt: m.createdAt });
     this.changed('message', m.id);
   }
@@ -219,6 +220,9 @@ export class Store {
       SELECT 1 FROM messages m LEFT JOIN messages a ON a.id = m.reply_to
       WHERE m.sender = ?2 AND m.recipient = ?1 AND m.seq > q.seq AND (a.seq IS NULL OR a.seq >= q.seq)) ORDER BY q.seq DESC LIMIT 50`).all(from, to).map(toMessage);
   }
+
+  /** The last message to a session, if there ever was one. */
+  lastTo(id) { return toMessage(this.sql('SELECT * FROM messages WHERE recipient = ? ORDER BY seq DESC LIMIT 1').get(id)); }
 
   /** Whether `child` has written to `parent` since `parent` last wrote to `child`. */
   hasReplied(child, parent) {

@@ -168,7 +168,7 @@ test('a window opened without the launcher gets messages from the queue, and its
   assert.equal(state, 'sent');
   const [item] = server.queue.values();
   assert.equal(item.clientUserMessageId, id);
-  assert.match(item.input[0].text, /^<codex_delegation>\n  <source_thread_id>claude:boss<.*From a Claude Code session \(lead\), not from your user.*how far\?.*use send_message of agent-bridge with to="claude:boss"/s);
+  assert.match(item.input[0].text, /^<codex_delegation>\n  <source_thread_id>claude:boss<.*From a Claude Code session \(lead\), not from your user.*how far\?<\/input>/s);
   assert.deepEqual(adapter.unread(session('p')), [id]);
   server.queue.clear();
   file.read(item);
@@ -178,15 +178,15 @@ test('a window opened without the launcher gets messages from the queue, and its
   assert.deepEqual(got, [{ from: 'codex:p', body: 'half way' }]);
   assert.equal(core.store.answerTo(id).replyTo, id);
 
-  // With tools of its own it decides itself whether an answer needs another.
-  assert.equal(await adapter.identify({ meta: { threadId: 'p' } }), 'codex:p');
-  await core.send({ from: 'claude:boss', to: 'codex:p', body: 'thanks', replyTo: core.store.answerTo(id).id });
+  // What it says after the answer to a question of its own is for its user.
+  const { id: question } = await core.send({ from: 'codex:p', to: 'claude:boss', body: 'which one?' });
+  await core.send({ from: 'claude:boss', to: 'codex:p', body: 'the first', replyTo: question });
   file.read([...server.queue.values()][0]);
   server.queue.clear();
-  file.end('you are welcome');
+  file.end('claude says the first');
   await until(() => session('p').activity === 'idle' && !adapter.unread(session('p')).length, 'the end of that turn');
   await sleep(50);
-  assert.equal(got.length, 1);
+  assert.deepEqual(got.map((m) => m.body), ['half way', 'which one?']);
 
   await assert.rejects(core.close('codex:p', { by: core.user().id }), /has to be closed by hand/);
   const late = await send('p', 'too late');
@@ -194,7 +194,7 @@ test('a window opened without the launcher gets messages from the queue, and its
   await until(() => session('p').status === 'ended', 'closed', 8000);
   await until(() => core.store.message(late.id).state === 'failed', 'taken back');
   assert.equal(server.queue.size, 0);
-  assert.equal(got.length, 1);
+  assert.equal(got.length, 2);
 });
 
 test('after a restart the bridge still knows what waits in the queue of a window', async () => {
@@ -402,6 +402,31 @@ test('when several asked during one turn, each gets what was said to it', () => 
   const together = [from('claude:a'), says('looking', 'commentary'), from('b'), says('for both')];
   assert.deepEqual(['claude:a', 'b', 'c'].map((id) => wordsFor(together, id)), ['for both', 'for both', 'for both']);
   assert.equal(wordsFor([from('claude:a')], 'claude:a'), undefined);
+});
+
+test('a session that asked a window gets what the window answers in its own thread', async () => {
+  const { server, live, core, store, send, got } = await setup();
+  server.start('one');
+  await live('one');
+  const thread = server.threads.get('one');
+  const turn = async (body, text, how = {}) => {
+    server.status('one', 'active');
+    const { id } = await core.send({ from: 'claude:boss', to: 'codex:one', body, ...how });
+    await until(() => store.message(id).state === 'confirmed', `${body} read`);
+    thread.turns.push({ id: 't', status: 'completed', items: [thread.items.at(-1), { type: 'agentMessage', phase: 'final_answer', text }] });
+    server.status('one', 'idle');
+    await sleep(100);
+    return id;
+  };
+  const first = await turn('how far?', 'half way');
+  assert.deepEqual([got.length, got[0].body, store.answerTo(first).passedOn], [1, 'half way', true]);
+  await turn('and now?', 'done');
+  assert.deepEqual(got.map((m) => m.body), ['half way', 'done'], 'a further question is one, too');
+  const { id: question } = await core.send({ from: 'codex:one', to: 'claude:boss', body: 'which?' });
+  await turn('the first', 'claude says the first', { replyTo: question });
+  assert.equal(got.length, 3, 'its words after an answer are for its user');
+  await turn('for your information', '');
+  assert.equal(got.length, 3, 'nor is it worth a message that it said nothing');
 });
 
 test('a turn that fails is over, and says why', async () => {

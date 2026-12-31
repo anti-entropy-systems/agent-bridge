@@ -259,10 +259,15 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
   }
 
   async function turnEnded(threadId) {
-    if (!core.listeners(idOf(threadId)).length) return undefined;
+    const waiting = core.listeners(idOf(threadId));
+    if (!waiting.length && !store.lastTo(idOf(threadId))) return undefined;
     const { data: [turn] } = await rpc.call('thread/turns/list', { threadId, limit: 1, sortDirection: 'desc', itemsView: 'full' });
     if (unread.has(threadId)) await settle(threadId);
-    if (turn?.error) return core.turnEnded(idOf(threadId), { text: say('turn failed', { reason: turn.error.message }) });
+    // It answers in its own thread, where a Codex that asked would look for it, and mostly sends nothing.
+    const asked = (turn?.items ?? []).flatMap((item) => (item.clientId && store.message(item.clientId)) || []);
+    const to = [...new Set([...waiting, ...asked.filter((m) => core.owesWords(m)).map((m) => m.from)])];
+    if (!to.length) return undefined;
+    if (turn?.error) return core.turnEnded(idOf(threadId), { to, text: say('turn failed', { reason: turn.error.message }) });
     let text = (asker) => wordsFor(turn.items, sourceOf(asker));
     if (!turn || !lastWords(turn.items)) {
       text = undefined;
@@ -270,7 +275,7 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
       log('info', `turn of ${threadId} without a final message: ${turn?.status ?? 'no turn'} [${did ?? ''}]`);
       if (turn && turn.status !== 'completed') text = say('silent end as', { agent: 'Codex', status: turn.status });
     }
-    return core.turnEnded(idOf(threadId), { text });
+    return core.turnEnded(idOf(threadId), { to, text });
   }
 
   const look = async (threadId) => {
@@ -385,7 +390,6 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
       for (const [id, entry] of [...queued]) if (entry.threadId === threadId) await withdraw(id, entry).catch((error) => log('warn', `could not take back ${id}`, error));
       plain.delete(threadId);
       if (replaced.has(threadId)) behind.set(threadId, window.news);
-      kv.delete(`tools:${threadId}`);
       if (!loaded.has(threadId)) core.endSession(idOf(threadId), 'closed');
     }
     // Whoever opens the thread again some day must not find old mail in it.
@@ -405,10 +409,8 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
         forget(id);
         if (entry.notice) continue;
         core.messageStatus(id, 'confirmed');
-        const { from, replyTo } = store.message(id);
-        // Its last words are its answer: it may have no tool to send one. If it has, not every answer needs another.
-        // In a group nobody has to answer, so what it says there it says with a tool.
-        if (store.session(from).agent !== GROUP && (!replyTo || !kv.get(`tools:${threadId}`))) window.askers.add(from);
+        const message = store.message(id);
+        if (core.owesWords(message)) window.askers.add(message.from);
         continue;
       }
       window.activity = type === 'started' ? 'busy' : 'idle';
@@ -651,7 +653,6 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
       if (!threadId) return null;
       if (!isLive(threadId) && rpc) await look(threadId).catch(() => {});
       if (!isLive(threadId)) await findPlain().catch(() => {});
-      if (plain.has(threadId)) kv.set(`tools:${threadId}`, true);
       // A subagent speaks for the session it works in: that one is still there when the answer comes.
       let session = store.session(idOf(threadId));
       while (session?.kind === 'subagent') session = store.session(store.parentOf(session.id, 'subagent'));
@@ -679,10 +680,7 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
       const source = sourceOf(sender);
       const text = sender.agent === HUMAN || sender.agent === GROUP ? message.body : say('text of session', { from, text: message.body });
       if (await isPlain(session)) {
-        // An answer needs no answer, and to be told how to give one is read as having to.
-        const how = sender.agent === HUMAN || (message.replyTo && sender.agent !== GROUP && kv.get(`tools:${session.nativeId}`)) ? []
-          : [say(sender.agent === GROUP ? 'codex answer group' : 'codex answer', { to: sender.id })];
-        await enqueue(session.nativeId, envelope(source, [text, ...how].join('\n\n')), message);
+        await enqueue(session.nativeId, envelope(source, text), message);
         return { state: 'sent' };
       }
       const given = await hand(session, source, text, message.id);
