@@ -65,6 +65,7 @@ test('it answers a Claude session with the tool of the plugin, and writes to it 
   await until('the answer', async () => (await api('GET', '/api/messages?limit=20')).messages.some((m) => m.from === window.id && m.to === id && m.body === 'PONG-W1' && m.state === 'confirmed'));
   await window.say(send('PING-W2'));
   await boss.heard('PING-W2');
+  codex('plugin', 'add', 'agent-bridge@agent-bridge'); // an update does not have to wait until the window is closed
 });
 
 test('windows on the shared server do not get the tools twice', async () => {

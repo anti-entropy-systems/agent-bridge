@@ -123,8 +123,12 @@ const commands = {
   async stop() { return say('stopped', { pid: await stop() }); },
   async install(flag, source) {
     if (flag && (flag !== '--from' || !source)) throw misused('install [--from <source>]');
-    const done = install({ source });
-    return [...done, await commands.restart(), say('installed')].join('\n');
+    const problems = [];
+    const done = install({ source, failed: (error) => problems.push(error.message) });
+    const status = await commands.restart();
+    if (!problems.length) return [...done, status, say('installed')].join('\n');
+    process.exitCode = 1;
+    return [...done, status, ...problems].join('\n');
   },
   async uninstall() {
     await stop().catch((error) => { if (error.cause?.code !== 'ECONNREFUSED') throw error; });

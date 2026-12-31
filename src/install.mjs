@@ -9,6 +9,7 @@ import { findCodex, locateCodex } from './adapters/codex-server.mjs';
 import { claudeFolders, claudeProgram, envFor } from './adapters/claude-registry.mjs';
 import { cleanEnv } from './client.mjs';
 import { loadConfig } from './config.mjs';
+import { VERSION } from './mcp.mjs';
 
 const WINDOWS = process.platform === 'win32';
 const ROOT = fileURLToPath(new URL('..', import.meta.url)).replace(/[\\/]$/, '');
@@ -89,36 +90,56 @@ function clearAntigravity(folder) {
 const accountsOf = (home, env, dirs) => claudeFolders({ dirs, env, home }).filter((folder) => existsSync(folder))
   .map((folder) => ({ folder, env: envFor(folder, cleanEnv(env), { env, home }) }));
 
-export function install({ source = SOURCE, home = homedir(), path = process.env.PATH ?? '', env = process.env, claudeDirs = loadConfig().claude?.dirs, run = runAgent } = {}) {
+/** Codex reports an error if it cannot delete the folder of the old version, which an open session may be using. The new one is in place by then. */
+function addToCodex(home, run) {
+  try { run('codex', ['plugin', 'add', PLUGIN]); }
+  catch (error) {
+    const manifest = join(home, '.codex', 'plugins', 'cache', MARKET, PLUGIN.split('@')[0], VERSION, '.codex-plugin', 'plugin.json');
+    if (!existsSync(manifest)) throw error;
+  }
+}
+
+/** `failed` is told about an agent that could not be served. The others still are. */
+export function install({
+  source = SOURCE, home = homedir(), path = process.env.PATH ?? '', env = process.env, claudeDirs = loadConfig().claude?.dirs, run = runAgent,
+  failed = (error) => { throw error; },
+} = {}) {
   const done = [];
   const files = existsSync(join(home, '.codex')) ? launcherFiles(home, path) : [];
+  const serve = (work) => { try { done.push(work()); } catch (error) { failed(error); } };
 
   for (const account of accountsOf(home, env, claudeDirs)) {
-    run('claude', ['plugin', 'marketplace', 'add', source], account.env);
-    run('claude', ['plugin', 'marketplace', 'update', MARKET], account.env);
-    run('claude', ['plugin', 'install', PLUGIN], account.env);
-    run('claude', ['plugin', 'update', PLUGIN], account.env);
-    done.push(`Claude Code: ${PLUGIN} in ${account.folder}`);
+    serve(() => {
+      run('claude', ['plugin', 'marketplace', 'add', source], account.env);
+      run('claude', ['plugin', 'marketplace', 'update', MARKET], account.env);
+      run('claude', ['plugin', 'install', PLUGIN], account.env);
+      run('claude', ['plugin', 'update', PLUGIN], account.env);
+      return `Claude Code: ${PLUGIN} in ${account.folder}`;
+    });
   }
   if (files.length) {
-    try { run('codex', ['plugin', 'marketplace', 'add', source]); }
-    catch {
-      // Codex keeps a marketplace's first source; Claude Code moves to the new one by itself.
-      run('codex', ['plugin', 'marketplace', 'remove', MARKET]);
-      run('codex', ['plugin', 'marketplace', 'add', source]);
-    }
-    if (!existsSync(source)) run('codex', ['plugin', 'marketplace', 'upgrade', MARKET]);
-    run('codex', ['plugin', 'add', PLUGIN]);
-    mkdirSync(join(home, '.local', 'bin'), { recursive: true });
-    for (const { file, text } of files) writeFileSync(file, text, { mode: 0o755 });
-    done.push(`Codex: ${PLUGIN}, and "codex" in ${join(home, '.local', 'bin')}`);
+    serve(() => {
+      try { run('codex', ['plugin', 'marketplace', 'add', source]); }
+      catch {
+        // Codex keeps a marketplace's first source; Claude Code moves to the new one by itself.
+        run('codex', ['plugin', 'marketplace', 'remove', MARKET]);
+        run('codex', ['plugin', 'marketplace', 'add', source]);
+      }
+      if (!existsSync(source)) run('codex', ['plugin', 'marketplace', 'upgrade', MARKET]);
+      addToCodex(home, run);
+      mkdirSync(join(home, '.local', 'bin'), { recursive: true });
+      for (const { file, text } of files) writeFileSync(file, text, { mode: 0o755 });
+      return `Codex: ${PLUGIN}, and "codex" in ${join(home, '.local', 'bin')}`;
+    });
   }
   if (existsSync(join(home, '.gemini', 'config'))) {
-    const folder = antigravityFolder(home);
-    clearAntigravity(folder);
-    mkdirSync(folder, { recursive: true });
-    for (const name of FOR_ANTIGRAVITY) cpSync(join(ROOT, name), join(folder, name), { recursive: true });
-    done.push(`Antigravity: ${folder}`);
+    serve(() => {
+      const folder = antigravityFolder(home);
+      clearAntigravity(folder);
+      mkdirSync(folder, { recursive: true });
+      for (const name of FOR_ANTIGRAVITY) cpSync(join(ROOT, name), join(folder, name), { recursive: true });
+      return `Antigravity: ${folder}`;
+    });
   }
   return done;
 }

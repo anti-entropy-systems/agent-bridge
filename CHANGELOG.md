@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
-## [1.0.0-alpha.12] - 2026-12-31
+## [1.0.0-alpha.13] - 2026-12-31
 
 ### Added
 - The dashboard is back: `agent-bridge dashboard` shows messages, sessions and the session graph live, and you can write to agents and answer them there. What you write is marked as coming from you.
@@ -35,6 +35,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - Group chats: `agent-bridge group`, the tool `group`, and on the dashboard. A group is an address like a session, so agents use it with their own messaging.
 - The texts the bridge keeps in the context of every agent are shorter.
 - Codex windows opened without the launcher, and those of editors, get messages too, show whether they are busy, answer, and have the tools of the bridge.
+- An update no longer stops halfway when one of the agents could not be served, and open Codex windows are not in its way.
 - What a session says before it has read a message no longer counts as the answer to that message.
 - A Codex turn that ends without a word says how Codex recorded it.
 - Deleting one of the bridge's address conversations in the App no longer keeps the others from being updated.

@@ -111,6 +111,29 @@ test('something else in the way is left alone', () => {
   assert.deepEqual(readdirSync(other.plugin), ['mine']);
 });
 
+test('one agent that cannot be served keeps no other from it', () => {
+  const at = machine({ fails: (line) => line.includes('codex plugin add') });
+  const problems = [];
+  assert.deepEqual(install({ ...at, failed: (error) => problems.push(error.message) }).map((line) => line.split(':')[0]), ['Claude Code', 'Antigravity']);
+  assert.deepEqual(problems, ['no']);
+  // Codex says no as well when all it could not do is to delete the version before.
+  const { version } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+  const manifest = join(at.home, '.codex/plugins/cache/agent-bridge/agent-bridge', version, '.codex-plugin');
+  mkdirSync(manifest, { recursive: true });
+  writeFileSync(join(manifest, 'plugin.json'), '{}');
+  assert.equal(install(at).length, 3);
+});
+
+test('the server of the tools keeps no folder in use', { skip: !WINDOWS }, async () => {
+  const folder = mkdtempSync(join(tmpdir(), 'bridge-plugin-'));
+  const child = spawn(process.execPath, [join(root, 'bin', 'mcp.mjs'), 'codex-window'], { cwd: folder, stdio: ['pipe', 'pipe', 'inherit'] });
+  child.stdin.write('{"jsonrpc":"2.0","id":1,"method":"ping"}\n');
+  await once(child.stdout, 'data');
+  rmSync(folder, { recursive: true });
+  child.stdin.end();
+  await once(child, 'exit');
+});
+
 test('a new source replaces the one Codex already has', () => {
   let refused = false;
   const at = machine({ agents: ['.codex'], fails: (line) => line.includes('marketplace add') && !refused && (refused = true) });

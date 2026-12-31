@@ -1,11 +1,15 @@
 // stdio MCP server: node mcp.mjs <agent>[-window]
 // It only forwards to the daemon, so a daemon restart never breaks the agent's MCP connection.
+import { homedir } from 'node:os';
 import { createInterface } from 'node:readline';
 import { call } from '../src/client.mjs';
 import { loadConfig } from '../src/config.mjs';
 import { explain, NeedsUser } from '../src/core.mjs';
 import { createMcp } from '../src/mcp.mjs';
 import { languageOf, say, speak } from '../src/text.mjs';
+
+// Windows deletes no folder a program works in. This one runs as long as its session, and may be in that of the plugin.
+try { process.chdir(homedir()); } catch { /* it only makes updates easier */ }
 
 const kind = process.argv[2];
 const agent = kind?.split('-')[0];
