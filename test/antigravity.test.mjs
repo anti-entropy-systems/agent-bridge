@@ -263,6 +263,28 @@ test('a sender hears that its message was not delivered, from "system"', async (
   assert.match(notice.content, /claude: boss was NOT delivered: inbox closed\. You cannot fix this yourself.*\nIt began: reply/);
 });
 
+test('a sender hears who is missing in a group: once, and again when that changes', async () => {
+  const { app, core, store, claude, outsider } = await setup();
+  const id = app.add();
+  await until('registration', () => store.session(idOf(id)));
+  for (const name of ['two', 'three']) core.upsertSession({ agent: 'claude', nativeId: name, name });
+  const group = core.groups.create({ name: 'g', members: [idOf(id), 'claude:two', 'claude:three'], by: outsider });
+  await core.send({ from: outsider.id, to: group.id, body: 'welcome' });
+  const [avatar] = app.avatars();
+  const notices = () => app.mail(id).filter((m) => m.sender === 'system').map((m) => m.content);
+  const speak = async (text) => { app.post(avatar.id, id, text); await until(text, () => claude.got.some((g) => g.body.includes(text))); await sleep(600); };
+  await speak('all here');
+  assert.deepEqual(notices(), []);
+  core.endSession('claude:two', 'exit');
+  await speak('one gone'); await speak('still gone');
+  assert.equal(notices().length, 1);
+  assert.match(notices()[0], /was delivered; not there at the moment: two\nIt began: one gone/);
+  core.endSession('claude:three', 'exit');
+  await speak('two gone');
+  assert.equal(notices().length, 2);
+  assert.ok(notices().some((text) => /at the moment: two, three\n/.test(text)));
+});
+
 test('when the App closes, senders are told at once, and mail already written is still passed on', async () => {
   const { app, core, store, claude, outsider, stop } = await setup();
   const id = app.add();
@@ -344,6 +366,28 @@ test('a dispatched conversation that answered itself is not echoed', async () =>
   await until('the answer', () => claude.got.length);
   await sleep(80);
   assert.deepEqual(claude.got.map((g) => g.body), ['my answer']);
+});
+
+test('the end of the turn before, noticed late, is no answer to a new question', async () => {
+  const { app, core, store, claude, outsider } = await setup();
+  const { session } = await core.dispatch({ from: outsider.id, agent: 'antigravity', prompt: 'do it', cwd: app.root });
+  app.turn(session.nativeId, 'first');
+  app.set(session.nativeId, { status: IDLE, last_modified_time: stamp() });
+  await until('the first answer', () => claude.got.length);
+  // As after a restart of the bridge: the question is read, but the App has not yet written down that a new turn began.
+  const before = stamp();
+  await sleep(20);
+  await core.send({ from: outsider.id, to: session.id, body: 'and now?' });
+  app.read(session.nativeId);
+  app.turn(session.nativeId, '');
+  app.set(session.nativeId, { status: IDLE, last_modified_time: before });
+  await until('confirmation', () => store.unanswered(outsider.id, session.id)[0]?.state === 'confirmed');
+  await sleep(150);
+  assert.equal(claude.got.length, 1);
+  app.turn(session.nativeId, 'second');
+  app.set(session.nativeId, { status: IDLE, last_modified_time: stamp() });
+  await until('the second answer', () => claude.got.length > 1);
+  assert.deepEqual(claude.got.map((g) => g.body), ['first', 'second']);
 });
 
 test('an avatar the user has deleted holds up no other, and is opened again when needed', async () => {

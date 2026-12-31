@@ -87,6 +87,18 @@ test('Claude without a window: options, a new engine, and closing it in the midd
   await adapters.claude.setEngine(session, { model: 'claude-haiku-5-5', effort: 'high' });
   const second = await say(session, 'TWO-c1');
   assert.deepEqual([second.model, second.output_config.effort], ['claude-haiku-5-5', 'high']);
+
+  // To interrupt an idle session does nothing, not even to what it begins right after. Whoever waits for one that is cut off hears of it.
+  const told = () => { const last = store.lastTo(boss.id); return last?.replyTo === asked && last.body; };
+  await adapters.claude.interrupt(session);
+  const { id: asked } = await core.send({ from: boss.id, to: session.id, body: order('Bash', { command: 'sleep 60', timeout: 90_000 }) });
+  await sleep(1500);
+  await core.reap(); // what the daemon does by itself: it sees that the session is at work
+  await sleep(3500);
+  assert.equal(told(), false);
+  await adapters.claude.interrupt(session);
+  assert.match(await until('word of the interruption', told), /interrupted before it answered/);
+
   await core.send({ from: boss.id, to: session.id, body: order('Bash', { command: 'sleep 60', timeout: 90_000 }) });
   await sleep(500);
   const before = Date.now();

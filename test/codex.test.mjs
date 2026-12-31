@@ -308,6 +308,25 @@ test('/clear hands the address to the new thread; a window opening elsewhere tak
   await until(() => session('two').status === 'ended', 'two ended');
 });
 
+test('a window that opens while another one is cleared does not take its place', async () => {
+  const { server, adapter, live, session } = await setup();
+  const report = (threadId, pid) => adapter.onHook({ payload: { threadId, pid }, env: {} });
+  server.start('old');
+  await report('old', process.pid);
+  await live('old');
+  server.start('elsewhere'); server.start('next');
+  server.close('old');
+  await sleep(400);
+  await report('elsewhere', process.ppid); await report('next', process.pid);
+  assert.deepEqual([(await live('elsewhere')).lineage, (await live('next')).lineage], ['codex:elsewhere', 'codex:old']);
+  assert.equal(session('old').endReason, 'continued');
+
+  // Without a word from the launchers nobody can tell, and nothing is made up.
+  server.start('one more'); server.start('and another');
+  server.close('next');
+  assert.deepEqual([(await live('one more')).lineage, (await live('and another')).lineage], ['codex:one more', 'codex:and another']);
+});
+
 test('two windows closing while one opens leave its lineage alone', async () => {
   const { server, live } = await setup();
   server.start('a'); server.start('b', { cwd: 'C:\\w' });

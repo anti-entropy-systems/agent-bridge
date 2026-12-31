@@ -9,7 +9,7 @@ mkdirSync(join(OUT, 'logs'), { recursive: true });
 const parts = {
   'idle-start': ['b-idle', 'b', ['start']],
   a: ['a-messages', 'a'], f: ['f-lifecycle', 'f'], c1: ['c-dispatch', 'c'],
-  b1: ['b-states', 'b', ['load']], b2: ['b-states', 'b', ['windows']], b3: ['b-states', 'b', ['ended']], b4: ['b-states', 'b', ['errors']],
+  b1: ['b-states', 'b', ['load']], b2: ['b-states', 'b', ['windows']], b3: ['b-states', 'b', ['ended']], b4: ['b-states', 'b', ['errors']], b5: ['b-states', 'b', ['together']],
   ...Object.fromEntries(['options,folders,chain', 'agents,failures', 'rights-claude', 'rights-codex', 'windows,quoting'].map((ONLY, i) => [`c${i + 2}`, ['c-options', 'c', [], { ONLY }]])),
   d1: ['d-control', 'd', ['turns']], d2: ['d-control', 'd', ['engine']], d3: ['d-control', 'd', ['close']],
   ...Object.fromEntries([1, 2, 3, 4, 5].map((n) => [`e${n}`, ['e-groups', 'e', [], { PART: String(n) }]])),

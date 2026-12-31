@@ -50,6 +50,7 @@ export class Core {
     this.adapters = new Map();
     this.lanes = new Map();
     this.workingSince = new Map();
+    this.missing = new Map(); // sender and group -> who did not get the last message
     this.groups = new Groups(this);
   }
 
@@ -146,13 +147,13 @@ export class Core {
   endSession(id, reason) {
     const session = this.store.session(id);
     if (!session || session.status !== 'live') return;
-    this.excuse(id, say('ended unanswered'));
+    this.excuse(id, say('ended unanswered'), this.workingSince.get(id));
     this.store.updateSession(id, { status: 'ended', activity: 'unknown', endedAt: this.now(), endReason: reason });
     if (session.kind === 'session') { this.log('info', `${id} ended: ${reason}`); this.scheduleSync(); }
   }
 
   /** For a session that stops in the middle of its work: whoever wrote to it since it began that, and was read, would wait forever. */
-  excuse(id, body, since = this.workingSince.get(id)) {
+  excuse(id, body, since) {
     if (since === undefined) return;
     const waiting = this.store.readBy(id, since - 5000).filter((m) => this.owesWords(m) && this.store.unanswered(m.from, id).some((q) => q.id === m.id));
     for (const [to, m] of new Map(waiting.map((one) => [one.from, one]))) {
@@ -428,6 +429,19 @@ export class Core {
       .catch((error) => this.log('warn', `could not notify ${sender.id}`, error));
   }
 
+  /**
+   * Whether a sender whose own tool only says "sent" has to be told what became of its message. Who is missing in a group is
+   * told once, and again when that changes: each notice wakes the sender.
+   */
+  isNews({ from, to, state, detail }) {
+    if (ALARMING.has(state)) return true;
+    const key = `${from} ${to}`;
+    const before = this.missing.get(key);
+    if (!detail) { this.missing.delete(key); return false; }
+    this.missing.set(key, detail);
+    return detail !== before;
+  }
+
   // --- dispatch -----------------------------------------------------------
 
   /** Start an independent session and hand it its task as a message from the dispatching session. */
@@ -479,14 +493,17 @@ export class Core {
     return Boolean(first?.passedOn) === (turns % 2 === 0);
   }
 
-  /** A turn finished. Its final text goes to whoever waits for an answer and got none. `text` may be a function: several may have asked in one turn. */
-  async turnEnded(id, { text, to = this.listeners(id) } = {}) {
+  /**
+   * A turn finished. Its final text goes to whoever waits for an answer and got none. `text` may be a function: several may
+   * have asked in one turn. `at`: when it ended, if that is noticed later. It is no answer to what was asked after that.
+   */
+  async turnEnded(id, { text, to = this.listeners(id), at = Infinity } = {}) {
     this.setActivity(id, 'idle');
     for (const asker of to) {
       const boss = this.current(this.store.session(asker));
       // What it has not read yet gets its own turn, and these words are no answer to it.
       const { asked, unread } = this.open(boss.id, id);
-      if (boss.status !== 'live' || (!asked && (unread || this.store.hasReplied(id, boss.id)))) continue;
+      if (boss.status !== 'live' || asked?.createdAt > at || (!asked && (unread || this.store.hasReplied(id, boss.id)))) continue;
       const said = typeof text === 'function' ? text(boss) : text;
       // That it said nothing matters to those who wait for it, not to one who may only have told it something.
       if (!said?.trim() && !this.listeners(id).includes(asker)) continue;

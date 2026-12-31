@@ -155,7 +155,7 @@ export default function create({ core, log, config, kv }) {
     collect();
     for (const id of listeners) if (id.startsWith('antigravity:')) noteMail(id.slice('antigravity:'.length));
     const text = (asker) => { const words = finalText(row.id, asker); return words.endsWith(cut) ? words : `${words}\n\n${cut}`; };
-    core.turnEnded(session.id, { text }).catch((error) => log('error', `${session.id}: end of turn`, error));
+    core.turnEnded(session.id, { text, at: Date.parse(row.at) }).catch((error) => log('error', `${session.id}: end of turn`, error));
     return kv.set(`turn:${row.id}`, row.at);
   }
 
@@ -282,7 +282,7 @@ export default function create({ core, log, config, kv }) {
         const sending = core.send({ from, to: avatar.lineage, body: mail.content });
         kv.set(slot, true);
         sending.then((message) => {
-          if (['held', 'failed'].includes(message.state)) tell(mail.sender, message, store.session(message.to));
+          if (core.isNews(message)) tell(mail.sender, message, store.session(message.to));
         }, (error) => {
           log('warn', `mail ${mail.id} refused`, error);
           tell(mail.sender, { state: 'failed', detail: explain(error), body: mail.content }, store.session(avatar.lineage));
@@ -297,7 +297,7 @@ export default function create({ core, log, config, kv }) {
 
   /** Report on a message to the conversation that sent it. Without a senderId it comes from "system", not from the other session. */
   function tell(to, message, recipient) {
-    const text = say(message.state === 'failed' ? 'told failed' : 'told held', {
+    const text = say(`told ${message.state}`, {
       to: recipient ? labelOf(recipient) : say('that session'), detail: message.detail, text: oneLine(message.body).slice(0, 120),
     });
     kv.set(`tell:${randomUUID()}`, { to, text });

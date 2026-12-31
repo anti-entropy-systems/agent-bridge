@@ -1,11 +1,11 @@
-// B: what becomes of a message depends on what its recipient is doing. `node b-states.mjs <part> …`: load, windows, ended, errors.
+// B: what becomes of a message depends on what its recipient is doing. `node b-states.mjs <part> …`: load, windows, together, ended, errors.
 // Each part takes one to two minutes and has sessions of its own, so they can run at the same time.
 import { readdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { findCodex } from '../../src/adapters/codex-server.mjs';
 import { claudeProgram } from '../../src/adapters/claude-registry.mjs';
-import { adopt, answerTo, api, calls, close, CODEX_DIR, kill, LANE, log, messagesSince, nameOf, openClaude, openCodex, openWindow, query, recordOf, row, screen, sessionOf, sleep, startAll, tell, type, until, WORK } from './lib.mjs';
+import { adopt, answerTo, api, calls, close, CODEX_DIR, kill, LANE, log, messagesSince, nameOf, openClaude, openCodex, openWindow, query, recordOf, row, screen, sessionOf, sleep, startAll, tell, type, typeMeanwhile, until, WORK } from './lib.mjs';
 
 const RUN = process.pid;
 const native = (id) => id.slice(id.indexOf(':') + 1);
@@ -144,6 +144,46 @@ const parts = {
       }
       row('B 重复内容', `${w.label}：同样的话再发一遍也能收到`, seen.every((x) => x.endsWith('answered')), seen.join('; '));
     }));
+  },
+
+  /** Several windows in one folder change their conversation at the same moment. What is typed into a window tells which conversation it has now. */
+  async together() {
+    const [a, b] = await Promise.all(['tog-a', 'tog-b'].map((tag) => openCodex(tag)));
+    windows.push(a, b);
+    const lineage = (id) => sessionOf(id)?.lineage;
+    const has = async (w, word) => {
+      type(w.pid, `Reply with exactly: ${word}\r`);
+      const id = await until(() => query("SELECT id FROM sessions WHERE agent = 'codex' AND status = 'live' AND cwd = ? AND created_at > ?", CODEX_DIR, Date.now() - 180_000).map((s) => s.id)
+        .find((one) => JSON.stringify(recordOf(one)).includes(word)), 30_000);
+      if (id) adopt('codex', id);
+      return id;
+    };
+    const wrong = [];
+    const gaps = [];
+    let lead = 1900; // so much later a window is opened for its conversation to begin together with the one after /clear; corrected each time
+    for (let round = 0; round < 6; round += 1) {
+      await Promise.all([a, b].map((w) => idle(query("SELECT id FROM sessions WHERE lineage = ? AND status = 'live'", w.id)[0]?.id ?? w.id)));
+      typeMeanwhile(a.pid, '/clear\r');
+      await sleep(lead);
+      const fresh = await openCodex(`tog-n${round}`, { prompt: `${nameOf(`tog-n${round}`)}: Reply with exactly: READY` });
+      windows.push(fresh);
+      const now = await has(a, `IN-A-${round}-${RUN}`);
+      if (!fresh.id || lineage(fresh.id) !== fresh.id) wrong.push(`round ${round}: the new window counts as ${fresh.id ? lineage(fresh.id) : 'nothing'}`);
+      if (!now || lineage(now) !== a.id) wrong.push(`round ${round}: the cleared window counts as ${now ? lineage(now) : 'nothing'} instead of ${a.id}`);
+      if (!fresh.id || !now) continue;
+      gaps.push(sessionOf(fresh.id).created_at - sessionOf(now).created_at);
+      lead = Math.max(0, lead - gaps.at(-1));
+    }
+    row('B /clear', 'Codex 窗口：同一时刻另开窗口，各算各的（6 次）', !wrong.length, `${wrong.join('; ') || 'all 6 right'}; apart by ${gaps.join(', ')} ms`);
+    const mixed = [];
+    for (const round of [0, 1]) {
+      await Promise.all([a, b].map((w) => idle(query("SELECT id FROM sessions WHERE lineage = ? AND status = 'live'", w.id)[0]?.id ?? w.id)));
+      for (const w of [a, b]) type(w.pid, '/clear\r');
+      await sleep(3000);
+      const [x, y] = [await has(a, `TWO-A-${round}-${RUN}`), await has(b, `TWO-B-${round}-${RUN}`)];
+      for (const [w, id] of [[a, x], [b, y]]) if (!id || lineage(id) !== w.id) mixed.push(`round ${round}: ${w.name} counts as ${id ? lineage(id) : 'nothing'}`);
+    }
+    row('B /clear', 'Codex 窗口：两个窗口同时 /clear，各自接着算（2 次）', !mixed.length, mixed.join('; ') || 'both right, twice');
   },
 
   /** /rename and /clear, typed into the window. */

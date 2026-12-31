@@ -319,11 +319,13 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
     const arrival = { thread, at: Date.now(), replaces: [] };
     arrival.timer = setTimeout(function arrive() {
       // The launcher of its window says which one that is, but may be slower than this.
-      if (!windows.has(thread.id) && arrival.replaces.length !== 1 && Date.now() - arrival.at < 8 * SWAP) { arrival.timer = setTimeout(arrive, SWAP); return; }
+      const known = windows.has(thread.id);
+      if (!known && Date.now() - arrival.at < 8 * SWAP) { arrival.timer = setTimeout(arrive, SWAP); return; }
       arriving.delete(thread.id);
-      // Two windows closing at that very moment leave no way to tell which one this is.
+      // Without that, two windows closing or opening at that very moment leave no way to tell which one this is.
       const [previous, another] = arrival.replaces;
-      register(thread, formerIn(thread.id) ?? (another ? undefined : previous));
+      const elsewhere = known && previous && store.session(idOf(previous))?.meta.window;
+      register(thread, formerIn(thread.id) ?? (another || arrival.rivals || elsewhere ? undefined : previous));
     }, SWAP);
     arriving.set(thread.id, arrival);
   }
@@ -344,9 +346,15 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
     const session = store.session(idOf(threadId));
     if (session?.status !== 'live') return;
     if (session.kind === 'session') {
-      for (const other of arriving.values()) if (key(other.thread.cwd) === key(cwd ?? '')) other.replaces.push(threadId);
+      const heirs = [...arriving.values()].filter((other) => key(other.thread.cwd) === key(cwd ?? ''));
+      for (const heir of heirs) { heir.replaces.push(threadId); heir.rivals ||= heirs.length > 1; }
     }
-    setTimeout(() => { if (!loaded.has(threadId) && !plain.has(threadId)) core.endSession(session.id, 'closed'); }, 2 * SWAP);
+    setTimeout(function end() {
+      if (loaded.has(threadId) || plain.has(threadId)) return;
+      // It is not over if one of these goes on with it.
+      if ([...arriving.values()].some((other) => other.replaces.includes(threadId))) setTimeout(end, SWAP);
+      else core.endSession(session.id, 'closed');
+    }, 2 * SWAP);
   }
 
   function register(thread, continues) {

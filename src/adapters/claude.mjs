@@ -273,8 +273,7 @@ export default function create({ core, log, config, kv }) {
       const message = await core.send({ from: sender.id, to: avatar.id, body });
       origins.set(message.id, frame.msg_id);
       if (origins.size > 500) origins.delete(origins.keys().next().value);
-      // In a group it may have reached some and not others.
-      if (['held', 'failed'].includes(message.state) || message.detail) await report(avatar, pipe, message);
+      if (core.isNews(message)) await report(avatar, pipe, message);
     } catch (error) {
       log('warn', `message to ${avatar.id} refused`, error);
       await tell(avatar, pipe, { state: 'failed', detail: error.message, body });
@@ -684,6 +683,7 @@ export default function create({ core, log, config, kv }) {
   /** Claude tells its hooks how a turn ends, but not that somebody interrupted it. */
   function stopped(id) {
     const since = core.workingSince.get(id);
+    if (since === undefined) return;
     setTimeout(() => { if (!(ends.get(id) > since)) core.excuse(id, say('stopped unanswered'), since); }, HOOK_DELAY).unref();
   }
 

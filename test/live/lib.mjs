@@ -1,6 +1,6 @@
 // For the tests with the real agents, real models and the installed bridge. They cost a little and use your accounts.
 // Every result is judged by what the agents themselves have on record, not by what the bridge says about it.
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -143,6 +143,8 @@ export function openWindow(file, args = [], cwd = WORK) {
 }
 const con = (pid, ...rest) => { const r = spawnSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(import.meta.dirname, 'console.ps1'), String(pid), ...rest], { encoding: 'utf8', windowsHide: true }); if (r.status) throw new Error(r.stderr); return r.stdout; };
 export const type = (pid, text) => con(pid, 'type', Buffer.from(text).toString('base64'));
+/** The same without waiting for it, to do something else at that moment. */
+export const typeMeanwhile = (pid, text) => { spawn('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(import.meta.dirname, 'console.ps1'), String(pid), 'type', Buffer.from(text).toString('base64')], { stdio: 'ignore', windowsHide: true }); };
 export const screen = (pid) => con(pid, 'read').replace(/\n{3,}/g, '\n\n').trim();
 /** End a window as one does with the cross in its corner: at once, with all that runs in it. */
 export const kill = (pid) => spawnSync('taskkill', ['/T', '/F', '/PID', String(pid)], { encoding: 'utf8' }).status === 0;
