@@ -83,8 +83,11 @@ function fakeApp() {
       app.conversations.get(id).tags = tags;
       return { conversation: { id } };
     },
-    UpdateConversation({ conversationId, annotations }) { Object.assign(app.conversations.get(conversationId).annotations, annotations); return {}; },
-    DeleteConversation({ conversationId }) { app.conversations.delete(conversationId); return {}; },
+    UpdateConversation({ conversationId, annotations }) {
+      const conversation = app.conversations.get(conversationId);
+      return conversation && Object.assign(conversation.annotations, annotations) && {};
+    },
+    DeleteConversation: ({ conversationId }) => (app.conversations.delete(conversationId) ? {} : undefined),
     SendAgentMessage({ senderId = 'system', recipient, content, displayTitle }) {
       app.post(recipient, senderId, content, { renderDetails: { messageTitle: displayTitle } });
       if (app.wakes && state(recipient).updateTime) app.read(recipient);
@@ -341,6 +344,21 @@ test('a dispatched conversation that answered itself is not echoed', async () =>
   await until('the answer', () => claude.got.length);
   await sleep(80);
   assert.deepEqual(claude.got.map((g) => g.body), ['my answer']);
+});
+
+test('an avatar the user has deleted holds up no other, and is opened again when needed', async () => {
+  const { app, core, store, outsider } = await setup();
+  const other = core.upsertSession({ agent: 'claude', nativeId: randomUUID(), name: 'second', cwd: '/x' });
+  const id = app.add({ project: 'p7' });
+  await until('registration', () => store.session(idOf(id)));
+  for (const from of [outsider.id, other.id]) await core.send({ from, to: idOf(id), body: 'hi' });
+  const avatarOf = (label) => [...app.conversations.values()].find((c) => c.annotations.title?.includes(label));
+  app.conversations.delete(avatarOf('boss').id);
+  core.upsertSession({ agent: 'claude', nativeId: outsider.nativeId, name: 'boss 2' });
+  core.upsertSession({ agent: 'claude', nativeId: other.nativeId, name: 'second 2' });
+  await until('the other title', () => avatarOf('second 2'));
+  await core.send({ from: outsider.id, to: idOf(id), body: 'again' });
+  assert.ok(avatarOf('boss 2'));
 });
 
 test('an avatar goes a week after its session, and one that was typed into is left to the user', async () => {

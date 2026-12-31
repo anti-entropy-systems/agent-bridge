@@ -189,6 +189,12 @@ export default function create({ core, log, config, kv }) {
   const isLocal = (session, project) => session.agent === 'antigravity' && session.meta.project === project;
   const avatarAt = (lineage, project) => [...avatars].find(([, a]) => a.lineage === lineage && a.project === project && !a.retired)?.[0];
 
+  /** False if the user has deleted that conversation in the App. The next message from its session opens a new one. */
+  async function changeAvatar(method, body) {
+    try { await app(CONVERSATIONS, method, body); return true; }
+    catch (error) { if (error.code !== 'not_found') throw error; return false; }
+  }
+
   async function openAvatar(session, project) {
     const title = titleOf(session);
     const { conversation: { id } } = await app(CONVERSATIONS, 'CreateConversation', {
@@ -408,11 +414,11 @@ export default function create({ core, log, config, kv }) {
         if (session) {
           const title = titleOf(session);
           if (avatar.retired || title === avatar.title) continue;
-          await app(CONVERSATIONS, 'UpdateConversation', { conversationId: id, annotations: { title } });
-          saveAvatar(id, { ...avatar, title });
+          if (await changeAvatar('UpdateConversation', { conversationId: id, annotations: { title } })) saveAvatar(id, { ...avatar, title });
+          else dropAvatar(id);
         } else if (last?.status !== 'live' && Date.now() - (last?.endedAt ?? 0) > KEEP && !mailIn(id).some(fromAgent)) {
           // One that was typed into holds somebody's conversation, so only the bridge forgets it.
-          if (!avatar.retired) await app(CONVERSATIONS, 'DeleteConversation', { conversationId: id });
+          if (!avatar.retired) await changeAvatar('DeleteConversation', { conversationId: id });
           dropAvatar(id);
         }
       }
