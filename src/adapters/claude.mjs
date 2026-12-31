@@ -192,8 +192,9 @@ export default function create({ core, log, config, kv }) {
 
   /** Whose address "uds:<pipe>" is: that of a session elsewhere, or of one of Claude's own. */
   function lineageAt(address) {
-    const pipe = address.replace(/^uds:/, '');
-    return owners.get(pipe) ?? store.live().find((s) => s.agent === 'claude' && s.meta.pipe === pipe)?.lineage;
+    if (address.length < 16) return undefined; // small models shorten it, but never to less than its random part
+    const pipes = [...owners, ...store.live().filter((s) => s.agent === 'claude' && s.meta.pipe).map((s) => [s.meta.pipe, s.lineage])];
+    return pipes.find(([pipe]) => `uds:${pipe}`.endsWith(address))?.[1];
   }
 
   const removeFiles = (pid, pipe) => { for (const folder of registry.folders) registry.hide(folder, pid, pipe); };
