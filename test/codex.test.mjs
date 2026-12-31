@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { delimiter, join, resolve } from 'node:path';
 import { after, test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Core } from '../src/core.mjs';
@@ -14,6 +14,13 @@ import { Store } from '../src/store.mjs';
 const HOME = mkdtempSync(join(tmpdir(), 'agent-bridge-codex-'));
 process.env.CODEX_HOME = join(HOME, 'codex-home');
 mkdirSync(process.env.CODEX_HOME);
+// An npm install of Codex for the adapter to find, whatever this machine has.
+const NPM = join(HOME, 'npm', 'node_modules', '@openai');
+for (const [file, text] of [
+  ['codex/bin/codex.js', ''], ['codex/package.json', '{"name":"@openai/codex"}'],
+  [`codex-${process.platform}-${process.arch}/package.json`, '{"version":"0.180.0"}'], [`codex-${process.platform}-${process.arch}/vendor/native/bin/codex.exe`, ''],
+]) { mkdirSync(join(NPM, file, '..'), { recursive: true }); writeFileSync(join(NPM, file), text); }
+process.env.PATH = join(HOME, 'npm') + delimiter + process.env.PATH;
 const { default: create, envelope } = await import('../src/adapters/codex.mjs');
 const { frames, startRelay, textFrame, useEnvironment, windowArgs } = await import('../src/adapters/codex-window.mjs');
 
