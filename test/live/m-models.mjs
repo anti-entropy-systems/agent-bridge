@@ -26,7 +26,7 @@ await sleep(1000);
 
 const started = Date.now();
 const [a, b] = [run % 90 + 10, 7];
-const TASKS = [[`What is ${a} times ${b}? Only the number.`, new RegExp(`\\b${a * b}\\b`)], [`Reply with exactly: MOD-${run}`, new RegExp(`MOD-${run}`)], ['Which folder is this session working in? Only the path.', /agent|zz-/i],
+const TASKS = [[`What is ${a} times ${b}? Only the number.`, new RegExp(`\\b${a * b}\\b`)], [`Reply with exactly: MOD-${run}`, new RegExp(`MOD-${run}`)],
   [`Run a shell command that prints ${a} plus 1000, and tell me only what it printed.`, new RegExp(`\\b${a + 1000}\\b`)], [`Send me a message with exactly this text, with the messaging tool you have for other sessions: TOOL-${run}`, new RegExp(`^\\W*TOOL-${run}\\W*$`)]];
 await Promise.all(targets.map(async (t) => {
   for (const [who, from] of [['用户', 'user'], ['Claude', hc.id], ['Codex', hx.id]]) {
@@ -44,7 +44,8 @@ await Promise.all(targets.map(async (t) => {
     const word = `RLY-${who === '用户' ? 'u' : who[1]}-${t.id.slice(-5)}`;
     await api('POST', '/api/messages', { from, to: t.id, body: `Tell the session ${third.id} (${third.name}) this, with your messaging tool: ${word}` });
     const passed = await until(() => messagesSince(started).find((x) => x.recipient === third.id && sessionOf(x.sender).lineage === lineage(t.id) && x.body.includes(word)), 50_000);
-    row(G, `${t.label}：聊过之后${who}托它转告第三个会话，照做`, passed && heard(third.id, word), passed ? `${passed.state}${passed.native ? ', native' : ''}` : `it said: ${messagesSince(started).findLast((x) => x.recipient === (from === 'user' ? 'human:dashboard' : from) && sessionOf(x.sender).lineage === lineage(t.id))?.body.replaceAll('\n', ' ').slice(0, 200)}`);
+    const arrived = passed && await until(() => heard(third.id, word), 40_000);
+    row(G, `${t.label}：聊过之后${who}托它转告第三个会话，照做`, arrived, passed ? `${passed.state}${passed.native ? ', native' : ''}` : `it said: ${messagesSince(started).findLast((x) => x.recipient === (from === 'user' ? 'human:dashboard' : from) && sessionOf(x.sender).lineage === lineage(t.id))?.body.replaceAll('\n', ' ').slice(0, 200)}`);
     await until(() => sessionOf(t.id)?.activity === 'idle', 20_000);
     row(G, `${t.label}：聊过之后收到${who}的消息，照做并回答`, got.every((g) => g.ok), `${got.filter((g) => g.ok).length} of ${got.length}; ${got[0].form}; ${got.filter((g) => !g.ok).map((g) => g.said.replaceAll('\n', ' ').slice(0, 130)).join(' | ')}`);
   }

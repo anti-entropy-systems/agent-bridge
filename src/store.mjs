@@ -216,7 +216,7 @@ export class Store {
 
   /** The messages `from` one session `to` another without an answer, latest first. An answer to one covers those before it, not those after it. */
   unanswered(from, to) {
-    return this.sql(`SELECT * FROM messages q WHERE q.sender = ?1 AND q.recipient = ?2 AND q.passed_on = 0 AND NOT EXISTS (
+    return this.sql(`SELECT * FROM messages q WHERE q.sender = ?1 AND q.recipient = ?2 AND q.passed_on = 0 AND q.state <> 'failed' AND NOT EXISTS (
       SELECT 1 FROM messages m LEFT JOIN messages a ON a.id = m.reply_to
       WHERE m.sender = ?2 AND m.recipient = ?1 AND m.seq > q.seq AND (a.seq IS NULL OR a.seq >= q.seq)) ORDER BY q.seq DESC LIMIT 50`).all(from, to).map(toMessage);
   }
@@ -259,10 +259,10 @@ export class Store {
 
   paused() { return this.sql('SELECT * FROM pairs WHERE paused_at IS NOT NULL ORDER BY paused_at').all().map((r) => ({ a: r.a, b: r.b, pausedAt: r.paused_at })); }
 
-  /** How many messages the bridge took between the two after `since`, not counting any from before the pair was last resumed. */
+  /** How many messages the two sent each other after `since`, not counting any from before the pair was last resumed. */
   exchanged({ a, b, resetSeq }, since) {
     return this.sql(`SELECT count(*) AS n FROM messages m JOIN sessions s ON s.id = m.sender JOIN sessions r ON r.id = m.recipient
-      WHERE m.seq > ?1 AND m.created_at > ?2 AND m.state <> 'failed' AND NOT m.native AND ((s.lineage = ?3 AND r.lineage = ?4) OR (s.lineage = ?4 AND r.lineage = ?3))`)
+      WHERE m.seq > ?1 AND m.created_at > ?2 AND m.state <> 'failed' AND NOT m.native AND NOT m.passed_on AND ((s.lineage = ?3 AND r.lineage = ?4) OR (s.lineage = ?4 AND r.lineage = ?3))`)
       .get(resetSeq, since, a, b).n;
   }
 

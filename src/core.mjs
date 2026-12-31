@@ -304,7 +304,7 @@ export class Core {
   /** What `to` can be answering: `asked` is the last message `from` the other that it has read. `unread` says whether more is waiting. */
   open(from, to) {
     const unread = new Set(this.adapters.get(this.store.session(to)?.agent)?.unread?.(this.store.session(to)));
-    const open = this.store.unanswered(from, to).filter((m) => m.state !== 'failed');
+    const open = this.store.unanswered(from, to);
     const waits = (m) => unread.has(m.id) || ['sending', 'held'].includes(m.state);
     return { asked: open.find((m) => !waits(m)), unread: open.some(waits) };
   }
@@ -315,7 +315,8 @@ export class Core {
       id, from: sender.id, to: recipient.id, body, batch, clientId, passedOn, state: 'sending', createdAt: this.now(),
       replyTo: replyTo ?? (sender.agent === HUMAN || sender.agent === GROUP ? null : this.open(recipient.id, sender.id).asked?.id),
     });
-    const refusal = this.loops(sender, recipient);
+    // Last words end an exchange, and whoever asked for them is still waiting when the two are paused.
+    const refusal = passedOn ? null : this.loops(sender, recipient);
     if (refusal) this.store.setMessage(id, { state: 'failed', detail: explain(refusal) }, this.now());
     else await this.enqueue(id);
     return this.store.message(id);

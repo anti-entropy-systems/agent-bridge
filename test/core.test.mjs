@@ -468,6 +468,24 @@ test('a pair that exchanges too much is paused until it is resumed, but never fo
   assert.throws(() => core.resume(pair.a, pair.b), /not paused/);
 });
 
+test('last words make no loop, and are not lost to a pause', async () => {
+  const { core, add } = setup({ loopGuard: { messages: 3, seconds: 60 } });
+  add('claude', 'aaa'); add('codex', 'bbb');
+  const ask = async () => (await core.send({ from: 'claude:aaa', to: 'codex:bbb', body: 'and?' })).state;
+  const end = (text) => core.turnEnded('codex:bbb', { to: ['claude:aaa'], text });
+  const last = () => { const { body, state } = core.store.lastTo('claude:aaa'); return [body, state]; };
+  assert.equal(await ask(), 'sent');
+  await end('one');
+  assert.equal(await ask(), 'sent');
+  await end('two');
+  assert.deepEqual([await ask(), await ask()], ['sent', 'failed']);
+  await end('three');
+  assert.deepEqual(last(), ['three', 'sent']);
+  // The question that failed waits for nothing.
+  await end('not for them');
+  assert.deepEqual(last(), ['three', 'sent']);
+});
+
 test('agents may close what was dispatched, the user anything', async () => {
   const { core, add, codex } = setup();
   add('claude', 'aaa'); add('codex', 'mine');
