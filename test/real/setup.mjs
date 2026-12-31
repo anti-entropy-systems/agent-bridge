@@ -1,5 +1,5 @@
 // What the tests with the real agents share: a throwaway folder for all they keep, a model that follows orders, and a user.
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -102,7 +102,8 @@ export async function cleanUp() {
     const rpc = await Rpc.open(config);
     const { process: server } = await rpc.call('server/diagnostics');
     rpc.close();
-    process.kill(server.id);
+    // With the git it may be running to fetch its plugins.
+    if (process.platform === 'win32') spawnSync('taskkill', ['/T', '/F', '/PID', String(server.id)]); else process.kill(server.id);
   }
   mock.close();
   if (process.env.AGENT_BRIDGE_KEEP) return console.log(`kept ${base}`);
