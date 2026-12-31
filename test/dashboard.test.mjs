@@ -75,6 +75,28 @@ test('the page may run its own scripts and nothing else', async () => {
   assert.doesNotMatch(policy, /script-src[^;]*unsafe/);
 });
 
+test('only pages named in the settings may show the dashboard in a frame', async () => {
+  const logged = [];
+  const policyWith = async (embedOrigins) => {
+    const other = createHttp({ core, token: TOKEN, version: '1', embedOrigins, log: (level, text) => logged.push(text) });
+    await new Promise((resolve) => other.listen(0, '127.0.0.1', resolve));
+    const { headers } = await fetch(`http://127.0.0.1:${other.address().port}/`);
+    other.closeAllConnections(); other.close();
+    return /frame-ancestors [^;]*$/.exec(headers.get('content-security-policy'))[0];
+  };
+  assert.equal(await policyWith(undefined), "frame-ancestors 'none'");
+  assert.equal(await policyWith(['http://127.0.0.1:5173', 'http://localhost:5173']), 'frame-ancestors http://127.0.0.1:5173 http://localhost:5173');
+  assert.deepEqual(logged, []);
+  assert.equal(await policyWith(['*', "http://x.example; script-src *", 'http://127.0.0.1:5173/']), "frame-ancestors 'none'");
+  assert.equal(logged.length, 3);
+});
+
+test('the address for a browser is on the host it was asked for on', async () => {
+  const { port } = new URL(origin);
+  const { text } = await ask('POST', '/dashboard', { headers: { authorization: `Bearer ${TOKEN}`, host: `localhost:${port}` }, body: {} });
+  assert.ok(JSON.parse(text).url.startsWith(`http://localhost:${port}/?key=`));
+});
+
 test('only the page itself gets at the data', async () => {
   const body = { to: 'claude:one', body: 'hi' };
   const post = async (headers) => (await ask('POST', '/api/messages', { headers, body })).status;
@@ -87,6 +109,7 @@ test('only the page itself gets at the data', async () => {
   assert.equal(await post({ ...fromPage(), host: 'evil.example' }), 421);
   assert.equal((await ask('GET', '/api/events', { headers: { cookie, origin: 'http://evil.example' } })).status, 401);
   assert.equal((await ask('POST', '/tool', { headers: fromPage(), body: { name: 'list_sessions' } })).status, 401);
+  assert.equal((await ask('POST', '/api/dispatch', { headers: fromPage(), body: { agent: 'codex', prompt: 'x' } })).status, 401);
   assert.deepEqual(delivered, []);
 });
 
@@ -100,15 +123,15 @@ test('what is written on the page reaches the agent as its user, and the answer 
     await until(() => events('snapshot').length);
     assert.deepEqual(events('snapshot')[0].sessions.map((s) => s.id).sort(), ['claude:one', 'codex:one']);
 
-    const { status, text } = await ask('POST', '/api/messages', { headers: fromPage(), body: { to: 'claude:one', body: 'How far?' } });
+    const { status, text } = await ask('POST', '/api/messages', { headers: fromPage(), body: { from: 'codex:one', to: 'claude:one', body: 'How far?' } });
     assert.equal(status, 200);
     const [question] = JSON.parse(text).messages;
-    assert.equal(question.state, 'sent');
-    assert.match(delivered[0].body, /^From your user, .*dashboard.*\n\nHow far\?$/);
+    assert.deepEqual([question.state, question.from], ['sent', 'human:dashboard']);
+    assert.match(delivered[0].body, /^From your user, .*dashboard\.\n\nHow far\?$/);
 
     await core.send({ from: 'claude:one', to: question.from, body: 'Done.' });
     await until(() => events('message').some((m) => m.body === 'Done.' && m.state === 'confirmed'));
-    assert.equal(events('message').find((m) => m.body === 'Done.').replyTo, question.id);
+    assert.equal(events('message').find((m) => m.body === 'Done.').reply_to, question.id);
 
     const before = seen.length;
     core.setActivity('codex:one', 'unknown');

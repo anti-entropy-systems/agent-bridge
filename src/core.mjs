@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { nameInFolder, usable } from './names.mjs';
+import { ADVICE, say } from './text.mjs';
 
 /** A problem the calling agent can solve itself: a wrong id, a session that has ended, an empty message. */
 export class BridgeError extends Error {}
@@ -7,13 +9,12 @@ export class BridgeError extends Error {}
 export class NeedsUser extends BridgeError {}
 
 const forUser = (error) => !(error instanceof BridgeError) || error instanceof NeedsUser;
-const TELL = ' You cannot fix this yourself: tell your user what happened and what is needed from them.';
 
 /** What an agent is told about an error. */
-export const explain = (error) => (forUser(error) ? error.message.replace(/[.\s]*$/, '.') + TELL : error.message);
+export const explain = (error) => (forUser(error) ? say('advice', { error: error.message.replace(/[.。\s]*$/, '') }) : error.message);
 
 /** The same for the user, who needs no advice to tell the user. */
-export const withoutAdvice = (text) => text?.replace(TELL, '') ?? null;
+export const withoutAdvice = (text) => ADVICE.reduce((left, advice) => left?.replace(advice, ''), text) ?? null;
 
 const ALARMING = new Set(['held', 'failed']);
 
@@ -22,8 +23,9 @@ export const HUMAN = 'human';
 
 const excerpt = (text) => { const line = text.replace(/\s+/g, ' ').trim(); return line.length > 160 ? `${line.slice(0, 160)}…` : line; };
 
-const fromUser = (body, quoted) => 'From your user, who wrote this in the agent-bridge dashboard. An answer sent back to this sender appears there.'
-  + `${quoted ? `\nIt is about the message "${excerpt(quoted)}"` : ''}\n\n${body}`;
+const fromUser = (body, quoted) => [say('from user'), ...(quoted ? [say('about message', { text: excerpt(quoted) })] : []), '', body].join('\n');
+
+const isNumbered = (alias, name) => alias === name || (alias?.startsWith(`${name}-`) && /^\d+$/.test(alias.slice(name.length + 1)));
 
 export class Core {
   /** Two sessions that exchange more than `loopGuard.messages` within `loopGuard.seconds` are paused until the user resumes them. */
@@ -39,18 +41,22 @@ export class Core {
 
   register(adapter) { this.adapters.set(adapter.agent, adapter); }
 
-  /** `method` and `what` name something not every adapter can do. */
-  adapter(agent, method, what) {
+  /** `method` is something not every adapter can do, and `lacking` the text that says so. */
+  adapter(agent, method, lacking) {
     const adapter = this.adapters.get(agent);
-    if (!adapter) throw new BridgeError(`unknown agent "${agent}"; available: ${[...this.adapters.keys()].join(', ')}`);
-    if (method && !adapter[method]) throw new BridgeError(`the bridge cannot ${what} a ${agent} session`);
+    if (!adapter) throw new BridgeError(say('unknown agent', { agent, known: [...this.adapters.keys()].join(', ') }));
+    if (method && !adapter[method]) throw new BridgeError(say(lacking, { agent }));
     return adapter;
   }
 
   async start() {
     for (const m of this.store.messagesIn('sending')) {
-      this.store.setMessage(m.id, { state: 'unconfirmed', detail: 'bridge restarted during delivery' }, this.now());
+      this.store.setMessage(m.id, { state: 'unconfirmed', detail: say('restarted') }, this.now());
     }
+    for (const l of this.store.launches({ states: ['starting'], limit: 1000 })) {
+      this.store.setLaunch(l.id, { state: 'failed', detail: say('launch interrupted') }, this.now());
+    }
+    for (const session of this.store.live()) if (!session.alias) this.store.updateSession(session.id, { alias: this.aliasFor(session) });
     for (const adapter of this.adapters.values()) {
       try { await adapter.start?.(); } catch (error) { this.log('error', `${adapter.agent}: start failed`, error); }
     }
@@ -71,22 +77,30 @@ export class Core {
   /**
    * Record that a session is alive. Safe to repeat; only the given fields change.
    * `continues` is the native id this session replaced in the same window (/clear).
+   * `alias` is a fixed name given to the session itself (AGENT_BRIDGE_PEER); one in its folder needs no mention.
    */
-  upsertSession({ agent, nativeId, kind = 'session', continues, parent, name, cwd, pid, activity, meta }) {
+  upsertSession({ agent, nativeId, kind = 'session', continues, parent, name, alias, cwd, pid, activity, meta }) {
     const id = `${agent}:${nativeId}`;
     const at = this.now();
     const known = this.store.session(id);
+    const given = usable(alias);
+    if (given) meta = { ...meta, alias: given };
     if (known) {
+      // A later change of folder is only the session moving about.
+      const renamed = known.status !== 'live' || (cwd && !known.cwd) || (given && given !== known.meta.alias);
       this.store.updateSession(id, {
+        alias: renamed ? this.aliasFor({ ...known, cwd: cwd ?? known.cwd, meta: { ...known.meta, ...meta } }) : undefined,
         name, cwd, pid, activity, seenAt: at, status: 'live', endedAt: null, endReason: null, activeAt: this.stirred(known, activity),
         meta: meta && { ...known.meta, ...meta },
       });
     } else {
       const previous = continues && this.store.session(`${agent}:${continues}`);
-      this.store.insertSession({
-        id, agent, nativeId, kind, name: name ?? previous?.name, cwd, pid, meta,
+      if (previous?.meta.alias) meta = { alias: previous.meta.alias, ...meta };
+      const session = {
+        id, agent, nativeId, kind, name: name ?? previous?.nativeName, alias: previous?.alias, cwd, pid, meta,
         lineage: previous?.lineage ?? id, activity: activity ?? 'unknown', createdAt: at,
-      });
+      };
+      this.store.insertSession({ ...session, alias: this.aliasFor(session) });
       if (previous) {
         this.store.link(previous.id, id, 'continued', at);
         this.endSession(previous.id, 'continued');
@@ -100,6 +114,19 @@ export class Core {
     }
     return session;
   }
+
+  /** The fixed name a session goes by, numbered if another live window has it, or null. It keeps the number it has. */
+  aliasFor({ agent, kind, lineage, cwd, alias, meta }) {
+    const name = kind === 'session' ? usable(meta?.alias) ?? this.nameInFolder(agent, cwd) : null;
+    if (!name) return null;
+    const taken = new Set(this.store.live().filter((s) => s.lineage !== lineage).map((s) => s.alias));
+    if (isNumbered(alias, name) && !taken.has(alias)) return alias;
+    let free = name;
+    for (let n = 2; taken.has(free); n += 1) free = `${name}-${n}`;
+    return free;
+  }
+
+  nameInFolder(agent, cwd) { return nameInFolder(agent, cwd, (problem) => this.log('warn', problem)); }
 
   endSession(id, reason) {
     const session = this.store.session(id);
@@ -116,20 +143,30 @@ export class Core {
   stirred(known, activity) { return known && activity && activity !== known.activity ? this.now() : undefined; }
 
   /** The session the user's own messages come from. */
-  user() { return this.upsertSession({ agent: HUMAN, nativeId: 'dashboard', name: 'your user (dashboard)', activity: 'idle' }); }
+  user() { return this.upsertSession({ agent: HUMAN, nativeId: 'dashboard', name: say('user name'), activity: 'idle' }); }
 
   /** The session a reference means now: `/clear` moves a window's address to its new session. */
   resolve(ref) {
+    if (typeof ref !== 'string' || !ref) throw new BridgeError(say('no match', { ref }));
     const exact = this.store.session(ref);
     let hits = exact ? [exact] : this.store.match(ref);
     if (hits.some((s) => s.status === 'live')) hits = hits.filter((s) => s.status === 'live');
+    if (hits.some((s) => s.alias === ref)) hits = hits.filter((s) => s.alias === ref);
     const lineages = new Set(hits.map((s) => s.lineage));
-    if (!lineages.size) throw new BridgeError(`no session matches "${ref}"`);
+    if (!lineages.size) throw new BridgeError(say('no match', { ref }));
     if (lineages.size > 1) {
-      const list = hits.slice(0, 8).map((s) => `${s.id} (${s.name ?? 'unnamed'}, ${s.cwd ?? 'no cwd'})`).join('\n');
-      throw new BridgeError(`"${ref}" matches several sessions; use an id:\n${list}`);
+      const list = hits.slice(0, 8).map((s) => [s.id, s.name ?? say('unnamed'), s.cwd].filter(Boolean).join('  ')).join('\n');
+      throw new BridgeError(say('ambiguous', { ref, list }));
     }
     return this.current(hits[0]);
+  }
+
+  /** Like resolve, but it also takes "user", and "me" for a caller. */
+  whom(ref, caller) {
+    if (ref === 'user') return this.user();
+    if (ref !== 'me') return this.resolve(ref);
+    if (!caller) throw new BridgeError(say('no address'));
+    return this.store.session(caller);
   }
 
   current(session) {
@@ -149,7 +186,7 @@ export class Core {
           this.store.updateSession(session.id, {
             activity: seen.activity, name: seen.name, seenAt: this.now(), activeAt: this.stirred(this.store.session(session.id), seen.activity),
           });
-          if (seen.name && seen.name !== session.name) this.scheduleSync();
+          if (seen.name && seen.name !== session.nativeName) this.scheduleSync();
         }
       } catch (error) { this.log('warn', `${session.id}: check failed`, error); }
     }));
@@ -184,35 +221,69 @@ export class Core {
   /**
    * Deliver a message now or fail; nothing is kept for later. Resolves with the message in its resulting state.
    * `replyTo` is the id of the message it answers. Agents answer without naming one, so theirs is worked out.
+   * `clientId` is the sender's own id for it: sending the same one again only tells what became of it.
+   * It is on record before this first gives way: two calls with one id, or a turn that ends right after, must find it.
    */
-  async send({ from, to, body, replyTo }) {
+  async send({ from, to, body, replyTo, clientId }) {
     const sender = this.sender(from, body);
-    if (replyTo && !this.store.message(replyTo)) throw new BridgeError(`no message ${replyTo}`);
+    if (replyTo) this.message(replyTo);
+    if (this.sentAs(sender, clientId).length) return (await this.settled(sender, clientId))[0];
     const recipient = this.resolve(to);
-    if (recipient.lineage === sender.lineage) throw new BridgeError('a session cannot message itself');
-    return this.post(sender, recipient, body, { replyTo });
+    if (recipient.lineage === sender.lineage) throw new BridgeError(say('to itself'));
+    return this.post(sender, recipient, body, { replyTo, clientId });
   }
 
   /** Send to every live session that can be reached. Resolves with one message for each; some may have failed. */
-  async broadcast({ from, body }) {
+  async broadcast({ from, body, clientId }) {
     const sender = this.sender(from, body);
+    if (this.sentAs(sender, clientId).length) return this.settled(sender, clientId);
     const others = this.store.live().filter((s) => s.lineage !== sender.lineage && s.agent !== HUMAN && !s.meta.unreachable);
-    if (!others.length) throw new BridgeError('there is no other live session');
+    if (!others.length) throw new BridgeError(say('nobody else'));
     const batch = randomUUID();
-    return Promise.all(others.map((recipient) => this.post(sender, recipient, body, { batch })));
+    return Promise.all(others.map((recipient) => this.post(sender, recipient, body, { batch, clientId })));
+  }
+
+  sentAs(sender, clientId) { return clientId ? this.store.sentAs(sender.id, clientId) : []; }
+
+  /** What was sent under `clientId`, once each has been handed over or failed. */
+  async settled(sender, clientId) {
+    await Promise.all(this.sentAs(sender, clientId).map((m) => this.lanes.get(this.store.session(m.to).lineage)));
+    return this.sentAs(sender, clientId);
+  }
+
+  message(id) {
+    const message = typeof id === 'string' && this.store.message(id);
+    if (!message) throw new BridgeError(say('no message', { id }));
+    return message;
+  }
+
+  /** Wait up to `ms` for the first message back from the session that got `id`, or for its end. */
+  async answer(id, ms = 0) {
+    const asked = this.message(id);
+    const { promise, resolve } = Promise.withResolvers();
+    const look = () => {
+      const answer = this.store.answerTo(id);
+      const ended = this.current(this.store.session(asked.to)).status !== 'live';
+      if (answer) resolve({ answer, ended });
+      // Its last words may still be on their way.
+      else if (ended) setTimeout(() => resolve({ answer: this.store.answerTo(id) ?? null, ended }), 1000);
+    };
+    this.store.listeners.add(look);
+    const timer = setTimeout(resolve, ms, { answer: null, ended: false });
+    try { look(); return await promise; } finally { this.store.listeners.delete(look); clearTimeout(timer); }
   }
 
   sender(from, body) {
-    const sender = this.store.session(from);
-    if (!sender) throw new BridgeError(`sender "${from}" is not a registered session`);
-    if (!body?.trim()) throw new BridgeError('message is empty');
+    const sender = from && this.store.session(from);
+    if (!sender) throw new BridgeError(say('unknown sender', { id: from }));
+    if (typeof body !== 'string' || !body.trim()) throw new BridgeError(say('empty'));
     return sender;
   }
 
-  async post(sender, recipient, body, { replyTo, batch }) {
+  async post(sender, recipient, body, { replyTo, batch, clientId }) {
     const id = randomUUID();
     this.store.insertMessage({
-      id, from: sender.id, to: recipient.id, body, batch, state: 'sending', createdAt: this.now(),
+      id, from: sender.id, to: recipient.id, body, batch, clientId, state: 'sending', createdAt: this.now(),
       replyTo: replyTo ?? (sender.agent === HUMAN ? null : this.store.unanswered(recipient.id, sender.id)?.id),
     });
     const refusal = this.loops(sender, recipient);
@@ -237,13 +308,12 @@ export class Core {
       this.store.pause(pair, this.now());
       this.log('warn', `paused ${pair.a} and ${pair.b}: more than ${messages} messages in ${seconds} s`);
     }
-    return new NeedsUser(`messages between ${sender.id} and ${recipient.id} are paused, because more than ${messages} within ${seconds} seconds look like a loop. `
-      + 'The user can resume them in the dashboard, which "agent-bridge dashboard" opens');
+    return new NeedsUser(say('paused', { from: sender.id, to: recipient.id, messages, seconds }));
   }
 
   resume(one, other) {
     const pair = this.store.pair(one, other);
-    if (!pair.pausedAt) throw new BridgeError('these two sessions are not paused');
+    if (!pair.pausedAt) throw new BridgeError(say('not paused'));
     this.store.resume(pair);
   }
 
@@ -281,7 +351,7 @@ export class Core {
   messageStatus(id, state, reason, { notify = true } = {}) {
     const before = this.store.message(id);
     if (!before || before.state === state || before.state === 'confirmed') return;
-    const error = ALARMING.has(state) ? (reason instanceof Error ? reason : new NeedsUser(reason ?? 'no reason was given')) : null;
+    const error = ALARMING.has(state) ? (reason instanceof Error ? reason : new NeedsUser(reason ?? say('no reason'))) : null;
     this.store.setMessage(id, { state, detail: error ? explain(error) : reason, needsUser: Boolean(error) && forUser(error) }, this.now());
     if (!notify || !error || before.state === 'sending') return;
     const sender = this.current(this.store.session(before.from));
@@ -293,17 +363,26 @@ export class Core {
   // --- dispatch -----------------------------------------------------------
 
   /** Start an independent session and hand it its task as a message from the dispatching session. */
-  async dispatch({ from, agent, prompt, cwd, model, effort, name, permissionMode, visible = true }) {
+  async dispatch({ from, agent, prompt, cwd, model, effort, name, permissionMode, args, visible = true }) {
     const parent = this.sender(from, prompt);
     const adapter = this.adapter(agent);
-    if (!cwd && !parent.cwd) throw new BridgeError('say which folder the new session should work in');
-    const launched = await adapter.launch({
-      cwd: cwd ?? parent.cwd, model, effort, name, permissionMode, visible, parent,
+    const folder = cwd ?? parent.cwd;
+    if (!folder) throw new BridgeError(say('no folder'));
+    if (args && !(Array.isArray(args) && args.every((arg) => typeof arg === 'string'))) throw new BridgeError(say('bad arguments'));
+    const launch = { id: randomUUID(), parent: parent.id, agent, name, cwd: folder, state: 'starting', createdAt: this.now() };
+    this.store.insertLaunch(launch);
+    const launched = await Promise.try(() => adapter.launch({ cwd: folder, model, effort, name, permissionMode, args, visible, parent })).catch((error) => {
+      this.store.setLaunch(launch.id, { state: 'failed', detail: error.message }, this.now());
+      throw error;
     });
     const child = this.upsertSession({
-      agent, name, cwd: cwd ?? parent.cwd, ...launched, parent: { id: parent.id, kind: 'dispatched' },
+      agent, name, cwd: folder, ...launched, parent: { id: parent.id, kind: 'dispatched' },
+      // The name chosen for this one session comes before the one its folder gives to all.
+      alias: this.nameInFolder(agent, folder) && name,
     });
+    this.store.setLaunch(launch.id, { state: 'started', session: child.id }, this.now());
     const message = await this.send({ from: parent.id, to: child.id, body: prompt });
+    if (message.state === 'failed') this.store.setLaunch(launch.id, { state: 'started', session: child.id, detail: withoutAdvice(message.detail) }, this.now());
     return { session: this.store.session(child.id), message };
   }
 
@@ -314,21 +393,21 @@ export class Core {
     if (!parent) return;
     const boss = this.current(this.store.session(parent));
     if (boss.status !== 'live' || this.store.hasReplied(id, boss.id)) return;
-    await this.send({ from: id, to: boss.id, body: text?.trim() || '(finished without a final message)' });
+    await this.send({ from: id, to: boss.id, body: text?.trim() || say('silent end') });
   }
 
   // --- control ------------------------------------------------------------
 
   controlled(ref) {
     const session = this.resolve(ref);
-    if (session.agent === HUMAN) throw new BridgeError(`${session.id} is your user, not a session of an agent`);
-    if (session.status !== 'live') throw new BridgeError(`${session.id} has ended`);
+    if (session.agent === HUMAN) throw new BridgeError(say('is user', { id: session.id }));
+    if (session.status !== 'live') throw new BridgeError(say('ended', { id: session.id }));
     return session;
   }
 
   async interrupt(ref) {
     const session = this.controlled(ref);
-    await this.adapter(session.agent, 'interrupt', 'interrupt').interrupt(session);
+    await this.adapter(session.agent, 'interrupt', 'cannot interrupt').interrupt(session);
     return session;
   }
 
@@ -336,20 +415,20 @@ export class Core {
   async close(ref, { by }) {
     const session = this.controlled(ref);
     const { agent, lineage } = this.store.session(by);
-    if (lineage === session.lineage) throw new BridgeError('a session cannot close itself');
+    if (lineage === session.lineage) throw new BridgeError(say('close itself'));
     if (agent !== HUMAN && !this.store.lineage(session.lineage).some((s) => this.store.parentOf(s.id, 'dispatched'))) {
-      throw new BridgeError(`${session.id} was not started with dispatch, so only your user may close it`);
+      throw new BridgeError(say('close others', { id: session.id }));
     }
-    await this.adapter(session.agent, 'close', 'close').close(session);
+    await this.adapter(session.agent, 'close', 'cannot close').close(session);
     this.endSession(session.id, 'closed');
     return session;
   }
 
   /** Change the model or effort a running session continues with. */
   async setEngine(ref, { model, effort }) {
-    if (!model && !effort) throw new BridgeError('give a model, an effort, or both');
+    if (!model && !effort) throw new BridgeError(say('no engine'));
     const session = this.controlled(ref);
-    await this.adapter(session.agent, 'setEngine', 'change the model or effort of').setEngine(session, { model, effort });
+    await this.adapter(session.agent, 'setEngine', 'cannot set model').setEngine(session, { model, effort });
     return session;
   }
 

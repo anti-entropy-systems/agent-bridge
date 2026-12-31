@@ -9,6 +9,9 @@ Lets the Claude Code, Codex and Antigravity sessions on one Windows machine work
 - **A session graph you can search.** Who dispatched whom, subagents, forks, what a session was before `/clear`, and who has written to whom.
 - **Dispatch.** Any agent can start an independent session of any other and give it a task. The result comes back as a message.
 - **Failures are immediate.** A message that cannot be delivered is an error, not a queue. If the agent cannot fix it, it is told to tell you.
+- **A dashboard.** Follow what the sessions tell each other, see how they relate, and write to any of them yourself.
+
+![The dashboard: messages between sessions](docs/images/dashboard-messages.png)
 
 ## Install
 
@@ -40,11 +43,52 @@ If you only want the plugin in Claude Code, `/plugin install agent-bridge --mark
 Just tell an agent what you want: "have Codex review this change", "ask the session working on the parser how far it is".
 
 ```
-agent-bridge status              the service and the three agents
-agent-bridge sessions [query]    find sessions; --all includes ended ones
-agent-bridge graph <session>     how it relates to others
+agent-bridge dashboard                   open the dashboard in the browser
+agent-bridge status                      the service and the three agents
+agent-bridge sessions [query]            find sessions; --all includes ended ones, --by <session> only those it dispatched
+agent-bridge graph <session>             how it relates to others
+agent-bridge send <session|"*"> <text>   write to a session, or to every live one
+agent-bridge dispatch <agent> <task>     start a session in this folder; --wait <seconds> prints its answer
 agent-bridge restart
 ```
+
+`agent-bridge` alone lists all commands and options. Commands that act in your name refuse to run inside an agent, which has its own tools for that.
+
+### Dashboard
+
+`agent-bridge dashboard` opens it and lets that browser in for good, so a bookmark works from then on. It shows messages and sessions as they happen, what did not arrive and why, and the graph of who works with whom. What you write there reaches an agent marked as coming from you, and its answer appears on the page.
+
+![The dashboard: how sessions relate](docs/images/dashboard-graph.png)
+
+Two agents can answer each other forever. When a pair exchanges more than 12 messages within 2 minutes, the bridge pauses it, tells the agents, and shows a button to resume it. Your own messages never count.
+
+### Scripts
+
+```
+agent-bridge dispatch codex "Review the last commit" --wait 600 -- --search
+```
+
+prints the answer alone, or exits with 2 if none came in time. What follows `--` goes to the command line of `claude` or `codex`. Programs can use the [HTTP API](docs/http-api.md): sessions, messages, dispatch, live events, and the tools as MCP over HTTP.
+
+## Settings
+
+**Fixed names.** A session goes by the name its agent gives it. To give the sessions of a folder a name of their own, put `.agent-bridge.json` there, or `.agent-bridge.local.json` for one that is yours alone and comes first:
+
+```json
+{ "peers": { "claude": "lead", "codex": "worker" } }
+```
+
+`{ "peer": "lead" }` is for all agents. The environment variable `AGENT_BRIDGE_PEER` names a single session and comes before both files. If a live session already has the name, the next one becomes `lead-2`. Names are read when a session opens.
+
+**The bridge** reads `~/.agent-bridge/config.json` when it starts; `agent-bridge restart` applies a change.
+
+| Key | Environment variable | |
+|---|---|---|
+| `language` | `AGENT_BRIDGE_LANG` | `en` or `zh`, for what the bridge says to agents and on the command line. By default the language of the system. The dashboard has its own switch |
+| `loopGuard` | `AGENT_BRIDGE_THREAD_MAX_MSGS`, `AGENT_BRIDGE_THREAD_WINDOW_SEC` | When a pair is paused, by default `{ "messages": 12, "seconds": 120 }` |
+| `embedOrigins` | | Pages that may [show the dashboard in a frame](docs/http-api.md#the-dashboard-in-a-page-of-yours), by default none |
+| `port` | `AGENT_BRIDGE_PORT` | 47788 |
+| | `AGENT_BRIDGE_HOME` | Where messages, settings and logs are, instead of `~/.agent-bridge` |
 
 ## Limits
 
@@ -63,6 +107,6 @@ agent-bridge install --from <folder or owner/repo@branch>
 
 There are no dependencies. [DESIGN.md](DESIGN.md) (Chinese) covers the design and how to write an adapter.
 
-Version 0.2 was a different program: a Python server with a dashboard, and support for DeepSeek Harness. It is still available as [v0.2.2](https://github.com/anti-entropy-systems/agent-bridge/tree/v0.2.2).
+Version 0.2 was a different program, written in Python, which also supported DeepSeek Harness. It is still available as [v0.2.2](https://github.com/anti-entropy-systems/agent-bridge/tree/v0.2.2).
 
 MIT license.

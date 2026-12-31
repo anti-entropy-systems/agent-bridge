@@ -1108,21 +1108,21 @@ svg{display:block}
  // The bridge only notes what two sessions of one agent write to each other natively; it never learns when that was read.
  function isUnreceived(d) { return d.state !== 'confirmed' && !(d.native && d.state === 'sent'); }
  function isStaleDelivery(d) {
-  var age = Date.now() - d.createdAt;
+  var age = Date.now() - d.created_at;
   return d.state === 'sent' && !d.native && age > STALE_MS && age < DAY_MS;
  }
  // Waiting too long, held, or failed for something only the user can solve, until a later message between the two got through.
  function isProblem(d) {
-  if (!(isStaleDelivery(d) || d.state === 'held' || (d.state === 'failed' && d.needsUser)) || Date.now() - d.createdAt > DAY_MS) return false;
+  if (!(isStaleDelivery(d) || d.state === 'held' || (d.state === 'failed' && d.needs_user)) || Date.now() - d.created_at > DAY_MS) return false;
   var from = lineageOf(d.from), to = lineageOf(d.to);
   return !state.messages.some(function (m) {
-   return m.at > d.createdAt && lineageOf(m.from) === from && m.deliveries.some(function (x) { return lineageOf(x.to) === to && (x.state === 'sent' || x.state === 'confirmed'); });
+   return m.at > d.created_at && lineageOf(m.from) === from && m.deliveries.some(function (x) { return lineageOf(x.to) === to && (x.state === 'sent' || x.state === 'confirmed'); });
   });
  }
  function pairKey(a, b) { return a < b ? a + '\u0001' + b : b + '\u0001' + a; }
  function pauseOf(d) { return state.pauses.get(pairKey(lineageOf(d.from), lineageOf(d.to))); }
  // Refused because the two were paused.
- function isPausedDelivery(d) { var p = pauseOf(d); return !!p && d.state === 'failed' && d.updatedAt >= p.pausedAt; }
+ function isPausedDelivery(d) { var p = pauseOf(d); return !!p && d.state === 'failed' && d.updated_at >= p.paused_at; }
  function isPaused(m) { return m.deliveries.some(isPausedDelivery); }
  function needsAttention(m) { return m.deliveries.some(isProblem); }
  function pairLabel(p) { return displayName(currentOf(p.a).id) + ' ↔ ' + displayName(currentOf(p.b).id); }
@@ -1150,7 +1150,7 @@ svg{display:block}
  // ---- activity: one rule for the sidebar, the graph and the send list.
  // A session is ACTIVE when it is busy now, or did something (a message, a change between busy and idle) within ACTIVE_MS.
  // The rest is DORMANT: open, but nobody has used it for hours.
- function lastActiveMs(s) { return s.activeAt || s.createdAt; }
+ function lastActiveMs(s) { return s.active_at || s.created_at; }
  function isActive(s, now) { return s.live && (s.activity === 'busy' || now - lastActiveMs(s) <= ACTIVE_MS); }
  function byActivity(a, b) {
   var ba = a.activity === 'busy' ? 1 : 0, bb = b.activity === 'busy' ? 1 : 0;
@@ -1299,7 +1299,7 @@ svg{display:block}
 
  function deliveryNode(d) {
   var stale = isStaleDelivery(d), label = stale ? t('dlv.stale') : t('dlv.' + d.state);
-  return h('span', { class: 'dlv ' + d.state + (stale ? ' stale' : ''), title: t('dlv.title', { label: label, time: msgTime(d.updatedAt) }) }, [
+  return h('span', { class: 'dlv ' + d.state + (stale ? ' stale' : ''), title: t('dlv.title', { label: label, time: msgTime(d.updated_at) }) }, [
    h('i'), displayName(d.to) + ' · ' + label
   ]);
  }
@@ -1439,7 +1439,7 @@ svg{display:block}
    ]);
   }))]));
   var rows = [
-   [t('kv.status'), s.live ? t('status.' + statusOf(s)) : t('status.ended', { time: relTime(s.endedAt) })],
+   [t('kv.status'), s.live ? t('status.' + statusOf(s)) : t('status.ended', { time: relTime(s.ended_at) })],
    [t('kv.app'), AGENTS[s.agent]],
    [t('kv.workspace'), s.cwd ? copyValue(s.cwd) : '—'],
    [t('kv.sessionId'), copyValue(s.id)],
@@ -1447,7 +1447,7 @@ svg{display:block}
    [t('seen.last'), relTime(lastActiveMs(s))],
    [t('kv.messages'), counts]
   ];
-  if (!s.live && s.endReason) rows.splice(1, 0, [t('kv.reason'), lookup('end.', s.endReason)]);
+  if (!s.live && s.end_reason) rows.splice(1, 0, [t('kv.reason'), lookup('end.', s.end_reason)]);
   var action = null;
   if (s.live && s.kind === 'session') action = s.reachable
    ? h('div', { class: 'dr-actions' }, [h('button', { type: 'button', class: 'btn-ink', 'data-action': 'dm', 'data-id': id, text: t('action.message') })])
@@ -2462,7 +2462,7 @@ function renderSendStatus() {
  function placeMessage(d) {
   var key = d.batch || d.id, m = state.byId.get(key), isNew = !m;
   if (isNew) {
-   m = { id: key, from: d.from, to: d.batch ? '*' : d.to, body: d.body, at: d.createdAt, replyTo: d.replyTo, deliveries: [] };
+   m = { id: key, from: d.from, to: d.batch ? '*' : d.to, body: d.body, at: d.created_at, replyTo: d.reply_to, deliveries: [] };
    state.byId.set(key, m); state.messages.push(m);
   }
   var i = m.deliveries.findIndex(function (x) { return x.id === d.id; });
@@ -2473,7 +2473,7 @@ function renderSendStatus() {
  }
  function applyMessage(d) {
   var isNew = !state.cardOf.has(d.id);
-  if (isNew && d.createdAt < state.loadedFrom) return false; // a late change to one that is not loaded
+  if (isNew && d.created_at < state.loadedFrom) return false; // a late change to one that is not loaded
   var isNewCard = placeMessage(d), now = Date.now();
   while (state.messages.length > STREAM_LIMIT) {
    var old = state.messages.shift();
@@ -2488,7 +2488,7 @@ function renderSendStatus() {
   return isNewCard;
  }
  function applyPause(p) {
-  if (p.pausedAt) state.pauses.set(pairKey(p.a, p.b), p); else state.pauses.delete(pairKey(p.a, p.b));
+  if (p.paused_at) state.pauses.set(pairKey(p.a, p.b), p); else state.pauses.delete(pairKey(p.a, p.b));
  }
  async function sendMessage() {
   var body = els.body.value, to = els.to.value;
@@ -2496,7 +2496,7 @@ function renderSendStatus() {
   if (!to) { setSendStatus('send.pickFirst', true); els.to.focus(); return; }
   els.sendBtn.disabled = true; setSendStatus('send.sending', false);
   try {
-   var sent = (await post('/api/messages', { to: to, body: body, replyTo: state.reply ? state.reply.id : undefined })).messages;
+   var sent = (await post('/api/messages', { to: to, body: body, reply_to: state.reply ? state.reply.id : undefined })).messages;
    var failed = sent.filter(function (d) { return d.state === 'failed'; });
    if (failed.length === sent.length) { setSendStatus('send.failed', true, { err: failed[0].detail }); return; }
    els.body.value = '';

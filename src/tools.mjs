@@ -1,6 +1,9 @@
 import { BridgeError, HUMAN } from './core.mjs';
+import { say } from './text.mjs';
 
 const AGENT = { type: 'string', enum: ['claude', 'codex', 'antigravity'] };
+const EVERYONE = '"*" is every live session on this machine: each is woken up, so only if the user wants that';
+const REPLY_TO = { type: 'string', description: 'Id of the message this answers. Leave it out and it is worked out' };
 
 const age = (ms) => {
   const s = Math.max(0, Math.round((Date.now() - ms) / 1000));
@@ -9,43 +12,72 @@ const age = (ms) => {
   return s < 129600 ? `${Math.round(s / 3600)}h` : `${Math.round(s / 86400)}d`;
 };
 
-const state = (s) => (s.status === 'live' ? s.activity : `ended ${age(s.endedAt)} ago (${s.endReason})`);
+const state = (s) => (s.status === 'live' ? s.activity : say('ended ago', { age: age(s.endedAt), reason: s.endReason }));
 
 /** `address` is what the caller's own messaging tool takes to reach this session. */
-export const describe = (s, caller, address) =>
-  `${s.id}  ${s.name ?? '(unnamed)'}  ${state(s)}  ${s.cwd ?? ''}${s.id === caller ? '  <- you' : ''}${address ? `  address: ${address}` : ''}`.trimEnd();
+const describe = (s, caller, ...more) => [
+  s.id, s.name ?? say('unnamed'), state(s), s.cwd, s.id === caller && say('you'), ...more,
+].filter(Boolean).join('  ');
 
 const addressFor = (core, caller) => {
   const own = caller && core.adapters.get(core.store.session(caller)?.agent);
-  return (s) => (own && s.status === 'live' && s.id !== caller ? own.addressOf?.(s, caller) : undefined);
+  return (s) => {
+    const address = own && s.status === 'live' && s.id !== caller && own.addressOf?.(s, caller);
+    return address && say('address', { address });
+  };
 };
 
+/** Who dispatched it, and why its task did not get there if that is so. */
+export function originOf(core, s) {
+  for (const { id } of core.store.lineage(s.lineage)) {
+    const by = core.store.parentOf(id, 'dispatched');
+    if (by) return { by, problem: core.store.launchOf(id)?.detail ?? null };
+  }
+  return null;
+}
+
+function describeOrigin(core, s) {
+  const origin = originOf(core, s);
+  return origin && [say('dispatched by', { id: origin.by }), origin.problem && say('task failed', { detail: origin.problem })].filter(Boolean).join('  ');
+}
+
+const describeLaunch = (l) => [
+  l.agent, l.name ?? say('unnamed'), say(l.state === 'starting' ? 'starting' : 'launch failed', { age: age(l.updatedAt), reason: l.detail }),
+  l.cwd, say('dispatched by', { id: l.parent }),
+].filter(Boolean).join('  ');
+
 const needCaller = (caller) => {
-  if (!caller) throw new BridgeError('this session is not registered with the bridge, so it has no address to send from');
+  if (!caller) throw new BridgeError(say('no address'));
   return caller;
 };
 
-const outcome = (m) => (m.to.startsWith(`${HUMAN}:`) ? 'Shown in the dashboard. Your user may not be looking at it right now.' : null) ?? ({
-  sent: 'Handed to the recipient\'s own message channel.',
-  confirmed: 'Delivered: the recipient has it in context.',
-  held: `Not delivered yet, held on the recipient's side: ${m.detail}`,
-  failed: `NOT delivered: ${m.detail}`,
-}[m.state] ?? `${m.state}: ${m.detail ?? ''}`);
+const outcome = (m) => (m.to.startsWith(`${HUMAN}:`) ? say('is shown') : say(`is ${m.state}`, m));
 
-async function send(core, caller, to, body) {
-  const message = await core.send({ from: needCaller(caller), to, body });
+async function send(core, caller, { to, body, replyTo }) {
+  const message = await core.send({ from: needCaller(caller), to, body, replyTo });
   if (message.state === 'failed') throw new BridgeError(outcome(message));
   return message;
 }
 
 /** The text for a message to everyone: one line for each session it did not simply reach. */
-export function broadcastOutcome(core, messages) {
+async function everyone(core, caller, body) {
+  const messages = await core.broadcast({ from: needCaller(caller), body });
   const reached = messages.filter((m) => ['sent', 'confirmed'].includes(m.state));
-  const rest = messages.filter((m) => !reached.includes(m)).map((m) => `${m.to} (${core.store.session(m.to).name ?? 'unnamed'}): ${outcome(m)}`);
-  return [`Handed to ${reached.length} of ${messages.length} sessions.`, ...rest].join('\n');
+  const rest = messages.filter((m) => !reached.includes(m)).map((m) => `${m.to}  ${core.store.session(m.to).name ?? say('unnamed')}: ${outcome(m)}`);
+  return [say('everyone', { reached: reached.length, all: messages.length }), ...rest].join('\n');
 }
 
-const everyone = async (core, caller, body) => broadcastOutcome(core, await core.broadcast({ from: needCaller(caller), body }));
+/** Sessions, and launches that did not become one (yet), as a search means them. */
+export function find(core, { query, agent, cwd, dispatched_by: by, include_ended: ended = false, limit = 30 }, caller) {
+  const dispatchedBy = by && core.whom(by, caller).lineage;
+  const text = (query ?? '').toLowerCase();
+  const states = ended || by ? ['starting', 'failed'] : ['starting'];
+  return {
+    launches: core.store.launches({ states, dispatchedBy, agent, limit })
+      .filter((l) => `${l.name} ${l.cwd}`.toLowerCase().includes(text) && l.cwd.toLowerCase().includes((cwd ?? '').toLowerCase())),
+    sessions: core.store.search({ query, agent, cwd, dispatchedBy, limit, status: ended ? undefined : 'live' }),
+  };
+}
 
 /** The tools an agent is shown. One with `agents` exists only for those. */
 export const toolsFor = (agent) => tools.filter((t) => !t.agents || t.agents.includes(agent))
@@ -56,19 +88,21 @@ export const tools = [
     name: 'list_sessions',
     description: 'Find sessions of Claude Code, Codex and Antigravity on this machine, live ones first. '
       + 'An `address` is what your own built-in tool for messaging sessions takes to reach that session. '
-      + '`query` matches name, folder, id and the text of messages exchanged through the bridge.',
+      + '`query` matches name, folder, id and the text of messages exchanged through the bridge. '
+      + 'Dispatched sessions that are still starting are listed too, and with `dispatched_by` those that failed to start.',
     inputSchema: {
       type: 'object',
       properties: {
         query: { type: 'string' }, agent: AGENT, cwd: { type: 'string', description: 'Part of the folder path' },
+        dispatched_by: { type: 'string', description: 'Only what this session dispatched: its id or name, "me" for yourself, "user" for your user' },
         include_ended: { type: 'boolean', default: false }, limit: { type: 'integer', default: 30, minimum: 1, maximum: 200 },
       },
     },
-    run(core, { query, agent, cwd, include_ended: ended = false, limit = 30 }, caller) {
-      const found = core.store.search({ query, agent, cwd, limit, status: ended ? undefined : 'live' });
-      if (!found.length) return ended ? 'No session matches.' : 'No live session matches. Set include_ended to search ended ones.';
+    run(core, args, caller) {
+      const { launches, sessions } = find(core, args, caller);
+      if (!sessions.length && !launches.length) return say(args.include_ended ? 'none' : 'none live');
       const address = addressFor(core, caller);
-      return found.map((s) => describe(s, caller, address(s))).join('\n');
+      return [...launches.map(describeLaunch), ...sessions.map((s) => describe(s, caller, describeOrigin(core, s), address(s)))].join('\n');
     },
   },
   {
@@ -85,7 +119,7 @@ export const tools = [
     run(core, { session, depth = 2 }, caller) {
       const { nodes, edges } = core.graph(session ?? needCaller(caller), depth);
       const lines = edges.map((e) => `${e.parent} -${e.kind}${e.count ? ` x${e.count}` : ''}-> ${e.child}`);
-      return `Sessions:\n${nodes.map((s) => describe(s, caller)).join('\n')}\n\nRelations:\n${lines.join('\n') || '(none)'}`;
+      return [say('sessions'), ...nodes.map((s) => describe(s, caller)), '', say('relations'), ...(lines.length ? lines : [say('no relations')])].join('\n');
     },
   },
   {
@@ -101,14 +135,15 @@ export const tools = [
         cwd: { type: 'string', description: 'Folder to work in; defaults to yours' },
         model: { type: 'string' }, effort: { type: 'string' }, name: { type: 'string' },
         permission_mode: { type: 'string', description: 'What it may do without asking, in the words of that agent. Leave it out unless the user wants a certain one' },
+        args: { type: 'array', items: { type: 'string' }, description: 'More arguments for the command line of claude or codex, for what has no field here' },
         visible: { type: 'boolean', default: true, description: 'Open it where the user can watch and take over' },
       },
     },
     async run(core, { permission_mode: permissionMode, ...args }, caller) {
       const { session, message } = await core.dispatch({ ...args, permissionMode, from: needCaller(caller) });
-      const started = `Started ${session.id}${session.name ? ` (${session.name})` : ''}`;
-      if (message.state === 'failed') throw new BridgeError(`${started}, but without its task. ${outcome(message)}`);
-      return `${started}. Task: ${outcome(message)}`;
+      const started = say('started', { session: session.name ? `${session.id} (${session.name})` : session.id });
+      if (message.state === 'failed') throw new BridgeError(say('without task', { started, outcome: outcome(message) }));
+      return say('task outcome', { started, outcome: outcome(message) });
     },
   },
   {
@@ -118,13 +153,12 @@ export const tools = [
       + 'appears there; use this when it does not.',
     inputSchema: {
       type: 'object', required: ['to', 'message'],
-      properties: {
-        to: { type: 'string', description: 'Session id, unique id prefix, or name. "*" is every live session on this machine: each is woken up, so only if the user wants that' },
-        message: { type: 'string' },
-      },
+      properties: { to: { type: 'string', description: `Session id, unique id prefix, or name. ${EVERYONE}` }, message: { type: 'string' }, reply_to: REPLY_TO },
     },
-    async run(core, { to, message }, caller) {
-      return to === '*' ? everyone(core, caller, message) : outcome(await send(core, caller, to, message));
+    async run(core, { to, message: body, reply_to: replyTo }, caller) {
+      if (to === '*') return everyone(core, caller, body);
+      const message = await send(core, caller, { to, body, replyTo });
+      return say('message id', { outcome: outcome(message), id: message.id });
     },
   },
   {
@@ -136,13 +170,13 @@ export const tools = [
     inputSchema: {
       type: 'object', required: ['threadId', 'prompt'],
       properties: {
-        threadId: { type: 'string', description: 'A Codex thread id, or a session id such as claude:... or antigravity:... "*" is every live session on this machine: each is woken up, so only if the user wants that' },
-        prompt: { type: 'string' },
+        threadId: { type: 'string', description: `A Codex thread id, or a session id such as claude:... or antigravity:... ${EVERYONE}` },
+        prompt: { type: 'string' }, reply_to: REPLY_TO,
       },
     },
-    async run(core, { threadId, prompt }, caller) {
-      if (threadId === '*') return everyone(core, caller, prompt);
-      const message = await send(core, caller, threadId, prompt);
+    async run(core, { threadId, prompt: body, reply_to: replyTo }, caller) {
+      if (threadId === '*') return everyone(core, caller, body);
+      const message = await send(core, caller, { to: threadId, body, replyTo });
       const result = JSON.stringify({ threadId });
       return ['sent', 'confirmed'].includes(message.state) ? result : `${result}\n${outcome(message)}`;
     },
@@ -151,17 +185,13 @@ export const tools = [
     name: 'interrupt',
     description: 'Stop what a session is doing now. The session stays open and can be messaged again.',
     inputSchema: { type: 'object', required: ['session'], properties: { session: { type: 'string' } } },
-    async run(core, { session }) {
-      return `Interrupted ${(await core.interrupt(session)).id}.`;
-    },
+    run: async (core, { session }) => say('interrupted', await core.interrupt(session)),
   },
   {
     name: 'close_session',
     description: 'End a session that was started with dispatch, and its window. Whatever it is doing is lost. Use it once its work is done and nobody needs it any more.',
     inputSchema: { type: 'object', required: ['session'], properties: { session: { type: 'string' } } },
-    async run(core, { session }, caller) {
-      return `Closed ${(await core.close(session, { by: needCaller(caller) })).id}.`;
-    },
+    run: async (core, { session }, caller) => say('closed', await core.close(session, { by: needCaller(caller) })),
   },
   {
     name: 'set_model',
@@ -171,7 +201,8 @@ export const tools = [
       properties: { session: { type: 'string' }, model: { type: 'string' }, effort: { type: 'string' } },
     },
     async run(core, { session, model, effort }) {
-      return `Changed ${(await core.setEngine(session, { model, effort })).id}: ${[model, effort].filter(Boolean).join(', ')}.`;
+      const { id } = await core.setEngine(session, { model, effort });
+      return say('model set', { id, engine: [model, effort].filter(Boolean).join(', ') });
     },
   },
 ];

@@ -1,22 +1,26 @@
 import { timingSafeEqual } from 'node:crypto';
-import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createApi } from './api.mjs';
 import { lacksElevation, loadConfig, loadToken, logger } from './config.mjs';
 import { BridgeError, Core, explain, withoutAdvice } from './core.mjs';
 import { createDashboard } from './dashboard.mjs';
+import { createMcp, VERSION } from './mcp.mjs';
 import { Store } from './store.mjs';
+import { languageOf, say, speak } from './text.mjs';
 import { tools } from './tools.mjs';
 
-const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 const REAP_EVERY = 10_000;
 const AGENTS = ['claude', 'codex', 'antigravity'];
 
 async function readBody(req) {
   const chunks = [];
   for await (const chunk of req) chunks.push(chunk);
-  return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+  let body;
+  try { body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'); } catch { /* reported below */ }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) throw new BridgeError(say('not json'));
+  return body;
 }
 
 const reply = (res, status, body) => {
@@ -24,58 +28,84 @@ const reply = (res, status, body) => {
   res.end(JSON.stringify(body));
 };
 
-export function createHttp({ core, token, log, version, onStop }) {
-  const dashboard = createDashboard({ core, token, version });
+export function createHttp({ core, token, log, version, embedOrigins, onStop }) {
+  const api = createApi({ core, version });
+  const dashboard = createDashboard({ token, embedOrigins, log, now: core.now });
   const expected = Buffer.from(`Bearer ${token}`);
   const authorized = (req) => {
     const given = Buffer.from(req.headers.authorization ?? '');
     return !req.headers.origin && given.length === expected.length && timingSafeEqual(given, expected);
   };
 
+  /** What a tool answers. Only an agent is told what to do about an error; `caller` is the session it acts for, if any. */
+  async function run(name, args = {}, { caller, forAgent }) {
+    const tool = tools.find((t) => t.name === name);
+    try {
+      if (!tool) throw new BridgeError(say('unknown tool', { name }));
+      const text = await tool.run(core, args, await caller());
+      return forAgent ? text : withoutAdvice(text);
+    } catch (error) {
+      if (!(error instanceof BridgeError)) log('error', `tool ${name}`, error);
+      throw new BridgeError(forAgent ? explain(error) : withoutAdvice(error.message));
+    }
+  }
+
   return createServer(async (req, res) => {
-    const path = new URL(req.url, 'http://localhost').pathname;
+    const { pathname: path, searchParams } = new URL(req.url, 'http://localhost');
     const { localPort: port } = req.socket;
-    let forAgent = false;
+    const route = `${req.method} ${path}`;
     try {
       // Another name would mean a web site that points its own name at this computer.
       if (![`127.0.0.1:${port}`, `localhost:${port}`].includes(req.headers.host)) return reply(res, 421, { error: 'wrong host' });
       for (const adapter of core.adapters.values()) {
-        const route = adapter.routes?.[`${req.method} ${path}`];
-        if (route) return await route(req, res);
+        const own = adapter.routes?.[route];
+        if (own) return await own(req, res);
       }
-      if (req.method === 'GET' && path === '/') return dashboard.open(req, res);
-      const action = dashboard.routes[`${req.method} ${path}`];
-      if (!authorized(req) && !(action && dashboard.fromPage(req))) return reply(res, 401, { error: 'unauthorized' });
-      if (action) return req.method === 'GET' ? action(req, res) : reply(res, 200, await action(await readBody(req)));
-      if (req.method === 'POST' && path === '/dashboard') return reply(res, 200, { url: dashboard.address(port) });
-      if (req.method === 'GET' && path === '/health') {
+      if (route === 'GET /') return dashboard.open(req, res);
+      const byToken = authorized(req);
+      if (!byToken && !dashboard.fromPage(req, route)) return reply(res, 401, { error: 'unauthorized' });
+      if (Object.hasOwn(api, route)) {
+        const input = req.method === 'GET' ? Object.fromEntries(searchParams) : await readBody(req);
+        if (!byToken) delete input.from; // the page is the user's
+        const answer = await api[route](input, res);
+        return answer && reply(res, 200, answer);
+      }
+      if (route === 'POST /dashboard') return reply(res, 200, { url: dashboard.address(req.headers.host) });
+      if (route === 'GET /health') {
         const agents = {};
         for (const a of core.adapters.values()) {
           try { agents[a.agent] = await a.health(); } catch (error) { agents[a.agent] = { ok: false, degraded: error.message }; }
         }
         return reply(res, 200, { ok: true, version, pid: process.pid, agents });
       }
-      if (req.method === 'POST' && path === '/stop') {
+      if (route === 'POST /stop') {
         reply(res, 200, { ok: true });
         return onStop?.();
       }
-      if (req.method === 'POST' && path === '/hook') {
+      if (route === 'POST /hook') {
         const { agent, ...hook } = await readBody(req);
         return reply(res, 200, { output: (await core.adapter(agent).onHook(hook)) ?? null });
       }
-      if (req.method === 'POST' && path === '/tool') {
-        const { agent, asUser, name, args = {}, env = {}, meta = {} } = await readBody(req);
-        forAgent = Boolean(agent);
-        const tool = tools.find((t) => t.name === name);
-        if (!tool) throw new BridgeError(`unknown tool "${name}"`);
-        const caller = agent ? await core.adapter(agent).identify({ env, meta }) : asUser ? core.user().id : null;
-        const text = await tool.run(core, args, caller);
-        return reply(res, 200, { text: forAgent ? text : withoutAdvice(text) });
+      if (route === 'POST /tool') {
+        const { agent, asUser, name, args, env = {}, meta = {} } = await readBody(req);
+        const caller = () => (agent ? core.adapter(agent).identify({ env, meta }) : asUser ? core.user().id : null);
+        return reply(res, 200, { text: await run(name, args, { caller, forAgent: Boolean(agent) }) });
       }
-      return reply(res, 404, { error: `no route ${req.method} ${path}` });
+      if (route === 'POST /mcp') {
+        const session = searchParams.get('session');
+        const caller = session ? core.whom(session) : null;
+        const answer = createMcp({
+          agent: core.adapters.has(caller?.agent) ? caller.agent : 'claude',
+          run: (name, args) => run(name, args, { caller: () => caller?.id, forAgent: true }),
+        });
+        const response = await answer(await readBody(req));
+        return response ? reply(res, 200, response) : res.writeHead(202).end();
+      }
+      if (path === '/mcp') return reply(res, 405, { error: 'POST only' });
+      return reply(res, 404, { error: `no route ${route}` });
     } catch (error) {
-      if (!(error instanceof BridgeError)) log('error', `${req.method} ${path}`, error);
-      if (!res.headersSent) reply(res, error instanceof BridgeError ? 400 : 500, { error: forAgent ? explain(error) : withoutAdvice(error.message) });
+      if (!(error instanceof BridgeError)) log('error', route, error);
+      if (!res.headersSent) reply(res, error instanceof BridgeError ? 400 : 500, { error: error.message });
       else res.destroy();
     }
   });
@@ -83,6 +113,7 @@ export function createHttp({ core, token, log, version, onStop }) {
 
 export async function main() {
   const config = loadConfig();
+  speak(languageOf(config));
   const log = logger('daemon');
   const token = loadToken();
   if (lacksElevation(config)) {
@@ -118,7 +149,7 @@ export async function main() {
     store.close();
     process.exit(0);
   };
-  http = createHttp({ core, token, log, version: VERSION, onStop: () => stop('requested') });
+  http = createHttp({ core, token, log, version: VERSION, embedOrigins: config.embedOrigins, onStop: () => stop('requested') });
   log('info', `listening on 127.0.0.1:${config.port}, pid ${process.pid}`);
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGBREAK']) process.on(signal, () => stop(signal));
   process.on('uncaughtException', (error) => log('error', 'uncaught', error));

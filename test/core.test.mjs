@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { BridgeError, Core, NeedsUser } from '../src/core.mjs';
+import { cleanEnv } from '../src/client.mjs';
+import { BridgeError, Core, NeedsUser, withoutAdvice } from '../src/core.mjs';
 import { Store } from '../src/store.mjs';
+import { languageOf, say, speak, texts } from '../src/text.mjs';
 import { tools, toolsFor } from '../src/tools.mjs';
 
 function setup({ store = new Store(':memory:'), ...options } = {}) {
@@ -266,7 +268,7 @@ test('a message to everyone goes to each live session that can be reached, and o
   codex.result = new Error('pipe gone');
   const run = (caller) => tools.find((t) => t.name === 'send_message').run(core, { to: '*', message: 'hi' }, caller);
   const text = await run('claude:aaa');
-  assert.match(text, /^Handed to 1 of 2 sessions\.\ncodex:bbb \(unnamed\): NOT delivered: pipe gone/);
+  assert.match(text, /^Handed to 1 of 2 sessions\.\ncodex:bbb  \(unnamed\): NOT delivered: pipe gone/);
   assert.deepEqual(claude.delivered.map((d) => d.to), ['claude:ccc']);
   const batches = new Set(core.store.recentMessages(10, 0).map((m) => m.batch));
   assert.equal(batches.size, 1);
@@ -321,7 +323,7 @@ test('model, effort and permission mode reach the adapter', async () => {
   const { core, add, codex } = setup();
   add('claude', 'aaa'); add('codex', 'bbb');
   const run = (name, args) => tools.find((t) => t.name === name).run(core, args, 'claude:aaa');
-  await assert.rejects(run('set_model', { session: 'codex:bbb', model: 'm' }), /cannot change the model or effort of a codex session/);
+  await assert.rejects(run('set_model', { session: 'codex:bbb', model: 'm' }), /cannot change the model or effort of a running codex session/);
   codex.setEngine = async (session, engine) => { codex.engine = { id: session.id, ...engine }; };
   await assert.rejects(run('set_model', { session: 'codex:bbb' }), /give a model, an effort/);
   assert.equal(await run('set_model', { session: 'codex:bbb', effort: 'high' }), 'Changed codex:bbb: high.');
@@ -349,4 +351,170 @@ test('a database from before the dashboard is brought up to date', () => {
       store.close();
     }
   } finally { rmSync(folder, { recursive: true, force: true }); }
+});
+
+const listing = (core, args, caller) => tools.find((t) => t.name === 'list_sessions').run(core, args, caller);
+
+test('list_sessions shows what a session dispatched, and how each launch went', async () => {
+  const { core, add, codex } = setup();
+  add('claude', 'aaa'); add('claude', 'other');
+  const started = await core.dispatch({ from: 'claude:aaa', agent: 'codex', prompt: 'work', name: 'worker' });
+  await core.dispatch({ from: 'claude:other', agent: 'codex', prompt: 'work', name: 'not mine' });
+  const { launch } = codex;
+  let finish;
+  codex.launch = () => new Promise((resolve) => { finish = resolve; });
+  const waiting = core.dispatch({ from: 'claude:aaa', agent: 'codex', prompt: 'work', name: 'slow one' });
+  assert.match(listing(core, {}, 'claude:aaa'), /^codex  slow one  still starting, for \ds  K:\/x  dispatched by claude:aaa\n/);
+  finish({ nativeId: 'late' });
+  await waiting;
+  codex.launch = async () => { throw new Error('codex is not installed'); };
+  await assert.rejects(core.dispatch({ from: 'claude:aaa', agent: 'codex', prompt: 'work', name: 'broken' }), /not installed/);
+  codex.launch = launch;
+
+  const mine = listing(core, { dispatched_by: 'me' }, 'claude:aaa').split('\n');
+  assert.equal(mine.length, 3);
+  assert.match(mine[0], /^codex  broken  did not start, \ds ago: codex is not installed/);
+  assert.ok(mine.some((line) => line.startsWith(started.session.id) && line.includes('dispatched by claude:aaa')));
+  assert.doesNotMatch(mine.join(), /not mine/);
+  assert.doesNotMatch(listing(core, {}, 'claude:aaa'), /broken/, 'a plain list is about sessions that exist');
+  assert.throws(() => listing(core, { dispatched_by: 'me' }, null), /not registered/);
+});
+
+test('a task that did not arrive is on record, and so is a launch cut off by a restart', async () => {
+  const { core, store, add, codex } = setup();
+  add('claude', 'aaa');
+  codex.result = new Error('pipe gone');
+  await core.dispatch({ from: 'claude:aaa', agent: 'codex', prompt: 'work' });
+  assert.match(listing(core, { dispatched_by: 'claude:aaa' }), /its task did NOT reach it: pipe gone$/);
+  codex.launch = () => new Promise(() => {});
+  core.dispatch({ from: 'claude:aaa', agent: 'codex', prompt: 'work' });
+  await setup({ store }).core.start();
+  assert.match(listing(core, { dispatched_by: 'claude:aaa' }), /did not start, .*: the bridge was restarted while it was starting/);
+});
+
+test('further arguments reach the adapter, and only as a list of texts', async () => {
+  const { core, add, codex } = setup();
+  add('claude', 'aaa');
+  await core.dispatch({ from: 'claude:aaa', agent: 'codex', prompt: 'x', args: ['--add-dir', 'K:/y'] });
+  assert.deepEqual(codex.launched[0].args, ['--add-dir', 'K:/y']);
+  await assert.rejects(core.dispatch({ from: 'claude:aaa', agent: 'codex', prompt: 'x', args: '--add-dir K:/y' }), /list of texts/);
+  assert.equal(codex.launched.length, 1);
+});
+
+test('a folder names its sessions, and the name comes before the one the agent gives', () => {
+  const folder = mkdtempSync(join(tmpdir(), 'bridge-names-'));
+  const write = (name, value) => writeFileSync(join(folder, name), typeof value === 'string' ? value : JSON.stringify(value));
+  const logged = [];
+  const { core, add } = setup({ log: (level, text) => logged.push(text) });
+  try {
+    write('.agent-bridge.json', { peer: 'everyone', peers: { claude: ' lead ' } });
+    assert.equal(add('claude', 'one', { cwd: folder, name: 'fix the login' }).name, 'lead');
+    assert.equal(add('codex', 'one', { cwd: folder }).name, 'everyone');
+    assert.equal(add('claude', 'two', { cwd: folder }).name, 'lead-2');
+    assert.equal(core.resolve('lead').id, 'claude:one');
+    assert.equal(core.resolve('lead-2').id, 'claude:two');
+    assert.equal(core.resolve('fix the login').id, 'claude:one');
+    assert.equal(add('claude', 'one', { name: 'another title' }).name, 'lead');
+
+    write('.agent-bridge.local.json', '\uFEFF{ "peers": { "claude": "mine" } }');
+    assert.equal(add('claude', 'three', { cwd: folder }).name, 'mine');
+    assert.equal(add('claude', 'four', { cwd: folder, alias: 'from the environment' }).name, 'from the environment');
+    assert.equal(add('claude', 'five', { cwd: folder, continues: 'four' }).name, 'from the environment', '/clear keeps the name');
+
+    write('.agent-bridge.local.json', { peers: { claude: 'a/b' }, peer: 'me' });
+    assert.equal(add('claude', 'six', { cwd: folder }).name, 'lead-3', 'a name that cannot be used is passed over');
+    core.endSession('claude:one', 'exit');
+    assert.equal(add('claude', 'seven', { cwd: folder }).name, 'lead');
+    write('.agent-bridge.local.json', '{');
+    assert.equal(add('claude', 'eight', { cwd: folder }).name, 'lead-4');
+    assert.match(logged.at(-1), /\.agent-bridge\.local\.json is ignored/);
+  } finally { rmSync(folder, { recursive: true, force: true }); }
+});
+
+test('a name given to one dispatched session comes before the one of its folder', async () => {
+  const folder = mkdtempSync(join(tmpdir(), 'bridge-names-'));
+  writeFileSync(join(folder, '.agent-bridge.json'), '{ "peer": "lead" }');
+  const { core, add } = setup();
+  add('claude', 'aaa');
+  try {
+    const dispatch = async (name) => (await core.dispatch({ from: 'claude:aaa', agent: 'codex', prompt: 'x', cwd: folder, name })).session.name;
+    assert.equal(await dispatch('reviewer'), 'reviewer');
+    assert.equal(await dispatch(), 'lead');
+  } finally { rmSync(folder, { recursive: true, force: true }); }
+  assert.ok(!('AGENT_BRIDGE_PEER' in cleanEnv({ AGENT_BRIDGE_PEER: 'lead' })), 'the daemon does not pass on the name of the session that started it');
+});
+
+test('an answer can name the message it is for', async () => {
+  const { core, add } = setup();
+  add('claude', 'aaa'); add('codex', 'bbb');
+  const first = await core.send({ from: 'claude:aaa', to: 'codex:bbb', body: 'one' });
+  await core.send({ from: 'claude:aaa', to: 'codex:bbb', body: 'two' });
+  const run = (name, args, caller) => tools.find((t) => t.name === name).run(core, args, caller);
+  await run('send_message_to_thread', { threadId: 'claude:aaa', prompt: 'about one', reply_to: first.id }, 'codex:bbb');
+  assert.equal(core.store.messages({ limit: 1 })[0].replyTo, first.id);
+  await assert.rejects(run('send_message', { to: 'codex:bbb', message: 'x', reply_to: 'nothing' }, 'claude:aaa'), /no message nothing/);
+});
+
+test('the same message sent again under one id goes out once', async () => {
+  const { core, add, codex, claude } = setup();
+  add('claude', 'aaa'); add('codex', 'bbb'); add('claude', 'ccc');
+  const send = (extra) => core.send({ from: 'claude:aaa', to: 'codex:bbb', body: 'slow', clientId: 'job 1', ...extra });
+  const [one, two] = await Promise.all([send(), send()]);
+  assert.equal(one.id, two.id);
+  assert.equal(two.state, 'sent', 'the second call waits for the outcome of the first');
+  assert.equal(codex.delivered.length, 1);
+  await send({ from: 'claude:ccc' });
+  await send({ clientId: 'job 2' });
+  assert.equal(codex.delivered.length, 3);
+
+  const everyone = () => core.broadcast({ from: 'codex:bbb', body: 'news', clientId: 'news' });
+  assert.deepEqual((await everyone()).map((m) => m.id), (await everyone()).map((m) => m.id));
+  assert.equal(claude.delivered.length, 2);
+});
+
+test('waiting for an answer ends with the answer, the session, or the time', async () => {
+  const { core, add } = setup();
+  add('claude', 'aaa'); add('codex', 'bbb');
+  await core.send({ from: 'codex:bbb', to: 'claude:aaa', body: 'from before' });
+  const { id } = await core.send({ from: 'claude:aaa', to: 'codex:bbb', body: 'question' });
+  assert.deepEqual(await core.answer(id, 10), { answer: null, ended: false });
+  const waiting = core.answer(id, 5000);
+  add('codex', 'after clear', { continues: 'bbb' });
+  await core.send({ from: 'codex:after clear', to: 'claude:aaa', body: 'answer' });
+  assert.equal((await waiting).answer.body, 'answer');
+  assert.equal((await core.answer(id)).answer.body, 'answer');
+
+  const other = await core.send({ from: 'claude:aaa', to: 'codex:bbb', body: 'another' });
+  const last = core.answer(other.id, 5000);
+  core.endSession('codex:after clear', 'exit');
+  assert.deepEqual(await last, { answer: null, ended: true });
+  assert.equal(core.store.listeners.size, 0);
+});
+
+test('both languages have the same texts with the same blanks', () => {
+  const blanks = (table) => Object.fromEntries(Object.entries(table).map(([key, text]) => [key, [...new Set(text.match(/\{\w+\}/g))].sort()]).sort());
+  assert.deepEqual(blanks(texts.zh), blanks(texts.en));
+});
+
+test('the language comes from the environment, then the settings, then the system', () => {
+  assert.equal(languageOf({ language: 'zh' }, { AGENT_BRIDGE_LANG: 'en_US.UTF-8' }), 'en');
+  assert.equal(languageOf({ language: 'zh-CN' }, {}), 'zh');
+  assert.equal(languageOf({ language: 'en' }, { AGENT_BRIDGE_LANG: 'fr' }), 'en');
+  assert.ok(['zh', 'en'].includes(languageOf({}, {})));
+});
+
+test('messages and errors are in the chosen language', async () => {
+  const { core, add, codex } = setup();
+  add('codex', 'bbb');
+  speak('zh');
+  try {
+    await core.send({ from: core.user().id, to: 'codex:bbb', body: '进展如何？' });
+    assert.match(codex.delivered[0].body, /^这是你的用户通过 agent-bridge 发来的。.*\n\n进展如何？$/);
+    codex.result = new Error('pipe gone.');
+    const { detail } = await core.send({ from: core.user().id, to: 'codex:bbb', body: 'x' });
+    assert.equal(detail, 'pipe gone。这不是你能解决的问题：请告诉你的用户发生了什么、需要他们做什么。');
+    speak('en');
+    assert.equal(withoutAdvice(detail), 'pipe gone', 'also when it was written in the other language');
+    assert.equal(say('closed', { id: '$&' }), 'Closed $&.');
+  } finally { speak('en'); }
 });

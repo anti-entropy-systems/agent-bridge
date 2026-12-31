@@ -15,18 +15,23 @@
 ## 结构
 
 ```
-hook / MCP（各 agent 进程内，瘦客户端）
-        │ 127.0.0.1 HTTP + token
-        ▼
-daemon ── core（登记、图谱、路由、dispatch）── store（SQLite）
+hook / MCP（各 agent 进程内，瘦客户端）、CLI、脚本        仪表盘（web/index.html）
+        │ 127.0.0.1 HTTP + token                          │ 同一端口，cookie
+        ▼                                                 ▼
+daemon ── api（/api，见 docs/http-api.md）
+        ├─ core（登记、图谱、路由、dispatch）── store（SQLite）
         └─ adapters/{claude,codex,antigravity}
 ```
 
 daemon 由第一个 hook 或 MCP 调用拉起，全机一个。
 
+对 agent 和人说的话都在 `src/text.mjs`，中英各一份，用 `say(key, values)` 取。id、状态名、工具说明和日志不翻译。
+
 ## 概念
 
 - **session**：主键是 `<agent>:<原生 id>`。名字只用来显示和查找，可以重复。
+- **固定名字**（alias）：来自 `AGENT_BRIDGE_PEER` 或会话目录里的 `.agent-bridge(.local).json`，会话登记时读取，显示和查找都优先于原生名字。被别的在线窗口占用时加 `-2`、`-3`。
+- **用户**：`human:dashboard`，从仪表盘、CLI 或脚本发消息时的发件人。发给 agent 的正文前会注明来自用户；发给它的消息只显示在仪表盘上，不经过 adapter。agent 之间的限制（暂停、只能关闭 dispatch 出来的会话）对它不适用。
 - **lineage**：同一个窗口里 `/clear` 前后的会话属于同一条 lineage。发给已结束会话的消息，会转给同一 lineage 里还活着的那个；绝不转给别的 lineage。
 - **avatar**：某个外部会话在某一家里的原生替身，以 lineage 为单位。
   - Claude：会话登记文件 + named pipe + 一个占位进程。
@@ -41,6 +46,8 @@ daemon 由第一个 hook 或 MCP 调用拉起，全机一个。
 异常：`held`（对方那边等用户批准）、`failed`（包括对方没读就结束了）、`unconfirmed`（daemon 在投递途中重启，不重发，避免重复）。
 同一收件人按顺序投递。
 
+同一对会话来往太密时会被暂停：再发就是 `failed`，直到用户恢复。原生管线里的消息只记录，不计数也不拦。
+
 ## adapter 接口
 
 `src/adapters/<agent>.mjs` 默认导出 `create({ core, log, config, kv })`，返回：
@@ -54,13 +61,15 @@ daemon 由第一个 hook 或 MCP 调用拉起，全机一个。
 | `check(session)` | 返回 `{ alive: true \| false \| null, activity?, name? }`。`null` 表示无法判断，保持现状 |
 | `deliver(session, message, sender)` | 投递，返回 `{ state: 'sent' \| 'confirmed' \| 'held', detail? }`。发不到就 throw：`BridgeError` 是 agent 能解决的，`NeedsUser` 和其他错误会附上「转告用户」 |
 | `syncAvatars(foreign)` | 参数是应当出现在这一家的全部外部会话（每条 lineage 一个），增删都以它为准，要幂等 |
-| `launch({ cwd, model, effort, name, visible, parent })` | 启动空会话，返回 `{ nativeId, pid?, cwd?, meta? }`。不带任务，任务由 core 随后投递 |
+| `launch({ cwd, model, effort, name, permissionMode, args, visible, parent })` | 启动空会话，返回 `{ nativeId, pid?, cwd?, meta? }`。不带任务，任务由 core 随后投递。`permissionMode` 和 `args`（额外的命令行参数，字符串数组）原样来自调用者；用不上的要 throw `BridgeError`，不能默默忽略 |
 | `interrupt(session)` | 中断当前 turn |
+| `close(session)` | 可选。结束会话并关掉它的窗口 |
+| `setEngine(session, { model, effort })` | 可选。更换运行中会话的 model 或 effort |
 | `addressOf(session, caller)` | 可选。某个外部会话在这一家里的原生地址，供 `list_sessions` 显示；没有就返回 `undefined` |
 | `notify(session, { message, recipient })` | 可选。告诉发件人那条消息变成了 `held` / `failed` |
 | `health()` | 返回 `{ ok, degraded? }` |
 | `routes` | 可选。`{ 'POST /codex/...': (req, res) => {} }`，挂到 daemon 的 HTTP 上，自行鉴权 |
 
-adapter 收到本家会话发给某个 avatar 的消息时，调用 `core.send({ from, to, body })`。
+adapter 收到本家会话发给某个 avatar 的消息时，调用 `core.send({ from, to, body })`。`AGENT_BRIDGE_PEER` 由 adapter 从会话的环境变量取得，以 `alias` 传给 `core.upsertSession`。
 
 token、peerToken 之类的凭据不进 store、日志和 API 输出。

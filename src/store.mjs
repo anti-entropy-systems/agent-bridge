@@ -25,6 +25,11 @@ CREATE INDEX IF NOT EXISTS messages_sender ON messages(sender);
 CREATE TABLE IF NOT EXISTS pairs (
   a TEXT NOT NULL, b TEXT NOT NULL, paused_at INTEGER, reset_seq INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (a, b)
 );
+CREATE TABLE IF NOT EXISTS launches (
+  id TEXT PRIMARY KEY, parent TEXT NOT NULL, agent TEXT NOT NULL, name TEXT, cwd TEXT,
+  state TEXT NOT NULL, detail TEXT, session TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS launches_session ON launches(session);
 CREATE TABLE IF NOT EXISTS kv (
   agent TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (agent, key)
 );
@@ -32,26 +37,31 @@ CREATE TABLE IF NOT EXISTS kv (
 
 /** Columns that came after the first release, for databases made before. */
 const ADDED = {
-  sessions: { active_at: 'INTEGER' },
-  messages: { reply_to: 'TEXT', batch: 'TEXT', native: 'INTEGER NOT NULL DEFAULT 0', needs_user: 'INTEGER NOT NULL DEFAULT 0' },
+  sessions: { active_at: 'INTEGER', alias: 'TEXT' },
+  messages: { reply_to: 'TEXT', batch: 'TEXT', client_id: 'TEXT', native: 'INTEGER NOT NULL DEFAULT 0', needs_user: 'INTEGER NOT NULL DEFAULT 0' },
 };
 
 const COLUMNS = {
-  activeAt: 'active_at', name: 'name', cwd: 'cwd', pid: 'pid', status: 'status', activity: 'activity', lineage: 'lineage',
+  activeAt: 'active_at', alias: 'alias', name: 'name', cwd: 'cwd', pid: 'pid', status: 'status', activity: 'activity', lineage: 'lineage',
   seenAt: 'seen_at', endedAt: 'ended_at', endReason: 'end_reason', meta: 'meta',
 };
 
 const toSession = (r) => r && {
   id: r.id, agent: r.agent, nativeId: r.native_id, lineage: r.lineage, kind: r.kind,
-  name: r.name, cwd: r.cwd, pid: r.pid, status: r.status, activity: r.activity,
+  name: r.alias ?? r.name, nativeName: r.name, alias: r.alias, cwd: r.cwd, pid: r.pid, status: r.status, activity: r.activity,
   createdAt: r.created_at, seenAt: r.seen_at, activeAt: r.active_at, endedAt: r.ended_at, endReason: r.end_reason,
   meta: JSON.parse(r.meta),
 };
 
 const toMessage = (r) => r && {
   id: r.id, from: r.sender, to: r.recipient, body: r.body, state: r.state, detail: r.detail,
-  replyTo: r.reply_to, batch: r.batch, native: Boolean(r.native), needsUser: Boolean(r.needs_user),
+  replyTo: r.reply_to, clientId: r.client_id, batch: r.batch, native: Boolean(r.native), needsUser: Boolean(r.needs_user),
   createdAt: r.created_at, updatedAt: r.updated_at,
+};
+
+const toLaunch = (r) => r && {
+  id: r.id, parent: r.parent, agent: r.agent, name: r.name, cwd: r.cwd,
+  state: r.state, detail: r.detail, session: r.session, createdAt: r.created_at, updatedAt: r.updated_at,
 };
 
 /** The two ends of a pair, in the one order they are stored in. */
@@ -60,8 +70,8 @@ const sorted = (a, b) => (a < b ? [a, b] : [b, a]);
 const like = (text) => `%${text.replace(/[\\%_]/g, '\\$&')}%`;
 
 export class Store {
-  /** Called with ('session' | 'message', id), ('edge', edge) or ('pair', pair) after each change. */
-  onChange = () => {};
+  /** Each is called with ('session' | 'message', id), ('edge', edge) or ('pair', pair) after a change. */
+  listeners = new Set();
 
   constructor(file) {
     this.db = new DatabaseSync(file);
@@ -76,6 +86,8 @@ export class Store {
 
   close() { this.db.close(); }
 
+  changed(kind, what) { for (const listener of this.listeners) listener(kind, what); }
+
   sql(text) {
     if (!this.statements.has(text)) this.statements.set(text, this.db.prepare(text));
     return this.statements.get(text);
@@ -84,11 +96,11 @@ export class Store {
   session(id) { return toSession(this.sql('SELECT * FROM sessions WHERE id = ?').get(id)); }
 
   insertSession(s) {
-    this.sql(`INSERT INTO sessions (id, agent, native_id, lineage, kind, name, cwd, pid, activity, created_at, seen_at, meta)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
-      s.id, s.agent, s.nativeId, s.lineage, s.kind, s.name ?? null, s.cwd ?? null, s.pid ?? null,
+    this.sql(`INSERT INTO sessions (id, agent, native_id, lineage, kind, name, alias, cwd, pid, activity, created_at, seen_at, meta)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+      s.id, s.agent, s.nativeId, s.lineage, s.kind, s.name ?? null, s.alias ?? null, s.cwd ?? null, s.pid ?? null,
       s.activity, s.createdAt, s.createdAt, JSON.stringify(s.meta ?? {}));
-    this.onChange('session', s.id);
+    this.changed('session', s.id);
   }
 
   updateSession(id, fields) {
@@ -97,7 +109,7 @@ export class Store {
     const set = entries.map(([k]) => `${COLUMNS[k]} = ?`).join(', ');
     this.sql(`UPDATE sessions SET ${set} WHERE id = ?`)
       .run(...entries.map(([k, v]) => (k === 'meta' ? JSON.stringify(v) : v)), id);
-    this.onChange('session', id);
+    this.changed('session', id);
   }
 
   lineage(lineage) {
@@ -110,12 +122,13 @@ export class Store {
 
   /** Sessions a person or agent may mean by `ref`: a native id, an id prefix, or a name. */
   match(ref) {
-    return this.sql(`SELECT * FROM sessions WHERE kind = 'session' AND (native_id = ?1 OR name = ?1
+    return this.sql(`SELECT * FROM sessions WHERE kind = 'session' AND (native_id = ?1 OR alias = ?1 OR name = ?1
       OR (length(?1) >= 6 AND (substr(native_id, 1, length(?1)) = ?1 OR substr(id, 1, length(?1)) = ?1)))
       ORDER BY created_at DESC`).all(ref).map(toSession);
   }
 
-  search({ query, agent, status, cwd, kind = 'session', limit = 30 }) {
+  /** `dispatchedBy` is the lineage of the sessions that did it. */
+  search({ query, agent, status, cwd, dispatchedBy, kind = 'session', limit = 30 }) {
     const where = ['1 = 1'];
     const args = [];
     if (kind !== 'any') { where.push('kind = ?'); args.push(kind); }
@@ -125,11 +138,16 @@ export class Store {
       where.push("replace(lower(cwd), '\\', '/') LIKE ? ESCAPE '\\'");
       args.push(like(cwd.toLowerCase().replaceAll('\\', '/')));
     }
+    if (dispatchedBy) {
+      where.push(`EXISTS (SELECT 1 FROM edges e JOIN sessions p ON p.id = e.parent JOIN sessions c ON c.id = e.child
+        WHERE e.kind = 'dispatched' AND c.lineage = sessions.lineage AND p.lineage = ?)`);
+      args.push(dispatchedBy);
+    }
     if (query) {
       const q = like(query);
-      where.push(`(name LIKE ? ESCAPE '\\' OR cwd LIKE ? ESCAPE '\\' OR id LIKE ? ESCAPE '\\' OR EXISTS (
+      where.push(`(alias LIKE ? ESCAPE '\\' OR name LIKE ? ESCAPE '\\' OR cwd LIKE ? ESCAPE '\\' OR id LIKE ? ESCAPE '\\' OR EXISTS (
         SELECT 1 FROM messages m WHERE (m.sender = sessions.id OR m.recipient = sessions.id) AND m.body LIKE ? ESCAPE '\\'))`);
-      args.push(q, q, q, q);
+      args.push(q, q, q, q, q);
     }
     return this.sql(`SELECT * FROM sessions WHERE ${where.join(' AND ')}
       ORDER BY status = 'live' DESC, seen_at DESC LIMIT ?`).all(...args, limit).map(toSession);
@@ -137,7 +155,7 @@ export class Store {
 
   link(parent, child, kind, at) {
     const { changes } = this.sql('INSERT OR IGNORE INTO edges (parent, child, kind, at) VALUES (?, ?, ?, ?)').run(parent, child, kind, at);
-    if (changes) this.onChange('edge', { parent, child, kind, at });
+    if (changes) this.changed('edge', { parent, child, kind, at });
   }
 
   edges(id) {
@@ -157,21 +175,39 @@ export class Store {
   message(id) { return toMessage(this.sql('SELECT * FROM messages WHERE id = ?').get(id)); }
 
   insertMessage(m) {
-    this.sql(`INSERT INTO messages (id, sender, recipient, body, state, reply_to, batch, native, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-      .run(m.id, m.from, m.to, m.body, m.state, m.replyTo ?? null, m.batch ?? null, m.native ? 1 : 0, m.createdAt, m.createdAt);
+    this.sql(`INSERT INTO messages (id, sender, recipient, body, state, reply_to, batch, client_id, native, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(m.id, m.from, m.to, m.body, m.state, m.replyTo ?? null, m.batch ?? null, m.clientId ?? null, m.native ? 1 : 0, m.createdAt, m.createdAt);
     for (const id of [m.from, m.to]) this.updateSession(id, { activeAt: m.createdAt });
-    this.onChange('message', m.id);
+    this.changed('message', m.id);
   }
 
   setMessage(id, { state, detail = null, to, needsUser = false }, at) {
     this.sql('UPDATE messages SET state = ?, detail = ?, needs_user = ?, recipient = coalesce(?, recipient), updated_at = ? WHERE id = ?')
       .run(state, detail, needsUser ? 1 : 0, to ?? null, at, id);
-    this.onChange('message', id);
+    this.changed('message', id);
   }
 
   messagesIn(state) {
     return this.sql('SELECT * FROM messages WHERE state = ? ORDER BY seq').all(state).map(toMessage);
+  }
+
+  /** What a sender has already sent under an id of its own: one message, or one for each recipient of a broadcast. */
+  sentAs(from, clientId) { return this.sql('SELECT * FROM messages WHERE sender = ? AND client_id = ? ORDER BY seq').all(from, clientId).map(toMessage); }
+
+  /** The first message that came back from the window `id` went to, to the window it came from. */
+  answerTo(id) {
+    return toMessage(this.sql(`SELECT m.* FROM messages q JOIN sessions asker ON asker.id = q.sender JOIN sessions asked ON asked.id = q.recipient,
+      messages m JOIN sessions s ON s.id = m.sender JOIN sessions r ON r.id = m.recipient
+      WHERE q.id = ? AND m.seq > q.seq AND s.lineage = asked.lineage AND r.lineage = asker.lineage ORDER BY m.seq LIMIT 1`).get(id));
+  }
+
+  /** The messages of one window (a lineage), or of all, after the one with the id `after`; without it the latest. Oldest first. */
+  messages({ lineage, after, limit }) {
+    const rows = this.sql(`SELECT * FROM messages WHERE (?1 IS NULL OR sender IN (SELECT id FROM sessions WHERE lineage = ?1)
+      OR recipient IN (SELECT id FROM sessions WHERE lineage = ?1)) AND seq > coalesce((SELECT seq FROM messages WHERE id = ?2), 0)
+      ORDER BY seq ${after ? 'ASC' : 'DESC'} LIMIT ?3`).all(lineage ?? null, after ?? null, limit).map(toMessage);
+    return after ? rows : rows.reverse();
   }
 
   /** The latest message `from` one session `to` another that the other has not written back after. */
@@ -184,6 +220,26 @@ export class Store {
   hasReplied(child, parent) {
     return !this.unanswered(parent, child) && Boolean(this.sql('SELECT 1 FROM messages WHERE sender = ? AND recipient = ? LIMIT 1').get(child, parent));
   }
+
+  // --- launches: what became of each dispatch -------------------------------------
+
+  insertLaunch(l) {
+    this.sql('INSERT INTO launches (id, parent, agent, name, cwd, state, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(l.id, l.parent, l.agent, l.name ?? null, l.cwd ?? null, l.state, l.createdAt, l.createdAt);
+  }
+
+  setLaunch(id, { state, detail = null, session = null }, at) {
+    this.sql('UPDATE launches SET state = ?, detail = ?, session = ?, updated_at = ? WHERE id = ?').run(state, detail, session, at, id);
+  }
+
+  /** Launches that led to no session, or not yet, latest first. `dispatchedBy` is a lineage. */
+  launches({ states, dispatchedBy, agent, limit = 30 }) {
+    return this.sql(`SELECT l.* FROM launches l JOIN sessions p ON p.id = l.parent WHERE l.state IN (SELECT value FROM json_each(?1))
+      AND (?2 IS NULL OR p.lineage = ?2) AND (?3 IS NULL OR l.agent = ?3) ORDER BY l.created_at DESC, l.rowid DESC LIMIT ?4`)
+      .all(JSON.stringify(states), dispatchedBy ?? null, agent ?? null, limit).map(toLaunch);
+  }
+
+  launchOf(session) { return toLaunch(this.sql('SELECT * FROM launches WHERE session = ?').get(session)); }
 
   // --- pairs of windows (lineages) that write to each other ---------------------
 
@@ -204,12 +260,12 @@ export class Store {
 
   pause({ a, b }, at) {
     this.sql('INSERT INTO pairs (a, b, paused_at) VALUES (?, ?, ?) ON CONFLICT (a, b) DO UPDATE SET paused_at = excluded.paused_at').run(a, b, at);
-    this.onChange('pair', { a, b, pausedAt: at });
+    this.changed('pair', { a, b, pausedAt: at });
   }
 
   resume({ a, b }) {
     this.sql('UPDATE pairs SET paused_at = NULL, reset_seq = (SELECT coalesce(max(seq), 0) FROM messages) WHERE a = ? AND b = ?').run(a, b);
-    this.onChange('pair', { a, b, pausedAt: null });
+    this.changed('pair', { a, b, pausedAt: null });
   }
 
   // --- what the dashboard opens with --------------------------------------------

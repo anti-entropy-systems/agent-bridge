@@ -1,7 +1,8 @@
 // Hook entry for Claude Code: node hook.mjs claude. The other agents are followed without hooks.
 // Never blocks the agent: a bridge failure is logged, and shown once at session start.
 import { call } from '../src/client.mjs';
-import { logger } from '../src/config.mjs';
+import { loadConfig, logger } from '../src/config.mjs';
+import { languageOf, say, speak } from '../src/text.mjs';
 
 const agent = process.argv[2];
 const ENV = ['CLAUDE_CODE_SESSION_ID', 'CLAUDE_PID', 'CLAUDE_CODE_MESSAGING_SOCKET', 'CLAUDE_CODE_MESSAGING_TOKEN'];
@@ -18,6 +19,7 @@ try {
 } catch (error) {
   logger('hook')('error', `${agent} ${event}`, error);
   if (event === 'SessionStart') {
-    process.stdout.write(JSON.stringify({ systemMessage: `agent-bridge: this session is not registered (${error.message})` }));
+    try { speak(languageOf(loadConfig())); } catch { /* the error itself may be about the config */ }
+    process.stdout.write(JSON.stringify({ systemMessage: say('unregistered', { reason: error.message }) }));
   }
 }
