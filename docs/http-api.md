@@ -24,7 +24,7 @@ Send a message.
 |---|---|
 | `to` | A session, or `*` for every live one |
 | `body` | The text |
-| `from` | The session it comes from. Without it, it comes from you: the agent is told so, and its answer appears in the dashboard |
+| `from` | Required. The session it comes from, or `user` for you: the agent is told so, and its answer appears in the dashboard |
 | `reply_to` | Id of the message it answers. Between agents this is worked out if you leave it out |
 | `client_msg_id` | An id of your own, for safe retries. A second request with the same one from the same sender sends nothing, and returns the message of the first |
 
@@ -90,7 +90,7 @@ Start a session and give it a task. Returns `{ "session", "message" }` once the 
 |---|---|
 | `agent`, `prompt` | Required |
 | `cwd` | Folder to work in. Required unless `from` is a session with a folder |
-| `from` | The session it is dispatched for, instead of you |
+| `from` | Required. The session it is dispatched for, or `user` for you |
 | `name`, `model`, `effort`, `permission_mode` | In the words of that agent |
 | `args` | A list of further arguments for the command line of `claude` or `codex` |
 | `visible` | `false` to open no window |

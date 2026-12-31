@@ -83,6 +83,12 @@ export function createApi({ core, version }) {
     return { version, at: core.now(), messages: messages.map(viewMessage), sessions: views, edges, paused: paused.map(viewPair) };
   }
 
+  /** Whoever speaks for the user has to say so: an agent that merely forgot the field must not be taken for them. */
+  function senderOf(from) {
+    if (!from) throw new BridgeError(say('no sender'));
+    return core.whom(from);
+  }
+
   /** Each takes the query or the JSON body, and returns the answer unless it writes one itself. */
   return {
     'GET /api/events'(input, res) {
@@ -120,14 +126,14 @@ export function createApi({ core, version }) {
       return { answer: viewMessage(answer), ended };
     },
 
-    async 'POST /api/messages'({ from = 'user', to, body, reply_to: replyTo, client_msg_id: clientId }) {
-      const { id } = core.whom(from);
+    async 'POST /api/messages'({ from, to, body, reply_to: replyTo, client_msg_id: clientId }) {
+      const { id } = senderOf(from);
       const sent = to === '*' ? await core.broadcast({ from: id, body, clientId }) : [await core.send({ from: id, to, body, replyTo, clientId })];
       return { messages: sent.map(viewMessage) };
     },
 
-    async 'POST /api/dispatch'({ from = 'user', permission_mode: permissionMode, ...input }) {
-      const { session, message } = await core.dispatch({ ...input, permissionMode, from: core.whom(from).id });
+    async 'POST /api/dispatch'({ from, permission_mode: permissionMode, ...input }) {
+      const { session, message } = await core.dispatch({ ...input, permissionMode, from: senderOf(from).id });
       return { session: viewSession(session), message: viewMessage(message) };
     },
 

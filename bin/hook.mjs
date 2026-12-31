@@ -5,7 +5,7 @@ import { loadConfig, logger } from '../src/config.mjs';
 import { languageOf, say, speak } from '../src/text.mjs';
 
 const agent = process.argv[2];
-const ENV = ['CLAUDE_CODE_SESSION_ID', 'CLAUDE_PID', 'CLAUDE_CODE_MESSAGING_SOCKET', 'CLAUDE_CODE_MESSAGING_TOKEN'];
+const ENV = ['CLAUDE_CODE_SESSION_ID', 'CLAUDE_PID', 'CLAUDE_CODE_MESSAGING_SOCKET', 'CLAUDE_CODE_MESSAGING_TOKEN', 'CLAUDE_CONFIG_DIR', 'AGENT_BRIDGE_PEER'];
 
 let event;
 try {

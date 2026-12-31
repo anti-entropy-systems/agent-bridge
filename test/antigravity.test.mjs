@@ -10,9 +10,10 @@ import { DatabaseSync } from 'node:sqlite';
 import { after, test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import create from '../src/adapters/antigravity.mjs';
-import { Core } from '../src/core.mjs';
+import { BridgeError, Core, NeedsUser } from '../src/core.mjs';
 import { Store } from '../src/store.mjs';
 
+const WINDOWS = process.platform === 'win32';
 const cleanups = [];
 after(async () => { for (const clean of cleanups.reverse()) await clean(); });
 
@@ -44,7 +45,7 @@ function fakeApp() {
   app.add = ({ id = randomUUID(), title = 't', project = 'p1', parent = '', at = stamp(), status = IDLE } = {}) => {
     app.conversations.set(id, { id, project, annotations: { title } });
     db.prepare('INSERT INTO conversation_summaries VALUES (?, ?, ?, 0, 0, ?, ?, ?, ?, ?, ?)')
-      .run(id, title, status, at, parent, parent ? 1 : 0, project, '["file:///k%3A/work"]', 'antigravity');
+      .run(id, title, status, at, parent, parent ? 1 : 0, project, WINDOWS ? '["file:///k%3A/work"]' : '["file:///home/x/a%20b"]', 'antigravity');
     return id;
   };
   app.mail = (id) => { try { return readdirSync(box(id)).filter((f) => f !== 'read.json').map((f) => JSON.parse(readFileSync(join(box(id), f), 'utf8'))); } catch { return []; } };
@@ -100,6 +101,7 @@ function fakeApp() {
       return {};
     },
     CancelCascadeInvocation: () => ({}),
+    ForceStopCascadeTree: ({ conversationId }) => { app.set(conversationId, { status: IDLE }); return { stoppedConversationIds: [conversationId] }; },
   };
   app.open = async () => {
     app.server = createServer(async (req, res) => {
@@ -168,7 +170,7 @@ test('only conversations that ran since the App started are sessions', async () 
   const report = app.post(used, child, 'from the subagent');
   const { core, store } = await bridge(app);
   assert.equal(store.message(report).from, idOf(child));
-  assert.deepEqual([store.session(idOf(used)).name, store.session(idOf(used)).cwd.toLowerCase()], ['used', 'k:\\work']);
+  assert.deepEqual([store.session(idOf(used)).name, store.session(idOf(used)).cwd.toLowerCase()], ['used', WINDOWS ? 'k:\\work' : '/home/x/a b']);
   assert.equal(store.session(idOf(child)).kind, 'subagent');
   assert.equal(store.parentOf(idOf(child), 'subagent'), idOf(used));
   assert.equal(store.session(idOf(old)), undefined);
@@ -425,4 +427,19 @@ test('an agent that calls a tool is known by its conversation, and sees addresse
   assert.equal(await adapter.identify({ meta: {} }), null);
   assert.equal((await adapter.health()).ok, true);
   assert.ok(!JSON.stringify(logs).includes('secret'));
+});
+
+test('closing stops and archives; what only the App can do is said, not ignored', async () => {
+  const app = await fakeApp();
+  await app.open();
+  const { core, adapter, stop } = await bridge(app);
+  const options = { cwd: app.data, name: 'x' };
+  await assert.rejects(adapter.launch({ ...options, permissionMode: 'turbo' }), BridgeError);
+  await assert.rejects(adapter.launch({ ...options, args: ['-x'] }), BridgeError);
+  assert.equal(app.calls.some((c) => c.method === 'CreateConversation'), false);
+  const session = core.upsertSession({ agent: 'antigravity', ...await adapter.launch(options) });
+  await assert.rejects(adapter.setEngine(session, { model: 'flash' }), NeedsUser);
+  await adapter.close(session);
+  assert.deepEqual([app.calls.some((c) => c.method === 'ForceStopCascadeTree'), app.conversations.get(session.nativeId).annotations.archived], [true, true]);
+  await stop();
 });

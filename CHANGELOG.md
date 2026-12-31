@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [1.0.0-alpha.4] - 2026-12-31
+
 ### Added
 - The dashboard is back: `agent-bridge dashboard` shows messages, sessions and the session graph live, and you can write to agents and answer them there. What you write is marked as coming from you.
 - `agent-bridge send`, `dispatch`, `set-model`, `interrupt` and `close` for people. They refuse to run inside an agent.
@@ -18,6 +20,18 @@ All notable changes to this project are documented here. The format follows [Kee
 - An [HTTP API](docs/http-api.md) for scripts, with `client_msg_id` for safe retries, and the tools as MCP over HTTP. It differs from the one of 0.2.
 - `reply_to` when sending with the tools of the bridge. Without it, the message answered is still worked out.
 - `embedOrigins` lists pages that may show the dashboard in a frame.
+- macOS and Linux, tested there with the real Claude Code and Codex. The Antigravity App could only be tested on Windows.
+- Sessions of several Claude Code accounts see and message each other (`AGENT_BRIDGE_CLAUDE_DIRS`, `claude.dirs`).
+- `terminal` in `config.json` chooses the terminal that dispatch opens windows in, on macOS and Linux.
+- `npm run test:real` tests with the installed Claude Code and Codex, without an account.
+
+### Changed
+- An agent cannot start a session with more rights than it has itself.
+
+### Fixed
+- Commands in a Codex window get the environment of its terminal again. The bridge took settings Codex merely lists for settings the user had made, and said so in every window.
+- Dispatching Claude Code on Windows works when it was installed with npm.
+- A Codex session without a window can use the tools of the bridge. Before, Codex waited for an approval nobody could give.
 
 ## [1.0.0-alpha.3] - 2026-12-31
 

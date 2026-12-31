@@ -30,6 +30,32 @@ export function frames(onFrame) {
   };
 }
 
+/** Follow a server's WebSocket byte stream, which can carry whole threads, by the first `size` bytes of each message alone. */
+export function heads(onHead, size = 400) {
+  let header = Buffer.alloc(0);
+  let left = 0;
+  let head = null;
+  return (chunk) => {
+    for (let at = 0; at < chunk.length;) {
+      if (!left) {
+        header = Buffer.concat([header, chunk.subarray(at, at += 1)]);
+        if (header.length < 2) continue;
+        const short = header[1] & 0x7f;
+        if (header.length < (short === 127 ? 10 : short === 126 ? 4 : 2)) continue;
+        left = short === 127 ? Number(header.readBigUInt64BE(2)) : short === 126 ? header.readUInt16BE(2) : short;
+        head = (header[0] & 0x0f) === TEXT && left ? Buffer.alloc(0) : null;
+        header = Buffer.alloc(0);
+        continue;
+      }
+      const part = chunk.subarray(at, at + left);
+      at += part.length;
+      left -= part.length;
+      if (head) head = Buffer.concat([head, part.subarray(0, size - head.length)]);
+      if (head && (head.length === size || !left)) { onHead(head.toString('utf8')); head = null; }
+    }
+  };
+}
+
 function unmask(payload, mask) {
   const out = Buffer.from(payload);
   if (mask) for (let i = 0; i < out.length; i += 1) out[i] ^= mask[i & 3];
@@ -49,9 +75,9 @@ export function textFrame(text) {
 
 /**
  * `target()` resolves to the server's port, starting the server if it has to; the window reconnects by itself when that fails.
- * `edit({ method, params })` changes a request that opens a thread, in place.
+ * `edit({ method, params })` changes a request that opens a thread, in place. `opened(threadId)` tells which one it opened.
  */
-export async function startRelay({ target, edit, log = () => {} }) {
+export async function startRelay({ target, edit, opened = () => {}, log = () => {} }) {
   const relay = createServer(async (window) => {
     window.on('error', () => {}).pause();
     let server;
@@ -60,6 +86,21 @@ export async function startRelay({ target, edit, log = () => {} }) {
     server.on('error', () => {}).on('close', () => window.destroy());
     window.on('close', () => server.destroy());
     server.pipe(window);
+
+    const opening = new Set();
+    let greeted = false;
+    const answers = heads((text) => {
+      const [, id, threadId] = /^\{"id":("[^"]*"|\d+),"result":\{"thread":\{"id":"([^"]+)"/.exec(text) ?? [];
+      if (id && opening.delete(id)) opened(threadId);
+    });
+    server.on('data', (chunk) => {
+      if (greeted) return answers(chunk);
+      // The answer to the handshake is short and comes alone, or with the first frames behind it.
+      const end = chunk.indexOf('\r\n\r\n');
+      if (end < 0) return undefined;
+      greeted = true;
+      return answers(chunk.subarray(end + 4));
+    });
 
     let parts = null;
     const read = frames((frame) => {
@@ -70,7 +111,10 @@ export async function startRelay({ target, edit, log = () => {} }) {
       const text = whole[0].opcode === TEXT ? whole.map((f) => f.text()).join('') : '';
       if (!OPENS.test(text.slice(0, 4096)) && !OPENS.test(text.slice(-4096))) { for (const f of whole) server.write(f.raw); return; }
       const request = JSON.parse(text);
-      if (/^thread\/(start|resume|fork)$/.test(request.method)) edit(request);
+      if (/^thread\/(start|resume|fork)$/.test(request.method)) {
+        edit(request);
+        if (!request.params.ephemeral) opening.add(JSON.stringify(request.id));
+      }
       server.write(textFrame(JSON.stringify(request)));
     });
 
@@ -133,8 +177,11 @@ export function windowArgs(args, cwd, remote) {
 }
 
 /** Give a thread the environment of the terminal its window is in, as if Codex itself ran there. */
-export function useEnvironment({ params }, env) {
+export function useEnvironment({ params }, env, platform = process.platform) {
   const config = params.config ?? {};
   if (params.ephemeral || Object.keys(config).some((key) => key.startsWith('shell_environment_policy'))) return;
   params.config = { ...config, 'shell_environment_policy.inherit': 'none', 'shell_environment_policy.set': env };
+  // Once Codex has its snapshot of the shell, it writes all of these variables into the text of every command. A hundred of
+  // them make that longer than the 128 KiB that Linux takes as one argument, and then no command runs any more.
+  if (platform === 'linux') params.config['features.shell_snapshot'] = false;
 }

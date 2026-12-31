@@ -14,14 +14,12 @@ import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { BridgeError, explain, HUMAN, NeedsUser } from '../core.mjs';
+import { say } from '../text.mjs';
 
 const CONVERSATIONS = 'product.v1.ConversationService';
 const SERVER = 'exa.language_server_pb.LanguageServerService';
 const MARK = '[agent-bridge]';
 const NO_PROJECT = 'outside-of-project';
-const OFF = 'The Antigravity App is not running and has to be opened';
-const LEFT = 'The Antigravity App closed before the recipient read the message. It is still in the recipient\'s mailbox, so it may yet be '
-  + 'read once the App is open again; sending it again could deliver it twice';
 const TICK = 1000;
 /** How long an avatar outlives its session, so that a resumed session keeps its address. */
 const KEEP = 7 * 86_400_000;
@@ -33,7 +31,7 @@ const readJson = (file) => { try { return JSON.parse(readFileSync(file, 'utf8'))
 const list = (dir) => { try { return readdirSync(dir); } catch { return []; } };
 const running = (pid) => { try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'EPERM'; } };
 const pathOf = (uri) => resolve(decodeURIComponent(uri.replace(/^file:\/\/\/?(?=[a-z](?::|%3a))/i, '').replace(/^file:\/\//, '')));
-const samePath = (a, b) => resolve(a).toLowerCase() === resolve(b).toLowerCase();
+const samePath = (a, b) => (process.platform === 'win32' ? resolve(a).toLowerCase() === resolve(b).toLowerCase() : resolve(a) === resolve(b));
 const oneLine = (text) => text.replace(/\s+/g, ' ').trim();
 const labelOf = (s) => (s.agent === HUMAN ? s.name : `${s.agent}: ${oneLine(s.name || `${s.cwd ? basename(s.cwd) : 'session'} ${s.nativeId.slice(0, 8)}`)}`);
 const titleOf = (s) => `${MARK} ${labelOf(s)} (address only, do not type here)`;
@@ -83,12 +81,12 @@ export default function create({ core, log, config, kv }) {
 
   async function app(service, method, body) {
     const at = await connect();
-    if (!at) throw new NeedsUser(OFF);
+    if (!at) throw new NeedsUser(say('app off'));
     try { return await rpc(at, `${service}/${method}`, body); }
     catch (error) {
       if (error.cause?.code !== 'ECONNREFUSED') throw error;
       if (hub === at) hub = null;
-      throw new NeedsUser(OFF);
+      throw new NeedsUser(say('app off'));
     }
   }
   const server = (method, body) => app(SERVER, method, body);
@@ -261,18 +259,17 @@ export default function create({ core, log, config, kv }) {
 
   /** Report on a message to the conversation that sent it. Without a senderId it comes from "system", not from the other session. */
   function tell(to, message, recipient) {
-    const what = message.state === 'failed' ? 'was NOT delivered' : 'is not delivered yet, it is held on their side';
-    kv.set(`tell:${randomUUID()}`, {
-      to, text: `Your message to ${recipient ? labelOf(recipient) : 'that session'} ${what}: ${message.detail}\n`
-        + `It began: ${oneLine(message.body).slice(0, 120)}`,
+    const text = say(message.state === 'failed' ? 'told failed' : 'told held', {
+      to: recipient ? labelOf(recipient) : say('that session'), detail: message.detail, text: oneLine(message.body).slice(0, 120),
     });
+    kv.set(`tell:${randomUUID()}`, { to, text });
   }
 
   async function report() {
     for (const [slot, { to, text }] of kv.entries('tell:')) {
       kv.delete(slot);
       await server('SendAgentMessage', { recipient: to, content: text, displayTitle: MARK })
-        .catch((error) => { if (error.message === OFF) kv.set(slot, { to, text }); else log('warn', `could not notify ${to}`, error); });
+        .catch((error) => { if (error.message === say('app off')) kv.set(slot, { to, text }); else log('warn', `could not notify ${to}`, error); });
     }
   }
 
@@ -289,7 +286,7 @@ export default function create({ core, log, config, kv }) {
       unread.delete(mail);
       kv.delete(`unread:${mail}`);
       if (read) core.messageStatus(message, 'confirmed');
-      else core.messageStatus(message, 'failed', new NeedsUser(LEFT));
+      else core.messageStatus(message, 'failed', new NeedsUser(say('app left')));
     }
   }
 
@@ -422,7 +419,7 @@ export default function create({ core, log, config, kv }) {
     async deliver(session, message, sender) {
       const id = session.nativeId;
       const target = await conversation(id);
-      if (!target) throw new BridgeError('that conversation has been deleted');
+      if (!target) throw new BridgeError(say('conversation deleted'));
       const { pid } = hub ?? {};
       const project = target.metadata.projectId;
       let from = sender.nativeId;
@@ -431,7 +428,10 @@ export default function create({ core, log, config, kv }) {
         from = await avatarFor(sender, project);
         if (!(await conversation(from))) { dropAvatar(from); from = await avatarFor(sender, project); }
         // The agent only sees a conversation id as the sender, which does not say who that is.
-        if (sender.agent !== HUMAN) content = `From ${sender.agent} session "${oneLine(sender.name || sender.nativeId)}"${sender.cwd ? ` in ${sender.cwd}` : ''}:\n\n${message.body}`;
+        if (sender.agent !== HUMAN) {
+          const from = say(sender.cwd ? 'from session in' : 'from session', { agent: sender.agent, name: oneLine(sender.name || sender.nativeId), cwd: sender.cwd });
+          content = say('text of session', { from, text: message.body });
+        }
       }
       const before = new Set(mailNames(id));
       await server('SendAgentMessage', {
@@ -445,7 +445,7 @@ export default function create({ core, log, config, kv }) {
       try {
         if (!target.state?.updateTime || !(await stirs(id, mail))) await server('SendUserCascadeMessage', { cascadeId: id, items: [] });
       } catch (error) {
-        if (error.message === OFF) throw new NeedsUser(LEFT);
+        if (error.message === say('app off')) throw new NeedsUser(say('app left'));
         throw new Error(`The message is in the conversation's mailbox, but Antigravity could not start the conversation: ${error.message}`);
       }
       return { state: 'sent' };
@@ -454,10 +454,12 @@ export default function create({ core, log, config, kv }) {
     async notify(session, { message, recipient }) { tell(session.nativeId, message, recipient); },
 
     /** `visible` has no effect: the App lists every conversation. */
-    async launch({ cwd, model, effort, name }) {
-      if (!(await connect())) throw new NeedsUser(OFF);
-      if (!cwd || !existsSync(cwd)) throw new BridgeError(`no such folder: ${cwd}`);
-      if (effort && !model) throw new BridgeError('Antigravity has effort only as part of the model: give a model too, for example "gemini-4-carbon" with "high"');
+    async launch({ cwd, model, effort, name, permissionMode, args }) {
+      if (permissionMode !== undefined) throw new BridgeError(say('app has no mode'));
+      if (args?.length) throw new BridgeError(say('app has no args'));
+      if (!(await connect())) throw new NeedsUser(say('app off'));
+      if (!cwd || !existsSync(cwd)) throw new BridgeError(say('not a folder', { folder: cwd }));
+      if (effort && !model) throw new BridgeError(say('effort needs model'));
       const projectId = projectOf(cwd) ?? await createProject(cwd);
       await trust(projectId, cwd);
       const { conversation: { id } } = await app(CONVERSATIONS, 'CreateConversation', {
@@ -467,6 +469,16 @@ export default function create({ core, log, config, kv }) {
     },
 
     async interrupt(session) { await server('CancelCascadeInvocation', { cascadeId: session.nativeId }); },
+
+    /** Stops it with its subagents and puts it in the App's archive, from where the user can take it up again. */
+    async close(session) {
+      await server('ForceStopCascadeTree', { conversationId: session.nativeId });
+      await app(CONVERSATIONS, 'UpdateConversation', { conversationId: session.nativeId, annotations: { archived: true } });
+    },
+
+    async setEngine() {
+      throw new NeedsUser(say('app sets model'));
+    },
 
     async health() {
       if (!(await connect())) return { ok: true, degraded: 'the App is not running, so messages to it fail' };

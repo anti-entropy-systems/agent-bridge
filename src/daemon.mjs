@@ -66,7 +66,7 @@ export function createHttp({ core, token, log, version, embedOrigins, onStop }) 
       if (!byToken && !dashboard.fromPage(req, route)) return reply(res, 401, { error: 'unauthorized' });
       if (Object.hasOwn(api, route)) {
         const input = req.method === 'GET' ? Object.fromEntries(searchParams) : await readBody(req);
-        if (!byToken) delete input.from; // the page is the user's
+        if (!byToken && req.method === 'POST') input.from = 'user'; // the page is the user's
         const answer = await api[route](input, res);
         return answer && reply(res, 200, answer);
       }

@@ -51,7 +51,7 @@ test('every route wants the token', async () => {
 });
 
 test('a script writes as the user or for a session, and may repeat a request', async () => {
-  const send = { to: 'claude one', body: 'hello', client_msg_id: 'nightly 1' };
+  const send = { from: 'user', to: 'claude one', body: 'hello', client_msg_id: 'nightly 1' };
   const { messages: [first] } = await ask('POST', '/api/messages', send);
   const { messages: [again] } = await ask('POST', '/api/messages', send);
   assert.deepEqual([first.from, first.to, first.state, first.client_msg_id], ['human:dashboard', 'claude:one', 'sent', 'nightly 1']);
@@ -67,7 +67,7 @@ test('a script writes as the user or for a session, and may repeat a request', a
 });
 
 test('a script dispatches, finds and closes sessions', async () => {
-  const { session, message } = await ask('POST', '/api/dispatch', { agent: 'codex', prompt: 'task', cwd: 'K:/y', permission_mode: 'on-request', args: ['--search'] });
+  const { session, message } = await ask('POST', '/api/dispatch', { from: 'user', agent: 'codex', prompt: 'task', cwd: 'K:/y', permission_mode: 'on-request', args: ['--search'] });
   assert.equal(message.state, 'sent');
   const { cwd, permissionMode, args } = adapters.codex.launched[0];
   assert.deepEqual({ cwd, permissionMode, args }, { cwd: 'K:/y', permissionMode: 'on-request', args: ['--search'] });
@@ -91,13 +91,15 @@ test('a wrong request is told what is wrong with it', async () => {
   const wrong = async (...request) => { const { status, error } = await ask(...request); assert.equal(status, 400, error); return error; };
   assert.match(await wrong('POST', '/api/messages', '{'), /not a JSON object/);
   assert.match(await wrong('POST', '/api/messages', '[]'), /not a JSON object/);
-  assert.match(await wrong('POST', '/api/messages', { body: 'x' }), /no session matches ""/);
-  assert.match(await wrong('POST', '/api/messages', { to: 'claude:one', body: 5 }), /empty/);
+  assert.match(await wrong('POST', '/api/messages', { to: 'claude:one', body: 'x' }), /who it comes from/);
+  assert.match(await wrong('POST', '/api/dispatch', { agent: 'codex', prompt: 'x', cwd: 'K:/y' }), /who it comes from/);
+  assert.match(await wrong('POST', '/api/messages', { from: 'user', body: 'x' }), /no session matches ""/);
+  assert.match(await wrong('POST', '/api/messages', { from: 'user', to: 'claude:one', body: 5 }), /empty/);
   assert.match(await wrong('POST', '/api/messages', { to: 'claude:one', body: 'x', from: 'nobody' }), /no session matches "nobody"/);
   assert.match(await wrong('GET', '/api/messages?limit=many'), /"limit" has to be a whole number from 1 to 500/);
   assert.match(await wrong('GET', '/api/messages?after=x'), /no message x/);
   assert.match(await wrong('GET', '/api/answer'), /no message/);
-  assert.match(await wrong('POST', '/api/dispatch', { agent: 'codex', prompt: 'x' }), /which folder/);
+  assert.match(await wrong('POST', '/api/dispatch', { from: 'user', agent: 'codex', prompt: 'x' }), /which folder/);
   assert.equal((await ask('GET', '/api/nothing')).status, 404);
 });
 

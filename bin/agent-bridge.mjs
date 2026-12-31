@@ -41,7 +41,7 @@ const browse = (url) => new Promise((done, reject) => {
 /** Dispatch and wait for what comes back. Only the answer goes to standard output, so that a script can use it. */
 async function answerTo(order, seconds) {
   onlyUser();
-  const { session: { id }, message } = await call('POST', '/api/dispatch', order, { timeout: 120_000 });
+  const { session: { id }, message } = await call('POST', '/api/dispatch', { ...order, from: 'user' }, { timeout: 120_000 });
   if (message.state === 'failed') throw new Error(say('without task', { started: say('started', { session: id }), outcome: say('is failed', message) }));
   console.error(say('started', { session: id }));
   const until = Date.now() + seconds * 1000;

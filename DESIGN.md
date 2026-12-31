@@ -9,7 +9,7 @@
 3. **dispatch**：新会话收到的第一条任务也是会话间消息，发件人是派出它的会话。
 4. **状态**只取自原生信号。取不到就是 `unknown`，不用超时去猜。
 5. **发不到就直接报错**：不排队，不稍后重试。agent 能自己解决的（id 错、会话已结束）告诉 agent；其余的要求 agent 转告用户，写明需要用户做什么。
-6. **全程管理员权限**：默认用户的所有 agent 都以管理员身份运行。daemon、占位进程、dispatch 出来的会话都不得降权，也不采用依赖普通权限的方案。
+6. **Windows 上全程管理员权限**：默认用户的所有 agent 都以管理员身份运行。daemon、占位进程、dispatch 出来的会话都不得降权，也不采用依赖普通权限的方案。
 7. **不反复弹信任**：hook 命令固定不变，逻辑放在 daemon 里；dispatch 到新目录时不弹信任确认。
 
 ## 结构
@@ -34,7 +34,7 @@ daemon 由第一个 hook 或 MCP 调用拉起，全机一个。
 - **用户**：`human:dashboard`，从仪表盘、CLI 或脚本发消息时的发件人。发给 agent 的正文前会注明来自用户；发给它的消息只显示在仪表盘上，不经过 adapter。agent 之间的限制（暂停、只能关闭 dispatch 出来的会话）对它不适用。
 - **lineage**：同一个窗口里 `/clear` 前后的会话属于同一条 lineage。发给已结束会话的消息，会转给同一 lineage 里还活着的那个；绝不转给别的 lineage。
 - **avatar**：某个外部会话在某一家里的原生替身，以 lineage 为单位。
-  - Claude：会话登记文件 + named pipe + 一个占位进程。
+  - Claude：会话登记文件 + 本地 socket（Windows 上是 named pipe）+ 一个占位进程。别的账号的 Claude 会话不用 avatar：把它的登记文件和 key 复制过去，双方就能直接来往。
   - Antigravity：一个已归档、从没跑过的 conversation，信件由 App 存着，不唤醒也不跑模型。App 禁止跨项目发消息，所以每条 lineage 在每个用到它的项目里各一个。
   - Codex：没有替身。窗口都连在一个共享的 app-server 上，外部消息由它直接放进 thread，记录与原生的跨 thread 消息同型；Codex 往外发用 bridge 补上的 `send_message_to_thread`。server 独立于 daemon，daemon 重启不影响窗口。
 - **unreachable**：看得到但送不进去的会话，例如没经过 `bin/codex.mjs` 打开的 Codex 窗口。会列出，但没有 avatar，发送立即报错。

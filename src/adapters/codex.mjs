@@ -2,21 +2,28 @@
 // thread's context as another session's, wakes an idle thread and joins a busy one. Windows opened by bin/codex.mjs share the
 // server that codex-server.mjs keeps; a plain `codex` window runs alone, and Codex lets nobody else write to its thread.
 // Observed on codex-cli 0.180.0.
-import { spawn } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { closeSync, existsSync, openSync, readSync, readdirSync, realpathSync } from 'node:fs';
+import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { cleanEnv } from '../client.mjs';
 import { BridgeError, HUMAN, NeedsUser } from '../core.mjs';
 import { CODEX_HOME, Rpc, ensureServer, findCodex, isServing, portOf } from './codex-server.mjs';
+import { windowArgs } from './codex-window.mjs';
+import { endProgram } from '../end-program.mjs';
+import { checkArgs, checkMode } from '../launch-options.mjs';
+import { openTerminal } from '../terminal.mjs';
+import { say } from '../text.mjs';
 
 const WINDOW = fileURLToPath(new URL('../../bin/codex.mjs', import.meta.url));
 const LOCKS = join(CODEX_HOME, 'thread-writer-locks');
 const TICK = 1000;
 /** /clear opens the new thread and closes the old one within a few milliseconds; nothing else says that they belong together. */
 const SWAP = 150;
+/** A thread that left the server may keep its lock a moment longer, and reading the locks takes half a second on macOS. */
+const LETTING_GO = 5000;
 /** How long windows get to come back after the server restarted, and how long a message waits for one that has not yet. */
 const RETURN = 60_000;
 const PATIENCE = 20_000;
@@ -25,6 +32,8 @@ const EMPTY = 10 * 60_000;
 /** A session without a window is unloaded after this long idle. A message loads it again. */
 const DOZE = 30 * 60_000;
 const PLAIN = 'unreachable: not opened through the bridge';
+const MODES = ['read-only', 'workspace-write', 'danger-full-access'];
+const RESERVED = /^(--(cd|model|sandbox|ask-for-approval|full-auto|yolo|dangerously-bypass-approvals-and-sandbox)|-[Cmsa])(=|$)|^((-c|--config)=?)?(sandbox_mode|approval_policy|default_permissions|permissions|model_reasoning_effort)\b/;
 const AGENT_NAMES = { claude: 'Claude Code', codex: 'Codex', antigravity: 'Antigravity' };
 
 const key = (path) => (process.platform === 'win32' ? path.toLowerCase() : path);
@@ -36,23 +45,59 @@ export function envelope(source, text) {
   return `<codex_delegation>\n  <source_thread_id>${source}</source_thread_id>\n  <input>${inert(text)}</input>\n</codex_delegation>`;
 }
 
-/** Threads some process holds open. Reading a held lock file fails, and does not disturb its holder. */
-function heldThreads() {
-  let files = [];
-  try { files = readdirSync(LOCKS); } catch { /* Codex has never run here */ }
-  return files.filter((f) => /^[\da-f-]{36}\.lock$/.test(f)).filter((f) => {
-    let file;
-    try { file = openSync(join(LOCKS, f), 'r'); readSync(file, Buffer.alloc(1)); return false; }
-    catch (error) { return error.code === 'EBUSY'; }
-    finally { if (file !== undefined) closeSync(file); }
-  }).map((f) => f.slice(0, -5));
+/** What a thread may do in its current turn. Its window can change that at any time, and tells only the thread's own file. */
+function modeIn(path) {
+  let file;
+  try {
+    file = openSync(path, 'r');
+    const { size } = fstatSync(file);
+    const tail = Buffer.alloc(Math.min(size, 1_000_000));
+    readSync(file, tail, 0, tail.length, size - tail.length);
+    const turn = tail.toString('utf8').split('\n').findLast((line) => line.includes('"type":"turn_context"'));
+    return turn && JSON.parse(turn).payload.sandbox_policy?.type;
+  } catch { return undefined; }
+  finally { if (file !== undefined) closeSync(file); }
 }
 
-export default function create({ core, log, config, kv }) {
+/** Whether a lock file is held, in the way each system lets others see that without disturbing its holder. */
+const heldOn = {
+  /** Reading a held file fails. */
+  async win32() {
+    return (path) => {
+      let file;
+      try { file = openSync(path, 'r'); readSync(file, Buffer.alloc(1)); return false; }
+      catch (error) { return error.code === 'EBUSY'; }
+      finally { if (file !== undefined) closeSync(file); }
+    };
+  },
+  async linux() {
+    const inodes = new Set(readFileSync('/proc/locks', 'utf8').split('\n').map((line) => /FLOCK .* \w+:\w+:(\d+) /.exec(line)?.[1]));
+    return (path) => { try { return inodes.has(String(statSync(path).ino)); } catch { return false; } };
+  },
+  /** Codex keeps the file open for exactly as long as it holds the lock. */
+  async darwin() {
+    const open = await new Promise((resolve) => { execFile('/usr/sbin/lsof', ['-Fn', '+d', LOCKS], { timeout: 5000 }, (_, out) => resolve(out ?? '')); });
+    const names = new Set(open.split('\n').filter((line) => line.startsWith('n')).map((line) => basename(line)));
+    return (path) => names.has(basename(path));
+  },
+};
+
+/** Threads some process holds open. */
+async function heldThreads() {
+  let files = [];
+  try { files = readdirSync(LOCKS).filter((f) => /^[\da-f-]{36}\.lock$/.test(f)); } catch { /* Codex has never run here */ }
+  if (!files.length) return [];
+  const held = await (heldOn[process.platform] ?? heldOn.linux)();
+  return files.filter((f) => held(join(LOCKS, f))).map((f) => f.slice(0, -5));
+}
+
+export default function create({ core, log, config, kv, held: heldNow = heldThreads }) {
   const { store } = core;
   const idOf = (threadId) => `codex:${threadId}`;
   /** Threads the server has loaded: thread id -> { activity, name, cwd, since }. */
   const loaded = new Map();
+  /** When threads left the server: thread id -> time. */
+  const left = new Map();
   /** Threads that plain windows hold. */
   let plain = new Set();
   let unlisted = 0;
@@ -60,6 +105,8 @@ export default function create({ core, log, config, kv }) {
   const asked = new Set();
   /** New threads not registered yet, in case they turn out to replace another. */
   const arriving = new Map();
+  /** What the launchers of windows said about the thread in them: thread id -> { pid, alias }. */
+  const windows = new Map();
   /** Windows the bridge opened: tag -> resolve. */
   const awaited = new Map();
   /** Messages handed over but not seen in the thread yet: thread id -> [{ id, output }]. */
@@ -91,7 +138,6 @@ export default function create({ core, log, config, kv }) {
   async function open() {
     await ensureServer(config);
     const fresh = await Rpc.open(config, { onNotice, onClose });
-    if (key(fresh.codexHome) !== key(CODEX_HOME)) { fresh.close(); throw new Error(`the shared Codex server uses ${fresh.codexHome}, not ${CODEX_HOME}`); }
     rpc = fresh;
     emptySince = null;
     const { process: server } = await rpc.call('server/diagnostics');
@@ -177,7 +223,7 @@ export default function create({ core, log, config, kv }) {
   };
 
   const note = (thread) => {
-    loaded.set(thread.id, { activity: activityOf(thread.status), name: thread.name, cwd: thread.cwd, since: Date.now(), hidden: isHidden(thread) });
+    loaded.set(thread.id, { activity: activityOf(thread.status), name: thread.name, cwd: thread.cwd, since: Date.now(), hidden: isHidden(thread), path: thread.path });
   };
 
   /** Threads Codex opens for itself, such as the one that names a session. */
@@ -201,6 +247,7 @@ export default function create({ core, log, config, kv }) {
   function closed(threadId) {
     const { cwd } = loaded.get(threadId) ?? {};
     loaded.delete(threadId);
+    left.set(threadId, Date.now());
     const arrival = arriving.get(threadId);
     if (arrival) { clearTimeout(arrival.timer); arriving.delete(threadId); return; }
     const session = store.session(idOf(threadId));
@@ -218,16 +265,19 @@ export default function create({ core, log, config, kv }) {
     const seen = loaded.get(thread.id);
     if (thread.name) seen.name = thread.name;
     const known = store.session(idOf(thread.id));
+    const window = windows.get(thread.id);
     core.upsertSession({
-      agent: 'codex', nativeId: thread.id, kind: thread.parentThreadId ? 'subagent' : known?.kind, continues, parent,
+      agent: 'codex', nativeId: thread.id, alias: window?.alias, kind: thread.parentThreadId ? 'subagent' : known?.kind, continues, parent,
       name: seen.name ?? thread.agentNickname ?? undefined, cwd: thread.cwd, activity: seen.activity,
-      meta: known?.meta.unreachable ? { unreachable: false } : undefined,
+      meta: { ...(known?.meta.unreachable && { unreachable: false }), ...(window && { window: window.pid, headless: false }) },
     });
   }
 
   /** Plain windows. Codex tells nobody whether they are busy, so they are listed as unreachable and nothing more. */
   async function findPlain() {
-    const held = heldThreads().filter((threadId) => !loaded.has(threadId));
+    const locked = await heldNow();
+    for (const [threadId, at] of left) if (Date.now() - at > LETTING_GO) left.delete(threadId);
+    const held = locked.filter((threadId) => !loaded.has(threadId) && !left.has(threadId));
     const found = new Set();
     let nameless = 0;
     for (const threadId of held) {
@@ -279,7 +329,7 @@ export default function create({ core, log, config, kv }) {
 
   async function hand(session, source, text) {
     if (session.meta.unreachable) {
-      throw new NeedsUser(`${session.id} is a Codex window opened without the bridge, and Codex lets no other process write to it. To make it reachable, the user has to close that window and reopen it with: ${reopen(session)}`);
+      throw new NeedsUser(say('codex plain', { id: session.id, command: reopen(session) }));
     }
     await connect();
     if (!loaded.has(session.nativeId)) {
@@ -288,8 +338,8 @@ export default function create({ core, log, config, kv }) {
         const until = session.status === 'live' ? Math.min(Date.now() + PATIENCE, returning) : 0;
         while (!loaded.has(session.nativeId) && Date.now() < until) await sleep(200);
         if (!loaded.has(session.nativeId)) {
-          if (session.status !== 'live' || Date.now() >= returning) throw new BridgeError(`${session.id} has ended`);
-          throw new NeedsUser(`the window of ${session.id} has not reconnected to the shared Codex server. The user should look at it, or reopen it with: ${reopen(session)}`);
+          if (session.status !== 'live' || Date.now() >= returning) throw new BridgeError(say('ended', { id: session.id }));
+          throw new NeedsUser(say('codex reconnecting', { id: session.id, command: reopen(session) }));
         }
       }
     }
@@ -301,8 +351,8 @@ export default function create({ core, log, config, kv }) {
       });
     } catch (error) {
       // -32600: this thread cannot take it now. Anything else means the server no longer speaks what this was written for.
-      if (error.code === -32600) throw new BridgeError(`Codex refused the message: ${error.message}`);
-      fault = `Codex ${rpc?.version ?? ''} did not accept a message (${error.message}); agent-bridge probably has to be updated for this version`;
+      if (error.code === -32600) throw new BridgeError(say('refused', { agent: 'Codex', reason: error.message }));
+      fault = say('codex changed', { version: rpc?.version, reason: error.message });
       throw new NeedsUser(fault);
     }
     return output;
@@ -318,7 +368,7 @@ export default function create({ core, log, config, kv }) {
       const item = data.map((entry) => entry.item).find((i) => JSON.stringify(i).includes(JSON.stringify(message.output)));
       if (item) {
         const native = item.type === 'functionCallOutput' && item.kind === 'delegation';
-        fault = native ? null : `Codex recorded a message as ${item.type}, not as one from another session`;
+        fault = native ? null : say('codex kind', { type: item.type });
         core.messageStatus(message.id, 'confirmed');
       } else if (over && Date.now() - message.at > 2 * TICK) {
         core.messageStatus(message.id, 'failed', new BridgeError(seen
@@ -343,17 +393,19 @@ export default function create({ core, log, config, kv }) {
     log('info', `marked ${cwd} as trusted for a dispatched session`);
   }
 
-  async function openWindow({ cwd, model, effort, name }) {
+  async function openWindow({ cwd, model, effort, name, permissionMode, args: extra }) {
     const launch = randomUUID();
-    const { promise, resolve, reject } = Promise.withResolvers();
+    const { promise, resolve } = Promise.withResolvers();
     const tag = `agent_bridge_${launch}`;
     awaited.set(tag, resolve);
-    const line = [
-      '-w', '0', 'new-tab', '--title', name || 'codex', '-d', cwd, '--', process.execPath, WINDOW, '--bridge-launch', launch,
-      ...(model ? ['-m', model] : []), ...(effort ? ['-c', `model_reasoning_effort='${effort}'`] : []),
-    ].map((arg) => arg.replaceAll(';', '\\;'));
-    spawn('wt.exe', line, { cwd, env: cleanEnv(), stdio: 'ignore', windowsHide: true }).once('error', reject);
-    try { return await Promise.race([promise, sleep(45_000, null, { ref: false })]); } finally { awaited.delete(tag); }
+    const args = [
+      WINDOW, '--bridge-launch', launch, ...(model ? ['-m', model] : []), ...(effort ? ['-c', `model_reasoning_effort='${effort}'`] : []),
+      ...(permissionMode ? ['-s', permissionMode] : []), ...extra,
+    ];
+    try {
+      await openTerminal({ title: name || 'codex', command: process.execPath, args, cwd, env: cleanEnv(), config });
+      return await Promise.race([promise, sleep(45_000, null, { ref: false })]);
+    } finally { awaited.delete(tag); }
   }
 
   return {
@@ -385,6 +437,8 @@ export default function create({ core, log, config, kv }) {
       // A subagent speaks for the session it works in: that one is still there when the answer comes.
       let session = store.session(idOf(threadId));
       while (session?.kind === 'subagent') session = store.session(store.parentOf(session.id, 'subagent'));
+      const permissionMode = modeIn(loaded.get(threadId)?.path);
+      if (session && permissionMode && permissionMode !== session.meta.permissionMode) core.upsertSession({ agent: 'codex', nativeId: session.nativeId, meta: { permissionMode } });
       return session?.id ?? null;
     },
 
@@ -396,10 +450,10 @@ export default function create({ core, log, config, kv }) {
     },
 
     async deliver(session, message, sender) {
-      const who = sender.agent === 'codex' ? 'another Codex session' : `a ${AGENT_NAMES[sender.agent]} session`;
-      const label = sender.name || (sender.cwd ? basename(sender.cwd) : null);
+      const name = sender.name || (sender.cwd ? basename(sender.cwd) : null);
+      const from = say(`from ${sender.agent === 'codex' ? 'codex' : 'other'}${name ? ' named' : ''}`, { agent: AGENT_NAMES[sender.agent], name });
       const output = await hand(session, sender.agent === 'codex' ? sender.nativeId : sender.id,
-        sender.agent === HUMAN ? message.body : `From ${who}${label ? ` (${label})` : ''}, not from your user:\n\n${message.body}`);
+        sender.agent === HUMAN ? message.body : say('text of session', { from, text: message.body }));
       unread.set(session.nativeId, [...(unread.get(session.nativeId) ?? []), { id: message.id, output, at: Date.now() }]);
       return { state: 'sent' };
     },
@@ -412,17 +466,28 @@ export default function create({ core, log, config, kv }) {
     /** What send_message_to_thread takes. */
     addressOf: (session) => (session.meta.unreachable ? undefined : session.id),
 
-    async launch({ cwd: folder, model, effort, name, visible }) {
+    /** The launcher of a window reports which thread that window has opened. */
+    async onHook({ payload: { threadId, pid }, env: { AGENT_BRIDGE_PEER: alias } }) {
+      windows.set(threadId, { pid, alias });
+      if (isLive(threadId) && loaded.has(threadId)) register({ ...loaded.get(threadId), id: threadId });
+    },
+
+    async launch({ cwd: folder, model, effort, name, visible, parent, permissionMode, args }) {
+      checkMode(permissionMode, { agent: 'Codex', modes: MODES, parent });
+      if (!visible && args?.length) throw new BridgeError(say('codex no args'));
+      const extra = checkArgs(args, { reserved: RESERVED });
+      const plan = windowArgs(extra, '.', []);
+      if (!plan || plan.because) throw new BridgeError(say(plan ? 'codex bad args because' : 'codex bad args', { reason: plan?.because }));
       let cwd;
-      try { cwd = realpathSync.native(folder); } catch { throw new BridgeError(`there is no folder ${folder}`); }
+      try { cwd = realpathSync.native(folder); } catch { throw new BridgeError(say('not a folder', { folder })); }
       await connect();
       await trustFolder(cwd);
       let thread;
       if (visible) {
-        thread = await openWindow({ cwd, model, effort, name });
-        if (!thread) throw new NeedsUser('a Codex window was opened, but no session started in it. The user should see what that window says');
+        thread = await openWindow({ cwd, model, effort, name, permissionMode, args: extra });
+        if (!thread) throw new NeedsUser(say('codex no session'));
       } else {
-        ({ thread } = await rpc.call('thread/start', { cwd, model, config: effort && { model_reasoning_effort: effort }, threadSource: 'agent_bridge' }));
+        ({ thread } = await rpc.call('thread/start', { cwd, model, sandbox: permissionMode, config: effort && { model_reasoning_effort: effort }, threadSource: 'agent_bridge' }));
         note(thread); // its first message must not have to wait for the notice of it
       }
       if (name) await rpc.call('thread/name/set', { threadId: thread.id, name });
@@ -430,9 +495,35 @@ export default function create({ core, log, config, kv }) {
     },
 
     async interrupt(session) {
-      if (!loaded.has(session.nativeId)) throw new NeedsUser(`the bridge cannot interrupt ${session.id}: it is not on the shared Codex server. The user can press Esc in its window`);
+      if (!loaded.has(session.nativeId)) throw new NeedsUser(say('codex interrupt', { id: session.id }));
       const { data: [turn] } = await rpc.call('thread/turns/list', { threadId: session.nativeId, limit: 1, sortDirection: 'desc' });
       if (turn?.status === 'inProgress') await rpc.call('turn/interrupt', { threadId: session.nativeId, turnId: turn.id });
+    },
+
+    async close(session) {
+      if (session.meta.unreachable) throw new NeedsUser(say('codex close plain', { id: session.id }));
+      if (session.meta.headless) {
+        await connect();
+        if (loaded.has(session.nativeId)) { await this.interrupt(session); await rpc.call('thread/unsubscribe', { threadId: session.nativeId }); }
+        // Otherwise a message to it would load it again.
+        core.upsertSession({ agent: 'codex', nativeId: session.nativeId, meta: { headless: false } });
+        return;
+      }
+      // While the thread is loaded its window is connected, so the process is still the one that reported it.
+      const { window } = session.meta;
+      if (!window || !loaded.has(session.nativeId)) throw new NeedsUser(say('unknown process', { id: session.id }));
+      await endProgram(window);
+    },
+
+    async setEngine(session, { model, effort }) {
+      if (session.meta.unreachable) throw new NeedsUser(say('codex model plain', { id: session.id }));
+      await connect();
+      if (!loaded.has(session.nativeId)) {
+        if (!session.meta.headless) throw new NeedsUser(say('codex not connected', { id: session.id }));
+        await wake(session);
+      }
+      try { await rpc.call('thread/settings/update', { threadId: session.nativeId, model, effort }); }
+      catch (error) { throw error.code === -32600 ? new BridgeError(say('refused', { agent: 'Codex', reason: error.message })) : error; }
     },
 
     async health() {
@@ -440,9 +531,9 @@ export default function create({ core, log, config, kv }) {
       try { installed = findCodex().version; } catch (error) { return { ok: false, degraded: error.message }; }
       const notes = [];
       if (fault) notes.push(fault);
-      if (!rpc && await isServing(config)) notes.push(`port ${portOf(config)} answers, but not as the bridge's Codex server`);
-      if (outdated()) notes.push(`the shared server still runs ${rpc.version}; ${installed} takes over once every Codex window is closed`);
-      if (plain.size + unlisted) notes.push(`${plain.size + unlisted} Codex session(s) opened without the bridge cannot be messaged`);
+      if (!rpc && await isServing(config)) notes.push(say('port taken', { port: portOf(config) }));
+      if (outdated()) notes.push(say('codex outdated', { old: rpc.version, new: installed }));
+      if (plain.size + unlisted) notes.push(say('codex unreachable', { count: plain.size + unlisted }));
       return { ok: !fault, version: installed, server: rpc?.version ?? 'not running; starts when needed', degraded: notes.join('; ') || undefined };
     },
   };

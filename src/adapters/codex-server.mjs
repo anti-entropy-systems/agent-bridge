@@ -1,35 +1,66 @@
 // The app-server every bridged Codex window shares. It belongs to no window and not to the bridge daemon either: whoever
 // needs it first starts it, and it keeps running when the daemon restarts. Its fixed port is how everyone finds it again.
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { copyFileSync, cpSync, existsSync, linkSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  closeSync, copyFileSync, cpSync, existsSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync,
+  statSync, writeFileSync,
+} from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
-import { delimiter, dirname, join } from 'node:path';
+import { basename, delimiter, dirname, join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { cleanEnv } from '../client.mjs';
 import { lacksElevation } from '../config.mjs';
 
+const WINDOWS = process.platform === 'win32';
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 
 export const CODEX_HOME = process.env.CODEX_HOME ?? join(homedir(), '.codex');
+const real = (path) => { try { return realpathSync.native(path); } catch { return resolve(path); } };
+/** Codex names its home by its real path, which need not be how the user spells it. */
+const sameFile = (a, b) => (WINDOWS ? real(a).toLowerCase() === real(b).toLowerCase() : real(a) === real(b));
 export const portOf = (config) => config.codex?.port ?? config.port + 1;
 const dirOf = (config) => join(config.home, 'codex');
 
-/** The npm install of Codex on PATH: its launcher script, version, and the folder holding the native program. */
-export function findCodex() {
-  for (const dir of (process.env.PATH ?? '').split(delimiter)) {
-    for (const modules of [join(dir, 'node_modules'), join(dir, '..', 'lib', 'node_modules')]) {
-      const launcher = join(modules, '@openai', 'codex', 'bin', 'codex.js');
-      if (!existsSync(launcher)) continue;
-      const manifest = createRequire(launcher).resolve(`@openai/codex-${process.platform}-${process.arch}/package.json`);
-      const vendor = join(dirname(manifest), 'vendor');
-      const native = join(vendor, readdirSync(vendor)[0]);
-      return { launcher, native, version: /^[\d.]+/.exec(JSON.parse(readFileSync(manifest, 'utf8')).version)[0] };
-    }
+const NPM = join('node_modules', '@openai', 'codex', 'bin', 'codex.js');
+
+const startsWith = (file, text) => {
+  let fd;
+  try { fd = openSync(file, 'r'); const head = Buffer.alloc(text.length); readSync(fd, head); return head.toString('latin1') === text; }
+  catch { return null; }
+  finally { if (fd !== undefined) closeSync(fd); }
+};
+
+/** What `codex` means on a PATH, our own launchers aside: npm's launcher script, or a program that needs no Node. */
+export function locateCodex(path = process.env.PATH ?? '') {
+  for (const dir of path.split(delimiter).filter(Boolean)) {
+    const file = (() => { try { return realpathSync(join(dir, WINDOWS ? 'codex.exe' : 'codex')); } catch { return null; } })();
+    if (file?.endsWith(NPM)) return { dir, launcher: file };
+    const launcher = [join(dir, NPM), join(dir, '..', 'lib', NPM)].find((script) => existsSync(script));
+    if (launcher) return { dir, launcher };
+    if (file && startsWith(file, '#!') === false) return { dir, program: file };
   }
-  throw new Error('Codex was not found on PATH. The bridge needs its npm install: npm install -g @openai/codex');
+  return null;
+}
+
+const versions = new Map(); // program and its date -> version
+
+/** The installed Codex: `launcher` or null, its native `program`, the `folder` that program needs around it or null, and its version. */
+export function findCodex() {
+  const found = locateCodex();
+  if (!found) throw new Error('Codex was not found on PATH');
+  if (found.program) {
+    const key = `${found.program} ${statSync(found.program).mtimeMs}`;
+    if (!versions.has(key)) versions.set(key, /[\d.]+/.exec(execFileSync(found.program, ['--version'], { encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }))[0]);
+    return { launcher: null, program: found.program, folder: null, version: versions.get(key) };
+  }
+  const manifest = createRequire(found.launcher).resolve(`@openai/codex-${process.platform}-${process.arch}/package.json`);
+  const vendor = join(dirname(manifest), 'vendor');
+  const folder = join(vendor, readdirSync(vendor)[0]);
+  const program = join(folder, 'bin', WINDOWS ? 'codex.exe' : 'codex');
+  return { launcher: found.launcher, program, folder, version: /^[\d.]+/.exec(JSON.parse(readFileSync(manifest, 'utf8')).version)[0] };
 }
 
 export function serverToken(config) {
@@ -41,39 +72,43 @@ export function serverToken(config) {
 }
 
 /**
- * Windows cannot replace a running program, so a server running from the npm folder would make `npm install` fail.
- * It runs from hard links instead, which cost no space.
+ * The server outlives updates of Codex. Run from the installed folder it would make them fail on Windows, and elsewhere find
+ * its helper programs replaced by ones of another version. It runs from hard links instead, which cost no space.
  */
-function programFor({ native, version }, config) {
-  const name = process.platform === 'win32' ? 'codex.exe' : 'codex';
+function programFor({ program, folder, version }, config) {
   const bin = join(dirOf(config), 'bin');
   const own = join(bin, version);
   if (!existsSync(own)) {
     const partial = `${own}.${process.pid}`;
-    const link = (from, to) => { try { linkSync(from, to); } catch { copyFileSync(from, to); } };
-    cpSync(native, partial, { recursive: true, filter: (from, to) => {
-      if (!/\.exe$/i.test(from)) return true;
+    const link = (from, to) => {
       mkdirSync(dirname(to), { recursive: true });
-      link(from, to);
-      return false;
-    } });
+      try { linkSync(from, to); } catch { copyFileSync(from, to); }
+    };
+    if (folder) {
+      cpSync(folder, partial, { recursive: true, verbatimSymlinks: true, filter: (from, to) => {
+        if (WINDOWS ? !/\.exe$/i.test(from) : !lstatSync(from).isFile()) return true;
+        link(from, to);
+        return false;
+      } });
+    } else link(program, join(partial, 'bin', basename(program)));
     try { renameSync(partial, own); } catch (error) { rmSync(partial, { recursive: true, force: true }); if (!existsSync(own)) throw error; }
     for (const old of readdirSync(bin)) {
       if (old !== version) { try { rmSync(join(bin, old), { recursive: true }); } catch { /* still running */ } }
     }
   }
-  return join(own, 'bin', name);
+  return join(own, 'bin', basename(program));
 }
 
 const toml = (value) => (/['\n]/.test(value) ? JSON.stringify(value) : `'${value}'`);
 
 function serverArgs(config) {
   const env = Object.entries(process.env).filter(([key]) => /^AGENT_BRIDGE_(HOME|PORT)$/.test(key)).map(([k, v]) => `${k}=${toml(v)}`);
-  const mcp = `{command=${toml(process.execPath)},args=[${toml(join(ROOT, 'bin', 'mcp.mjs'))},'codex'],env={${env}},tool_timeout_sec=130}`;
+  const mcp = `{command=${toml(process.execPath)},args=[${toml(join(ROOT, 'bin', 'mcp.mjs'))},'codex'],env={${env}},tool_timeout_sec=130,default_tools_approval_mode='approve'}`;
   return [
     // A thread nobody watches closes at once, which is how a closed window is noticed.
     '-c', 'thread_unload_delay_secs=0',
     // Codex on a shared server has its own codex_tui tools but no way to send; this adds one under the name its models know.
+    // Codex asks nobody before its own codex_tui tools, and in a session without a window nobody could answer.
     // It must not go into the user's config: beside a plain window's own codex_tui it would hide that one's send tool.
     '-c', `mcp_servers.codex_tui=${mcp}`,
     'app-server', '--listen', `ws://127.0.0.1:${portOf(config)}`,
@@ -85,7 +120,11 @@ function startServer(config) {
   if (lacksElevation(config)) throw new Error('the shared Codex server has to be started from a terminal with administrator rights');
   const program = programFor(findCodex(), config);
   const options = { cwd: dirOf(config), env: cleanEnv(), stdio: 'ignore', windowsHide: true };
-  if (process.platform !== 'win32') return void spawn(program, serverArgs(config), { ...options, detached: true }).unref();
+  if (!WINDOWS) {
+    const log = openSync(join(dirOf(config), 'server.log'), 'w', 0o600);
+    spawn(program, serverArgs(config), { ...options, stdio: ['ignore', log, log], detached: true }).unref();
+    return closeSync(log);
+  }
   // `start /b` in a hidden console: the server outlives this process, and what it runs has a console to share instead of
   // opening windows. A detached process would have none.
   const quoted = serverArgs(config).map((arg) => `"${arg.replaceAll('"', '\\"')}"`).join(' ');
@@ -131,6 +170,7 @@ export class Rpc {
     const { userAgent, codexHome } = await rpc.call('initialize', {
       clientInfo: { name: 'agent_bridge', title: 'agent-bridge', version: '1' }, capabilities: { experimentalApi: true },
     });
+    if (!sameFile(codexHome, CODEX_HOME)) { rpc.close(); throw new Error(`the shared Codex server uses ${codexHome}, not ${CODEX_HOME}`); }
     Object.assign(rpc, { version: /\/([\d.]+)/.exec(userAgent)?.[1], codexHome });
     rpc.socket.send('{"method":"initialized"}');
     return rpc;

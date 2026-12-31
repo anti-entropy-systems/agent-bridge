@@ -1,6 +1,6 @@
 {
   "name": "agent-bridge",
-  "version": "1.0.0-alpha.3",
+  "version": "1.0.0-alpha.4",
   "description": "Messages between Claude Code, Codex and Antigravity sessions, through each one's own session messaging",
   "type": "module",
   "license": "MIT",
@@ -12,7 +12,9 @@
     "node": ">=24"
   },
   "os": [
-    "win32"
+    "win32",
+    "darwin",
+    "linux"
   ],
   "bin": {
     "agent-bridge": "bin/agent-bridge.mjs"
@@ -30,6 +32,7 @@
     "mcp_config.json"
   ],
   "scripts": {
-    "test": "node --test \"test/*.test.mjs\""
+    "test": "node --test \"test/*.test.mjs\"",
+    "test:real": "node --test \"test/real/*.test.mjs\""
   }
 }

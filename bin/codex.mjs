@@ -2,9 +2,9 @@
 // Use in place of `codex`: node codex.mjs <codex arguments>
 // New, resumed and forked windows open on the shared Codex server, where other sessions can reach them. Everything else,
 // and every window when that server is not to be had, goes to Codex unchanged.
-import { resolve } from 'node:path';
+import { spawn, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { CODEX_HOME, Rpc, ensureServer, findCodex, serverToken } from '../src/adapters/codex-server.mjs';
+import { Rpc, ensureServer, findCodex, serverToken } from '../src/adapters/codex-server.mjs';
 import { startRelay, useEnvironment, windowArgs } from '../src/adapters/codex-window.mjs';
 import { call } from '../src/client.mjs';
 import { lacksElevation, loadConfig, logger } from '../src/config.mjs';
@@ -15,7 +15,7 @@ const LAUNCH = '--bridge-launch';
 
 const args = process.argv.slice(2);
 const launch = args[0] === LAUNCH ? args.splice(0, 2)[1] : null;
-const { launcher } = findCodex();
+const { launcher, program } = findCodex();
 
 async function share() {
   const cwd = process.cwd();
@@ -29,8 +29,8 @@ async function share() {
   const rpc = await Rpc.open(config);
   let policy;
   try {
-    if (resolve(rpc.codexHome).toLowerCase() !== resolve(CODEX_HOME).toLowerCase()) throw new Error(`the shared server uses ${rpc.codexHome}`);
-    policy = (await rpc.call('config/read', { cwd })).config.shell_environment_policy;
+    // Codex lists every setting there is, with null for those the user has not made.
+    policy = Object.values((await rpc.call('config/read', { cwd })).config.shell_environment_policy ?? {}).some((value) => value !== null);
   } finally { rpc.close(); }
   if (policy) process.stderr.write('agent-bridge: config.toml sets shell_environment_policy, so commands get the shared server\'s environment, not this terminal\'s\n');
 
@@ -42,6 +42,12 @@ async function share() {
     edit(request) {
       if (!policy) useEnvironment(request, env);
       if (tag && request.method === 'thread/start' && !request.params.ephemeral) { request.params.threadSource = tag; tag = null; }
+    },
+    // The bridge learns here which window a session is in, and what the user calls it.
+    opened(threadId) {
+      const { AGENT_BRIDGE_PEER } = process.env;
+      call('POST', '/hook', { agent: 'codex', event: 'window', payload: { threadId, pid: process.pid }, env: { AGENT_BRIDGE_PEER } })
+        .catch((error) => logger('codex-window')('warn', `could not report the window of ${threadId}`, error));
     },
   });
   process.env[TOKEN] = serverToken(config).token;
@@ -55,6 +61,22 @@ const final = await share().catch((error) => {
   return args;
 });
 
-// Codex's own launcher takes over in this process, which also keeps the relay alive for as long as the window is open.
-process.argv = [process.execPath, launcher, ...final];
-await import(pathToFileURL(launcher));
+// This process stays for as long as the window is open, because the relay lives in it. Only on Windows does Codex's own
+// launcher leave it that way; elsewhere it turns the process into Codex.
+if (launcher && process.platform === 'win32') {
+  process.argv = [process.execPath, launcher, ...final];
+  await import(pathToFileURL(launcher));
+} else {
+  const codex = launcher ? spawn(process.execPath, [launcher, ...final], { stdio: 'inherit' }) : spawn(program, final, { stdio: 'inherit' });
+  for (const signal of ['SIGTERM', 'SIGHUP']) process.on(signal, () => codex.kill(signal));
+  process.on('SIGINT', () => {}); // Ctrl+C reaches Codex by itself
+  codex.once('error', (error) => { process.stderr.write(`agent-bridge: could not start Codex (${error.message})\n`); process.exit(1); });
+  codex.once('exit', (code, signal) => {
+    if (signal) {
+      // Killed, it leaves the terminal set up for itself: other screen, mouse reports, no cursor, no echo.
+      process.stdout.write('\x1b[?1049l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1004l\x1b[?2004l\x1b[?25h');
+      spawnSync('stty', ['sane'], { stdio: 'inherit' });
+    }
+    process.exit(code ?? 1);
+  });
+}
