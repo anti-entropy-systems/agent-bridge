@@ -21,6 +21,8 @@ const LOCKS = join(CODEX_HOME, 'thread-writer-locks');
 const TICK = 1000;
 /** /clear opens the new thread and closes the old one within a few milliseconds; nothing else says that they belong together. */
 const SWAP = 150;
+/** A thread that left the server may keep its lock a moment longer, and reading the locks takes half a second on macOS. */
+const LETTING_GO = 5000;
 /** How long windows get to come back after the server restarted, and how long a message waits for one that has not yet. */
 const RETURN = 60_000;
 const PATIENCE = 20_000;
@@ -88,11 +90,13 @@ async function heldThreads() {
   return files.filter((f) => held(join(LOCKS, f))).map((f) => f.slice(0, -5));
 }
 
-export default function create({ core, log, config, kv }) {
+export default function create({ core, log, config, kv, held: heldNow = heldThreads }) {
   const { store } = core;
   const idOf = (threadId) => `codex:${threadId}`;
   /** Threads the server has loaded: thread id -> { activity, name, cwd, since }. */
   const loaded = new Map();
+  /** When threads left the server: thread id -> time. */
+  const left = new Map();
   /** Threads that plain windows hold. */
   let plain = new Set();
   let unlisted = 0;
@@ -242,6 +246,7 @@ export default function create({ core, log, config, kv }) {
   function closed(threadId) {
     const { cwd } = loaded.get(threadId) ?? {};
     loaded.delete(threadId);
+    left.set(threadId, Date.now());
     const arrival = arriving.get(threadId);
     if (arrival) { clearTimeout(arrival.timer); arriving.delete(threadId); return; }
     const session = store.session(idOf(threadId));
@@ -269,7 +274,9 @@ export default function create({ core, log, config, kv }) {
 
   /** Plain windows. Codex tells nobody whether they are busy, so they are listed as unreachable and nothing more. */
   async function findPlain() {
-    const held = (await heldThreads()).filter((threadId) => !loaded.has(threadId));
+    const locked = await heldNow();
+    for (const [threadId, at] of left) if (Date.now() - at > LETTING_GO) left.delete(threadId);
+    const held = locked.filter((threadId) => !loaded.has(threadId) && !left.has(threadId));
     const found = new Set();
     let nameless = 0;
     for (const threadId of held) {

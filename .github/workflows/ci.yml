@@ -35,7 +35,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - run: npm install -g --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code @openai/codex
+      # Large downloads, which npm now and then leaves incomplete.
+      - run: for try in 1 2 3; do npm install -g --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code @openai/codex && exit; done; exit 1
+        shell: bash
       - if: runner.os == 'Linux'
         run: sudo apt-get install -y --no-install-recommends xterm xvfb
       - if: runner.os == 'Linux'

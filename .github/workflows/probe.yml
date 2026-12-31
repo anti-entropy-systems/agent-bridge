@@ -14,12 +14,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - run: npm install -g --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code & brew install --cask codex iterm2; wait
-      - run: which codex claude; npm run test:real
-        timeout-minutes: 2
-        continue-on-error: true
+      - run: brew install --cask iterm2
       - run: xattr -dr com.apple.quarantine /Applications/iTerm.app; node probe/iterm.mjs; screencapture -x /tmp/s.png; ls -l /tmp/s.png
-        timeout-minutes: 2
+        timeout-minutes: 3
       - uses: actions/upload-artifact@v4
         if: always()
         with:

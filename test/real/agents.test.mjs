@@ -2,7 +2,8 @@
 // AGENT_BRIDGE_VISIBLE=1 also opens windows, which stay open when a test fails.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
-import { execFileSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import { DISPATCH, answer, at, cleanUp, endLeads, heard, lead, order, until } from './setup.mjs';
 
 const { call } = await import('../../src/client.mjs');
@@ -76,8 +77,11 @@ test('a daemon that a session started goes on when that session is killed with a
   const starter = lead('starter', { detached: process.platform !== 'win32' });
   await starter.say('');
   const { pid } = await until('a daemon', health);
-  if (process.platform === 'win32') execFileSync('taskkill', ['/T', '/F', '/PID', String(starter.child.pid)], { stdio: 'ignore' });
+  assert.equal(starter.child.exitCode, null);
+  const killed = once(starter.child, 'exit', { signal: AbortSignal.timeout(10_000) });
+  if (process.platform === 'win32') spawnSync('taskkill', ['/T', '/F', '/PID', String(starter.child.pid)]); // fails if a child ended by itself meanwhile
   else process.kill(-starter.child.pid, 'SIGKILL');
+  await killed;
   await until('the session unregistered', async () => !(await idOf('starter')), 30_000);
   assert.equal((await health())?.pid, pid);
 });

@@ -109,7 +109,7 @@ function serverFrame(text) {
   return Buffer.concat([head, masked.subarray(at)]);
 }
 
-async function setup({ server, store = new Store(':memory:'), before } = {}) {
+async function setup({ server, store = new Store(':memory:'), before, held } = {}) {
   server ??= await appServer();
   before?.(server);
   const core = new Core({ store, syncDelay: 0 });
@@ -120,7 +120,7 @@ async function setup({ server, store = new Store(':memory:'), before } = {}) {
     deliver: async (to, message, from) => { got.push({ from: from.id, body: message.body }); return { state: 'confirmed' }; },
     notify: async (to, { message }) => { notices.push(message); },
   });
-  const adapter = create({ core, log: () => {}, config: { home: mkdtempSync(join(HOME, 'bridge-')), port: 1, codex: { port: server.port } }, kv: store.kv('codex') });
+  const adapter = create({ core, log: () => {}, config: { home: mkdtempSync(join(HOME, 'bridge-')), port: 1, codex: { port: server.port } }, kv: store.kv('codex'), held });
   core.register(adapter);
   core.upsertSession({ agent: 'claude', nativeId: 'boss', name: 'lead', cwd: 'C:\\' });
   await core.start();
@@ -141,6 +141,21 @@ test('a window is a session from the moment it opens until it closes', async () 
   await until(() => session('one').name === 'fix the build', 'renamed');
   server.close('one');
   await until(() => session('one').status === 'ended', 'ended');
+});
+
+test('a thread that closes while the locks are being read is not taken for a window opened without the bridge', async () => {
+  const reading = Promise.withResolvers();
+  const read = Promise.withResolvers();
+  const { server, live, session } = await setup({ held: () => { reading.resolve(); return read.promise; } });
+  server.start('t');
+  server.open('p', { cwd: 'C:\\p', status: { type: 'notLoaded' } });
+  await live('t');
+  await reading.promise;
+  server.close('t');
+  await until(() => session('t').status === 'ended', 'closed');
+  read.resolve(['t', 'p']);
+  assert.equal((await live('p')).meta.unreachable, true);
+  assert.equal(session('t').status, 'ended');
 });
 
 test('/clear hands the address to the new thread; a window opening elsewhere takes over nothing', async () => {
