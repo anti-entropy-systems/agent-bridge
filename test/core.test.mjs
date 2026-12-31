@@ -622,6 +622,20 @@ test('waiting for an answer ends with the answer, the session, or the time', asy
   assert.equal(core.store.listeners.size, 0);
 });
 
+test('waiting for an answer goes on while a session that had ended comes back', async () => {
+  const { core, add, codex } = setup();
+  add('claude', 'aaa'); add('codex', 'bbb');
+  core.endSession('codex:bbb', 'gone');
+  await sleep(5);
+  codex.result = { state: 'confirmed' };
+  const { id } = await core.send({ from: 'claude:aaa', to: 'codex:bbb', body: 'question' });
+  const waiting = core.answer(id, 5000);
+  await sleep(1100);
+  add('codex', 'bbb');
+  await core.send({ from: 'codex:bbb', to: 'claude:aaa', body: 'answer' });
+  assert.equal((await waiting).answer?.body, 'answer');
+});
+
 test('both languages have the same texts with the same blanks', () => {
   const blanks = (table) => Object.fromEntries(Object.entries(table).map(([key, text]) => [key, [...new Set(text.match(/\{\w+\}/g))].sort()]).sort());
   assert.deepEqual(blanks(texts.zh), blanks(texts.en));

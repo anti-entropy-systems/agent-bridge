@@ -1,5 +1,5 @@
 // C, first part: every kind of session dispatches every agent, three at once, and gets its answers. Judged by the records of both.
-import { bridgeCalls, childrenOf, facts, HOME_OF_C, incoming, isFrom, joined, samePath, word } from './c-common.mjs';
+import { bridgeCalls, childrenOf, facts, family, HOME_OF_C, incoming, isFrom, joined, samePath, word } from './c-common.mjs';
 import { api, close, kill, log, messagesSince, nameOf, openClaude, openCodex, query, row, sessionOf, sleep, start, startAll, tell, type, until, MODELS } from './lib.mjs';
 
 const AGENTS = ['claude', 'codex', 'antigravity'];
@@ -88,10 +88,7 @@ try {
   row('C 谁派谁', '没有停在「启动中」的记录', !launches.some((l) => l.state === 'starting' && l.createdAt >= at), launches.filter((l) => l.state === 'starting').map((l) => l.name).join() || 'none');
 } finally {
   if (!process.env.KEEP) {
-    for (const w of windows) { for (const c of w.id ? childrenOf(w.id) : []) children.push(c); }
-    for (const c of [...children]) for (const g of childrenOf(c.id)) children.push(g);
-    children.push(...childrenOf('human:dashboard').filter((s) => s.status === 'live'));
-    const done = await Promise.all([...new Set(children.map((c) => c.id))].filter((id) => sessionOf(id)?.status === 'live').map(close));
+    const done = await Promise.all(family().filter((id) => !windows.some((w) => w.id === id)).map(close));
     for (const w of windows) kill(w.pid);
     log('closed', done.filter((d) => d === 'closed').length, done.filter((d) => d !== 'closed').join(' | '));
   }

@@ -42,7 +42,9 @@ export function row(group, what, ok, evidence = '') {
   return Boolean(ok);
 }
 /** What was created, so that it can be removed afterwards: nothing else is. */
-const created = (kind, id) => appendFileSync(join(OUT, 'created.jsonl'), `${JSON.stringify({ kind, id, lane: LANE })}\n`);
+const created = (kind, id) => { made.add(id); appendFileSync(join(OUT, 'created.jsonl'), `${JSON.stringify({ kind, id, lane: LANE })}\n`); };
+/** The same, of this part alone: others may be running next to it. */
+export const made = new Set();
 
 // The bridge
 const db = (sql, ...args) => { const d = new DatabaseSync(join(bridge, 'bridge.db'), { readOnly: true }); try { return d.prepare(sql).all(...args); } finally { d.close(); } };
@@ -55,7 +57,7 @@ export const answerTo = async (message, wait = 45) => (await api('GET', `/api/an
 export const ask = async (to, body, wait = 45) => { const m = await tell(to, body); return m.state === 'failed' ? `NOT SENT: ${m.detail}` : answerTo(m, wait); };
 
 export const MODELS = { claude: { model: 'haiku' }, codex: { model: 'gpt-6-luna', effort: 'low' }, antigravity: { model: 'flash_lite' } };
-export const READY = 'This is an automated test of messaging between sessions. Do not read, create or change files unless a message of your user says so. Do exactly what your user asks, nothing more. Do not reply to messages that begin with NOTE. Answer now with exactly: READY';
+export const READY = 'This is an automated test of messaging between sessions. Do not read, create or change files unless a message of your user says so. Do exactly what your user asks, nothing more. Do not reply to messages that begin with NOTE. First say READY, and nothing else; after that, every message that comes in is a new task of its own';
 export async function start(agent, tag, { from = 'user', prompt = READY, cwd = agent === 'codex' ? CODEX_DIR : WORK, visible = false, ...more } = {}) {
   const { session, message } = await api('POST', '/api/dispatch', { from, agent, name: nameOf(tag), prompt, cwd, ...(agent !== 'antigravity' && { visible }), ...MODELS[agent], ...more });
   created(agent, session.id);
@@ -71,13 +73,19 @@ export const adopt = (agent, id) => created(agent, id);
 // What the agents have on record
 const lines = (file) => (existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean).flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } }) : []);
 const files = (dir) => (existsSync(dir) ? readdirSync(dir, { recursive: true }).map((f) => join(dir, f)) : []);
+// There are thousands of these, and a thread keeps its file.
+const threads = new Map();
+const threadFiles = (native) => {
+  if (!threads.get(native)?.length) threads.set(native, files(join(homedir(), '.codex/sessions')).filter((f) => f.includes(native) && f.endsWith('.jsonl')).sort());
+  return threads.get(native);
+};
 export const recordOf = (id) => {
   const [agent, native] = [id.slice(0, id.indexOf(':')), id.slice(id.indexOf(':') + 1)];
   if (agent === 'claude') {
     const file = sessionOf(id)?.meta.transcript ?? files(join(homedir(), '.claude/projects')).find((f) => f.endsWith(`${native}.jsonl`));
     return file ? lines(file) : [];
   }
-  if (agent === 'codex') return files(join(homedir(), '.codex/sessions')).filter((f) => f.includes(native) && f.endsWith('.jsonl')).sort().flatMap(lines);
+  if (agent === 'codex') return threadFiles(native).flatMap(lines);
   return files(join(homedir(), '.gemini/antigravity/brain', native, '.system_generated')).filter((f) => /\.jsonl?$/.test(f)).flatMap((f) => lines(f).map((e) => ({ file: f.replace(/^.*system_generated./, ''), ...e })));
 };
 const textOf = (c) => (typeof c === 'string' ? c : Array.isArray(c) ? c.map((p) => p.text ?? p.content ?? '').join('\n') : c?.text ?? '');

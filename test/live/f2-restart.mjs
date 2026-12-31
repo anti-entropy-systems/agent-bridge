@@ -1,12 +1,18 @@
 // F, second part: the bridge itself is restarted, stopped and killed while sessions are open. Not at the same time as other tests.
 import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { cleanEnv } from '../../src/client.mjs';
 import { api, ask, calls, close, heard, kill, log, messagesSince, nameOf, openClaude, openCodex, recordOf, row, sleep, startAll, tell, until } from './lib.mjs';
 
 const G = 'F bridge 重启';
 const cli = (...args) => spawnSync(process.execPath, [join(process.env.APPDATA ?? '', 'npm/node_modules/agent-bridge/bin/agent-bridge.mjs'), ...args], { encoding: 'utf8', env: cleanEnv(), windowsHide: true }).stdout.trim();
-const pid = async () => (await fetch('http://127.0.0.1:47788/health').then((r) => r.json(), () => null))?.pid;
+/** The last one that said it was listening, as long as it runs. */
+const pid = () => {
+  const last = readFileSync(join(homedir(), '.agent-bridge/daemon.log'), 'utf8').matchAll(/listening on \S+ pid (\d+)/g).toArray().at(-1)?.[1];
+  try { process.kill(Number(last), 0); return Number(last); } catch { return undefined; }
+};
 const times = (id, word) => recordOf(id).filter((e) => { const s = JSON.stringify(e); return s.includes(word) && /cross-session-message|codex_delegation|SYSTEM_MESSAGE/.test(s) && !/queue-operation|api-request|assistant|item_completed|chunks/.test(`${e.type} ${e.payload?.type} ${e.file}`) && !(e.file && !e.file.includes('transcript_full')); }).length;
 
 const [c1, x1, p1] = await Promise.all([openClaude('rc'), openCodex('rx'), openCodex('rp', { plain: true })]);
@@ -43,7 +49,8 @@ const order = `In 15 seconds from now, not earlier: wait with the shell command 
 await Promise.all([[c1.id, 'KC'], [p1.id, 'KP'], [a1.id, 'KA']].map(([id, w]) => tell(id, `${order} ${w}-${process.pid}`)));
 await sleep(8000);
 const dead = await pid();
-spawnSync('taskkill', ['/F', '/PID', String(dead)]);
+process.kill(dead, 'SIGKILL');
+await sleep(300);
 row(G, '强杀后服务确实没了', !(await pid()), String(dead));
 await Promise.all([['Claude 窗口', c1.id, 'KC'], ['Codex 普通窗口', p1.id, 'KP'], ['Antigravity', a1.id, 'KA']].map(async ([label, id, w]) => {
   const hit = await until(() => heard(x2.id, `NOTE ${w}-${process.pid}`), 50_000);

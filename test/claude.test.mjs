@@ -189,6 +189,21 @@ test('a message is confirmed by the transcript, not by its arrival in the queue'
   await stop();
 });
 
+test('a message handed over right before a restart is still confirmed', { skip: live }, async () => {
+  const claude = await fakeClaude({ status: 'busy' });
+  const store = new Store(':memory:');
+  const first = await bridge({ store });
+  await claude.hook(first.adapter, 'SessionStart', { source: 'startup' });
+  const { session } = await first.addCodex();
+  const { id } = await first.core.send({ from: session.id, to: `claude:${claude.sessionId}`, body: 'x' });
+  await first.stop();
+  appendFileSync(claude.transcript, `${JSON.stringify({ type: 'user', origin: { kind: 'peer', msg_id: id } })}\n`);
+  const second = await bridge({ store });
+  await until('confirmation', () => store.message(id).state === 'confirmed');
+  assert.deepEqual(store.kv('claude').entries('unread:'), []);
+  await second.stop();
+});
+
 test('held and refused messages change state and are told to the right side', { skip: live }, async () => {
   const claude = await fakeClaude();
   const { core, store, codex, addCodex, stop } = await bridge();

@@ -89,6 +89,8 @@ export async function facts(id) {
   const uri = projectFile(project ?? sessionOf(id)?.meta.project)?.projectResources?.resources?.[0]?.folderUri;
   return { cwd: uri && fileURLToPath(uri), model: record.findLast((e) => e.model)?.model, name: body.annotations?.title ?? body.title, project, raw: body };
 }
+/** Everything this part has started, and what that has started. */
+export function family() { for (const id of L.made) if (/^\w+:/.test(id)) childrenOf(id); return [...L.made].filter((id) => /^\w+:/.test(id) && sessionOf(id)?.status === 'live'); }
 export const samePath = (a, b) => Boolean(a && b) && a.replaceAll('/', '\\').toLowerCase() === b.replaceAll('/', '\\').toLowerCase();
 
 const known = new Set();

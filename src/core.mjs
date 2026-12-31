@@ -279,8 +279,8 @@ export class Core {
     const look = () => {
       const answer = this.store.answerTo(id);
       const session = this.current(this.store.session(asked.to));
-      // One that had ended before and took the message all the same is about to be opened by it.
-      const opening = session.endedAt < asked.createdAt && ['sending', 'sent'].includes(this.store.message(id).state);
+      // One that had ended before and took the message all the same is about to be opened by it, or just not listed again yet.
+      const opening = session.endedAt < asked.createdAt && this.store.message(id).state !== 'failed';
       const ended = session.status !== 'live' && !opening;
       if (answer) resolve({ answer, ended });
       // Its last words may still be on their way.

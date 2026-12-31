@@ -156,8 +156,9 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
   const windows = new Map();
   /** Windows the bridge opened: tag -> resolve. */
   const awaited = new Map();
-  /** Messages handed over but not seen in the thread yet: thread id -> [{ id, output, turn, at }]. */
+  /** Messages handed over but not seen in the thread yet: thread id -> [{ id, output, turn, at }]. On disk too, for the next start. */
   const unread = new Map();
+  for (const [slot, { threadId, ...given }] of kv.entries('handed:')) expect(threadId, { ...given, id: slot.slice('handed:'.length), at: Date.now() });
   let rpc = null;
   let connecting = null;
   /** Until then, a session the server does not have may only be reconnecting. */
@@ -477,8 +478,8 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
 
   async function tick() {
     ticks += 1;
-    if (!rpc && (dozers().length || await isServing(config))) await connect();
-    if (rpc) for (const threadId of unread.keys()) await settle(threadId).catch((error) => { unread.delete(threadId); throw error; });
+    if (!rpc && (dozers().length || unread.size || await isServing(config))) await connect();
+    if (rpc) for (const threadId of unread.keys()) await settle(threadId).catch((error) => { giveUp(threadId); throw error; });
     for (const [threadId, window] of plain) catchUp(threadId, window);
     if (rpc) await endClosed();
     if (ticks % 5 === 1) { await findPlain(); rename(); }
@@ -500,6 +501,19 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
     const { nativeId: threadId } = session;
     await rpc.call('thread/resume', { threadId, excludeTurns: true });
     await look(threadId);
+  }
+
+  function expect(threadId, given) { unread.set(threadId, [...(unread.get(threadId) ?? []), given]); }
+
+  function giveUp(threadId) {
+    for (const { id } of unread.get(threadId)) kv.delete(`handed:${id}`);
+    unread.delete(threadId);
+  }
+
+  /** Right after a start, nobody has looked yet for the windows that run on their own. */
+  async function isPlain(session) {
+    if (session.meta.plain && !searched && !loaded.has(session.nativeId)) await findPlain();
+    return plain.has(session.nativeId);
   }
 
   const reopen = (session) => `node "${WINDOW}" resume ${session.nativeId}`;
@@ -563,6 +577,7 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
       } else if (isOver(message)) {
         core.messageStatus(message.id, 'failed', new BridgeError(say('not read', { reason: say(seen ? 'interrupted before' : 'it ended') })));
       } else return true;
+      kv.delete(`handed:${message.id}`);
       return false;
     });
     // More may have been handed over in the meantime.
@@ -663,7 +678,7 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
       const from = say(`from ${sender.agent === 'codex' ? 'codex' : 'other'}${name ? ' named' : ''}`, { agent: AGENT_NAMES[sender.agent], name });
       const source = sourceOf(sender);
       const text = sender.agent === HUMAN || sender.agent === GROUP ? message.body : say('text of session', { from, text: message.body });
-      if (plain.has(session.nativeId)) {
+      if (await isPlain(session)) {
         // An answer needs no answer, and to be told how to give one is read as having to.
         const how = message.replyTo && sender.agent !== GROUP && kv.get(`tools:${session.nativeId}`) ? []
           : [say(sender.agent === GROUP ? 'codex answer group' : 'codex answer', { to: sender.id })];
@@ -671,14 +686,15 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
         return { state: 'sent' };
       }
       const given = await hand(session, source, text);
-      unread.set(session.nativeId, [...(unread.get(session.nativeId) ?? []), { ...given, id: message.id, at: Date.now() }]);
+      expect(session.nativeId, { ...given, id: message.id, at: Date.now() });
+      kv.set(`handed:${message.id}`, { threadId: session.nativeId, ...given });
       return { state: 'sent' };
     },
 
     async notify(session, { message, recipient }) {
       const source = sourceOf(recipient);
       const text = noticeOf(message, recipient);
-      if (plain.has(session.nativeId)) await enqueue(session.nativeId, envelope(source, text), { notice: true });
+      if (await isPlain(session)) await enqueue(session.nativeId, envelope(source, text), { notice: true });
       else await hand(session, source, text);
     },
 
@@ -724,7 +740,7 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
     },
 
     async close(session) {
-      if (plain.has(session.nativeId)) throw new NeedsUser(say('codex close plain', { id: session.id }));
+      if (await isPlain(session)) throw new NeedsUser(say('codex close plain', { id: session.id }));
       if (session.meta.headless) {
         await connect();
         if (loaded.has(session.nativeId)) { await this.interrupt(session); await rpc.call('thread/unsubscribe', { threadId: session.nativeId }); }
@@ -739,7 +755,7 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
     },
 
     async setEngine(session, { model, effort }) {
-      if (plain.has(session.nativeId)) throw new NeedsUser(say('codex model plain', { id: session.id }));
+      if (await isPlain(session)) throw new NeedsUser(say('codex model plain', { id: session.id }));
       await connect();
       if (!loaded.has(session.nativeId)) {
         if (!session.meta.headless) throw new NeedsUser(say('codex not connected', { id: session.id }));
@@ -756,7 +772,7 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
       const notes = [];
       if (fault) notes.push(fault);
       if (!rpc && await isServing(config)) notes.push(say('port taken', { port: portOf(config) }));
-      if (outdated()) notes.push(say('codex outdated', { old: rpc.version, new: installed }));
+      if (outdated()) notes.push(rpc.version === installed ? say('codex old settings') : say('codex outdated', { old: rpc.version, new: installed }));
       if (unlisted) notes.push(say('codex silent', { count: unlisted }));
       return { ok: !fault, version: installed, server: rpc?.version ?? 'not running; starts when needed', degraded: notes.join('; ') || undefined };
     },

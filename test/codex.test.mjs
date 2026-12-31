@@ -357,6 +357,37 @@ test('a server that is slow to start the turn of a message has not lost it', asy
   await until(() => store.message(id).state === 'confirmed', 'confirmation');
 });
 
+test('a message handed over right before a restart is still followed up', async () => {
+  const first = await setup();
+  const { server, store } = first;
+  server.start('one'); server.start('two', { cwd: 'C:\\2' });
+  await first.live('one'); await first.live('two');
+  Object.assign(server, { swallow: true, slow: true });
+  const { id } = await first.send('one', 'read meanwhile');
+  const lost = await first.send('two', 'never read');
+  await first.core.stop();
+  const { output } = server.calls.findLast((c) => c.method === 'turn/start' && c.params.threadId === 'one').params.toolOutput;
+  server.threads.get('one').items.push({ type: 'functionCallOutput', kind: 'delegation', output });
+  server.close('two');
+  const { notices } = await setup({ server, store });
+  await until(() => store.message(id).state === 'confirmed', 'confirmation');
+  await until(() => notices.length, 'the notice about the lost one', 8000);
+  assert.deepEqual([notices[0].id, store.message(lost.id).state], [lost.id, 'failed']);
+  assert.deepEqual(store.kv('codex').entries('handed:'), []);
+});
+
+test('a message right after a start waits until the windows that run alone are found', async () => {
+  const file = record('r');
+  file.end('old words');
+  const open = (server) => server.open('r', { cwd: 'C:\\r', status: { type: 'notLoaded' }, path: file.path });
+  const first = await setup({ held: async () => ['r'], before: open });
+  await first.live('r');
+  await first.core.stop();
+  const { send, store } = await setup({ server: first.server, store: first.store, held: async () => { await sleep(300); return ['r']; } });
+  const { id, state } = await send('r', 'at once');
+  assert.deepEqual([state, store.message(id).detail], ['sent', null]);
+});
+
 test('when several asked during one turn, each gets what was said to it', () => {
   const from = (id) => ({ type: 'functionCallOutput', kind: 'delegation', output: `<codex_delegation>\n  <source_thread_id>${id}</source_thread_id>` });
   const says = (text, phase = 'final_answer') => ({ type: 'agentMessage', text, phase });

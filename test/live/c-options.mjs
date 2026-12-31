@@ -3,7 +3,7 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { bridgeCalls, childrenOf, facts, HOME_OF_C, incoming, isFrom, lead, samePath, word } from './c-common.mjs';
+import { bridgeCalls, childrenOf, facts, family, HOME_OF_C, incoming, isFrom, lead, samePath, word } from './c-common.mjs';
 import { answerTo, api, ask, close, kill, log, messagesSince, MODELS, nameOf, openClaude, OUT, query, row, screen, sessionOf, sleep, start, startAll, tell, type, until } from './lib.mjs';
 
 const only = process.env.ONLY?.split(',');
@@ -220,8 +220,6 @@ try {
   await part('windows', windows);
   await part('quoting', quoting);
 } finally {
-  // By the names used here, so that the first part can run at the same time.
-  const mine = query("SELECT id, name FROM sessions WHERE name LIKE 'zz-c-%' AND status = 'live'").filter((s) => /^zz-c-(o|f|r|v|h|x|e|ch)-/.test(s.name)).map((s) => s.id);
-  const done = await Promise.all(mine.map(close));
+  const done = await Promise.all(family().map(close));
   log('closed', done.filter((d) => d === 'closed').length, done.filter((d) => d !== 'closed').join(' | '));
 }

@@ -78,7 +78,7 @@ export default function create({ core, log, config, kv }) {
   const headless = new Map(); // native id -> child process
   const answers = new Map(); // id of a request to a headless session -> resolve
   let mirrored = new Map(); // where a session shows although it belongs to another account: folder and pid -> { folder, pid, pipe, text }
-  const unread = new Map(); // message id -> where in the recipient's transcript to look for it
+  const unread = new Map(kv.entries('unread:').map(([slot, look]) => [slot.slice('unread:'.length), look])); // message id -> where in the recipient's transcript to look for it
   const origins = new Map(); // message id -> the id Claude gave a message it sent to an avatar
   const idleWaits = new Map(); // subscription id -> resolve
   const strange = new Set();
@@ -291,6 +291,9 @@ export default function create({ core, log, config, kv }) {
 
   // --- upkeep ---------------------------------------------------------------
 
+  function expect(id, look) { unread.set(id, look); kv.set(`unread:${id}`, look); }
+  function forget(id) { unread.delete(id); kv.delete(`unread:${id}`); }
+
   const unregistered = () => registry.entries().filter((e) => e.sessionId && e.messagingSocketPath
     && store.session(`claude:${e.sessionId}`)?.status !== 'live');
 
@@ -321,12 +324,12 @@ export default function create({ core, log, config, kv }) {
       if (session.activity === 'idle') await tellWatchers(avatar, 'idle');
     }
     for (const [id, look] of unread) {
-      if (inTranscript(id, look)) { unread.delete(id); core.messageStatus(id, 'confirmed'); continue; }
+      if (inTranscript(id, look)) { forget(id); core.messageStatus(id, 'confirmed'); continue; }
       const session = store.session(look.session);
       if (session?.status === 'live') continue;
       const next = session && core.current(session);
-      if (next?.status === 'live' && next.meta.transcript) unread.set(id, { session: next.id, file: next.meta.transcript, offset: 0 });
-      else { unread.delete(id); core.messageStatus(id, 'failed', new BridgeError(say('not read', { reason: say('it ended') }))); }
+      if (next?.status === 'live' && next.meta.transcript) expect(id, { session: next.id, file: next.meta.transcript, offset: 0 });
+      else { forget(id); core.messageStatus(id, 'failed', new BridgeError(say('not read', { reason: say('it ended') }))); }
     }
   }
 
@@ -508,7 +511,7 @@ export default function create({ core, log, config, kv }) {
       const mine = [...unread].filter(([, look]) => look.session === session.id);
       return mine.filter(([id, look]) => {
         if (!inTranscript(id, look)) return true;
-        unread.delete(id);
+        forget(id);
         core.messageStatus(id, 'confirmed');
         return false;
       }).map(([id]) => id);
@@ -533,7 +536,7 @@ export default function create({ core, log, config, kv }) {
         core.endSession(session.id, 'gone');
         throw new BridgeError(say('it ended'));
       }
-      if (look) unread.set(message.id, look);
+      if (look) expect(message.id, look);
       return { state: 'sent' };
     },
 

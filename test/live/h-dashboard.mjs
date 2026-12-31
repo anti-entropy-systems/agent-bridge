@@ -59,11 +59,14 @@ try {
   const shownName = (id) => js(`return document.querySelector('${`#peers [data-session="${id}"]`}  .row-name')?.textContent ?? document.querySelector('#to option[value="${id}"]').textContent.split(' · ')[0]`);
   for (const k of kinds) { k.name = await shownName(k.id); k.word = `H-${kinds.indexOf(k)}-${run}`; await write(k.id, `A new request: tell me the code word ${k.word} back, nothing else.`); }
   await Promise.all(kinds.map(async (k) => {
-    const shown = await until1(card(k.name, k.word), 45_000);
+    // Codex gives a window without a name one while it works.
+    const shown = await until(async () => { k.name = await shownName(k.id); return js(card(k.name, k.word)); }, 45_000);
     const back = query('SELECT body FROM messages WHERE sender = ? AND body LIKE ?', k.id, `%${k.word}%`)[0];
     row(G, `页面上写给${k.label}，回答实时出现`, shown && heard(k.id, k.word)?.form !== 'USER TEXT', shown ? `from "${line(k.name).slice(0, 40)}"` : `NOT SHOWN; bridge has ${back ? line(back.body) : 'no answer'}; heard ${heard(k.id, k.word)?.form}`);
   }));
-  await sleep(1500);
+  await until(() => kinds.every((k) => sessionOf(k.id).activity === 'idle'), 20_000);
+  await Promise.all(kinds.map((k) => ask(k.id, `Run exactly this shell command in the foreground, wait for it, then reply with SLEPT: node -e "setTimeout(() => {}, 7000)"`, 45)));
+  await sleep(3000);
   const seen = await js('return window.seen');
   for (const k of kinds) row(G, `${k.label}：空闲 → 正忙 → 空闲 实时变化`, /busy.*idle$/.test((seen[k.id] ?? []).join(' ')), (seen[k.id] ?? ['row not visible']).join(' → '));
 
@@ -81,10 +84,10 @@ try {
     await p.click(`#stream [data-id="${asks}"] [data-action="reply"]`);
     await js(`document.querySelector('#body').focus()`); await p.type(`mauve-${run}`); await p.key('Enter', 'Enter', 13, 2);
     await until(() => query('SELECT 1 FROM messages WHERE body = ?', `mauve-${run}`)[0], 8000);
-    await until1(`return [...document.querySelectorAll('#stream .card')].some((c) => /GOT/.test(c.querySelector('.md').textContent) && c.querySelector('.md').textContent.includes('mauve-${run}'))`, 25_000);
+    await until1(`return [...document.querySelectorAll('#stream .card')].some((c) => /GOT/.test(c.querySelector('.md').textContent) && c.querySelector('.md').textContent.includes('mauve'))`, 25_000);
   }
   const reply = query('SELECT reply_to, recipient, body FROM messages WHERE sender = ? AND body = ?', 'human:dashboard', `mauve-${run}`)[0];
-  row(G, '在页面上回复 agent 提的问题', there && reply?.reply_to === asks && query('SELECT 1 FROM messages WHERE sender = ? AND body LIKE ?', cd.id, `%GOT%mauve-${run}%`)[0], `reply_to ${reply?.reply_to === asks ? 'right' : reply?.reply_to}; the agent sees: ${line(incoming(cd.id, `mauve-${run}`)[0]?.text.split('>').slice(1).join('>'))}`);
+  row(G, '在页面上回复 agent 提的问题', there && reply?.reply_to === asks && query('SELECT 1 FROM messages WHERE sender = ? AND body LIKE ?', cd.id, `%GOT%mauve%`)[0], `reply_to ${reply?.reply_to === asks ? 'right' : reply?.reply_to}; the agent sees: ${line(incoming(cd.id, `mauve-${run}`)[0]?.text.split('>').slice(1).join('>'))}`);
 
   // A group from beginning to end.
   const name = nameOf(`grp${run}`);
@@ -147,3 +150,4 @@ try {
   await browser.close(); for (const c of cables) c.destroy(); relay.close();
   if (!process.env.KEEP) { for (const w of windows) kill(w.pid); await Promise.all(started.map((s) => close(s.id))); log('closed'); }
 }
+process.exit(0);

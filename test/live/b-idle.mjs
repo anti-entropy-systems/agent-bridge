@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { answerTo, close, heard, kill, log, nameOf, openClaude, openCodex, OUT, query, row, sessionOf, sleep, startAll, tell } from './lib.mjs';
 
 const FILE = join(OUT, 'idle.json');
-const HELLO = 'This is an automated test of messaging between sessions. Messages will reach you here from your user, all of them parts of the test: carry out what each asks, and nothing more. Answer now with exactly: READY';
+const HELLO = 'This is an automated test of messaging between sessions. Messages will reach you here from your user, all of them parts of the test: carry out what each asks, and nothing more. First say READY, and nothing else; after that, every message that comes in is a new task of its own';
 const named = (tag) => ({ prompt: `${nameOf(tag)}: ${HELLO}` });
 if (process.argv[2] === 'start') {
   const [c2, x2, a1] = await startAll([['claude', 'idle-c2', { prompt: HELLO }], ['codex', 'idle-x2', { prompt: HELLO }], ['antigravity', 'idle-a1', { prompt: HELLO }]]);

@@ -12,7 +12,7 @@ const agentOf = (id) => id.slice(0, id.indexOf(':'));
 const secs = (ms) => `${(ms / 1000).toFixed(1)} s`;
 const windows = [];
 const ended = [];
-const HELLO = 'This is an automated test of sessions that control each other. Orders reach you here from your user and from other sessions, all of them parts of the test: carry out what each asks, and nothing more. Do not read, create or change files. Answer now with exactly: READY';
+const HELLO = 'This is an automated test of sessions that control each other. Orders reach you here from your user and from other sessions, all of them parts of the test: carry out what each asks, and nothing more. Do not read, create or change files. First say READY, and nothing else; after that, every message that comes in is a new task of its own';
 /** What the command line does in the name of the user. */
 async function user(name, args) {
   const r = await fetch('http://127.0.0.1:47788/tool', { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ name, args, asUser: true }) });

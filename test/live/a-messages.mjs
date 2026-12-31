@@ -32,7 +32,7 @@ await Promise.all(all.map(async (from) => {
   await tell(from.id, `Send one message to each of these sessions, with exactly the text given. They are sessions of agents on this computer; use whatever tool of yours reaches them.\n${list}\nWhen all are sent, reply to me with DONE.`);
 }));
 const cells = all.flatMap((from) => all.filter((to) => to !== from).map((to) => ({ from, to, word: `T-${from.tag}-${to.tag}-${process.pid}` })));
-await until(async () => cells.every((c) => (c.hit ??= heard(c.to.id, c.word))), 75_000);
+await until(async () => { for (const c of cells) c.hit ??= heard(c.to.id, c.word); return cells.every((c) => c.hit); }, 60_000);
 const messages = messagesSince(at);
 for (const { from, to, word, hit } of cells) {
   const m = messages.find((x) => x.sender === from.id && x.recipient === to.id && x.body.includes(word));
