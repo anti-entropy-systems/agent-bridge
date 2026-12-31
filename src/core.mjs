@@ -161,6 +161,13 @@ export class Core {
     return this.current(hits[0]);
   }
 
+  /** The session behind a native address, as `sender` sees it on a message it wants to answer. */
+  at(address, sender) {
+    const lineage = address && this.adapters.get(sender.agent)?.lineageAt?.(address);
+    const [first] = lineage ? this.store.lineage(lineage) : [];
+    return first && this.current(first);
+  }
+
   /** Like resolve, but it also takes "user", and "me" for a caller. */
   whom(ref, caller) {
     if (ref === 'user') return this.user();
@@ -228,7 +235,7 @@ export class Core {
     const sender = this.sender(from, body);
     if (replyTo) this.message(replyTo);
     if (this.sentAs(sender, clientId).length) return (await this.settled(sender, clientId))[0];
-    const recipient = this.resolve(to);
+    const recipient = this.at(to, sender) ?? this.resolve(to);
     if (recipient.lineage === sender.lineage) throw new BridgeError(say('to itself'));
     return this.post(sender, recipient, body, { replyTo, clientId });
   }

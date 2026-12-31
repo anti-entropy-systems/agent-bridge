@@ -165,6 +165,8 @@ test('a message from the user at the dashboard says so, and its answer goes back
   assert.match(frame.message.content, /^<cross-session-message from="uds:[^"]+" from-name="your user \(dashboard\)">\nFrom your user, .*\n\nhow far\?\n<\/cross-session-message>$/);
   await claude.reply(avatars().find((a) => a.name === 'your user (dashboard)'), 'done');
   const answer = await until('the answer', () => store.recentMessages(5, 0).find((m) => m.to === user));
+  const [address] = /uds:[^"]+/.exec(frame.message.content);
+  assert.equal((await core.send({ from: `claude:${claude.sessionId}`, to: address, body: 'by the tool of the bridge' })).to, user);
   assert.deepEqual([answer.body, answer.state], ['done', 'confirmed']);
   await stop();
 });

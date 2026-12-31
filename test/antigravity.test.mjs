@@ -213,6 +213,7 @@ test('a message from the user at the dashboard says so, and its answer goes back
   app.post(mail.sender, id, 'done');
   const answer = await until('the answer', () => store.recentMessages(5, 0).find((m) => m.to === user));
   assert.deepEqual([answer.body, answer.state], ['done', 'confirmed']);
+  assert.equal((await core.send({ from: idOf(id), to: mail.sender, body: 'by the tool of the bridge' })).to, user);
 });
 
 test('an idle conversation that ignores its mail is started without a user message', async () => {

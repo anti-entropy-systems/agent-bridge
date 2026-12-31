@@ -9,7 +9,7 @@ export const texts = {
 
     // Messages
     'user name': 'your user (dashboard)',
-    'from user': 'From your user, sent through agent-bridge. An answer sent back to this sender appears in its dashboard.',
+    'from user': 'From your user, not from another agent. Answer this sender with the tool you use for any other session; your user reads it in the dashboard.',
     'about message': 'It is about the message "{text}"',
     'silent end': '(finished without a final message)',
     paused: 'messages between {from} and {to} are paused, because more than {messages} within {seconds} seconds look like a loop. '
@@ -39,6 +39,10 @@ export const texts = {
     'no address': 'this session is not registered with the bridge, so it has no address to send from',
     'unknown tool': 'unknown tool "{name}"',
     'bad arguments': '"args" has to be a list of texts',
+    'wrong fields': '{tool} takes {fields}. {problem}',
+    'field missing': '"{name}" is missing.',
+    'field unknown': 'It has no "{name}".',
+    optional: '{name} (optional)',
     'bad number': '"{name}" has to be a whole number from {min} to {max}',
     'not json': 'the body of the request is not a JSON object',
 
@@ -162,7 +166,7 @@ export const texts = {
     'no reason': '没有给出原因',
 
     'user name': '你的用户（仪表盘）',
-    'from user': '这是你的用户通过 agent-bridge 发来的。直接回复这个发送者，回复会显示在它的仪表盘上。',
+    'from user': '这是你的用户发来的，不是别的 agent。像回复其他会话一样，用你平时的工具回复这个发送者，用户会在仪表盘上看到。',
     'about message': '说的是这条消息：“{text}”',
     'silent end': '（已结束，没有最后的回复）',
     paused: '{from} 和 {to} 之间的消息已暂停：{seconds} 秒内超过 {messages} 条，像是陷入了循环。用户可以在仪表盘上恢复（用 agent-bridge dashboard 打开）',
@@ -190,6 +194,10 @@ export const texts = {
     'no address': '本会话没有在 bridge 登记，所以没有可用来发送的地址',
     'unknown tool': '没有叫“{name}”的工具',
     'bad arguments': '“args”必须是由文本组成的列表',
+    'wrong fields': '{tool} 的参数是 {fields}。{problem}',
+    'field missing': '缺少“{name}”。',
+    'field unknown': '没有“{name}”这个参数。',
+    optional: '{name}（可选）',
     'bad number': '“{name}”必须是 {min} 到 {max} 之间的整数',
     'not json': '请求的内容不是 JSON 对象',
 

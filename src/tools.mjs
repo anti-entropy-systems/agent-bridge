@@ -46,6 +46,16 @@ const describeLaunch = (l) => [
   l.cwd, say('dispatched by', { id: l.parent }),
 ].filter(Boolean).join('  ');
 
+/** Some agents call a tool without having read what it takes, so the error has to say it. */
+export function checkFields({ name: tool, inputSchema: { properties, required = [] } }, args) {
+  const missing = required.find((name) => args[name] === undefined);
+  const unknown = Object.keys(args).find((name) => !Object.hasOwn(properties, name));
+  if (!missing && !unknown) return;
+  const fields = Object.keys(properties).map((name) => (required.includes(name) ? name : say('optional', { name }))).join(', ');
+  const problem = [unknown && say('field unknown', { name: unknown }), missing && say('field missing', { name: missing })].filter(Boolean).join(' ');
+  throw new BridgeError(say('wrong fields', { tool, fields, problem }));
+}
+
 const needCaller = (caller) => {
   if (!caller) throw new BridgeError(say('no address'));
   return caller;

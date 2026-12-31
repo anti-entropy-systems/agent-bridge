@@ -9,7 +9,7 @@ import { createDashboard } from './dashboard.mjs';
 import { createMcp, VERSION } from './mcp.mjs';
 import { Store } from './store.mjs';
 import { languageOf, say, speak } from './text.mjs';
-import { tools } from './tools.mjs';
+import { checkFields, tools } from './tools.mjs';
 
 const REAP_EVERY = 10_000;
 const AGENTS = ['claude', 'codex', 'antigravity'];
@@ -42,6 +42,7 @@ export function createHttp({ core, token, log, version, embedOrigins, onStop }) 
     const tool = tools.find((t) => t.name === name);
     try {
       if (!tool) throw new BridgeError(say('unknown tool', { name }));
+      checkFields(tool, args);
       const text = await tool.run(core, args, await caller());
       return forAgent ? text : withoutAdvice(text);
     } catch (error) {

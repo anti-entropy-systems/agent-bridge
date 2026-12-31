@@ -65,6 +65,7 @@ daemon 由第一个 hook 或 MCP 调用拉起，全机一个。
 | `interrupt(session)` | 中断当前 turn |
 | `close(session)` | 可选。结束会话并关掉它的窗口 |
 | `setEngine(session, { model, effort })` | 可选。更换运行中会话的 model 或 effort |
+| `lineageAt(address)` | 可选。原生地址（来信上的发件人）属于哪条 lineage，用 bridge 的工具按来信地址回复时要用 |
 | `addressOf(session, caller)` | 可选。某个外部会话在这一家里的原生地址，供 `list_sessions` 显示；没有就返回 `undefined` |
 | `notify(session, { message, recipient })` | 可选。告诉发件人那条消息变成了 `held` / `failed` |
 | `health()` | 返回 `{ ok, degraded? }` |

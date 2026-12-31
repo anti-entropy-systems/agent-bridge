@@ -1,5 +1,5 @@
 {
   "name": "agent-bridge",
-  "version": "1.0.0-alpha.6",
+  "version": "1.0.0-alpha.7",
   "description": "Messages between Claude Code, Codex and Antigravity sessions, through each one's own session messaging"
 }

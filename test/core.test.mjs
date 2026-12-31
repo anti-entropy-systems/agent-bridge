@@ -9,7 +9,7 @@ import { cleanEnv } from '../src/client.mjs';
 import { BridgeError, Core, NeedsUser, withoutAdvice } from '../src/core.mjs';
 import { Store } from '../src/store.mjs';
 import { languageOf, say, speak, texts } from '../src/text.mjs';
-import { tools, toolsFor } from '../src/tools.mjs';
+import { checkFields, tools, toolsFor } from '../src/tools.mjs';
 
 function setup({ store = new Store(':memory:'), ...options } = {}) {
   const core = new Core({ store, syncDelay: 0, ...options });
@@ -42,6 +42,22 @@ test('a message goes to the recipient and records its state', async () => {
   const message = await core.send({ from: 'claude:aaa', to: 'codex:bbb', body: 'hi' });
   assert.equal(message.state, 'sent');
   assert.deepEqual(codex.delivered, [{ to: 'codex:bbb', from: 'claude:aaa', body: 'hi' }]);
+});
+
+test('an answer finds its way by the native address on the message, too', async () => {
+  const { core, add, claude, codex } = setup();
+  add('claude', 'aaa'); add('codex', 'bbb');
+  claude.lineageAt = (address) => (address === 'uds:x' ? 'codex:bbb' : undefined);
+  add('codex', 'after clear', { continues: 'bbb' });
+  await core.send({ from: 'claude:aaa', to: 'uds:x', body: 'hi' });
+  assert.equal(codex.delivered[0].to, 'codex:after clear');
+  await assert.rejects(core.send({ from: 'claude:aaa', to: 'uds:y', body: 'hi' }), /no session matches "uds:y"/);
+});
+
+test('a tool called with the wrong fields says which ones it takes', () => {
+  const tool = tools.find((t) => t.name === 'send_message');
+  assert.throws(() => checkFields(tool, { session_id: 'x', message: 'hi' }), { message: 'send_message takes to, message, reply_to (optional). It has no "session_id". "to" is missing.' });
+  checkFields(tool, { to: 'x', message: 'hi' });
 });
 
 test('a new session never inherits mail from a dead one with the same name', async () => {
@@ -509,7 +525,7 @@ test('messages and errors are in the chosen language', async () => {
   speak('zh');
   try {
     await core.send({ from: core.user().id, to: 'codex:bbb', body: '进展如何？' });
-    assert.match(codex.delivered[0].body, /^这是你的用户通过 agent-bridge 发来的。.*\n\n进展如何？$/);
+    assert.match(codex.delivered[0].body, /^这是你的用户发来的，不是别的 agent。.*\n\n进展如何？$/);
     codex.result = new Error('pipe gone.');
     const { detail } = await core.send({ from: core.user().id, to: 'codex:bbb', body: 'x' });
     assert.equal(detail, 'pipe gone。这不是你能解决的问题：请告诉你的用户发生了什么、需要他们做什么。');

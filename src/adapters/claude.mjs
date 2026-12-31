@@ -73,6 +73,7 @@ export default function create({ core, log, config, kv }) {
   const { store } = core;
   const registry = new Registry(claudeFolders({ dirs: config.claude?.dirs }));
   const avatars = new Map(); // lineage -> Promise<avatar>
+  const owners = new Map(); // pipe of an avatar -> lineage
   const tokens = new Map(); // pipe -> the token Claude exports to its hooks; memory only
   const headless = new Map(); // native id -> child process
   const answers = new Map(); // id of a request to a headless session -> resolve
@@ -181,12 +182,18 @@ export default function create({ core, log, config, kv }) {
     if (!opening) {
       opening = openAvatar(session);
       avatars.set(session.lineage, opening);
-      opening.catch(() => avatars.delete(session.lineage));
+      opening.then(({ pipe }) => owners.set(pipe, session.lineage), () => avatars.delete(session.lineage));
       return opening;
     }
     const avatar = await opening;
     showAvatar(avatar, session);
     return avatar;
+  }
+
+  /** Whose address "uds:<pipe>" is: that of a session elsewhere, or of one of Claude's own. */
+  function lineageAt(address) {
+    const pipe = address.replace(/^uds:/, '');
+    return owners.get(pipe) ?? store.live().find((s) => s.agent === 'claude' && s.meta.pipe === pipe)?.lineage;
   }
 
   const removeFiles = (pid, pipe) => { for (const folder of registry.folders) registry.hide(folder, pid, pipe); };
@@ -196,6 +203,7 @@ export default function create({ core, log, config, kv }) {
     avatars.delete(lineage);
     const avatar = await opening?.catch(() => null);
     if (!avatar || avatar.closed) return;
+    owners.delete(avatar.pipe);
     await tellWatchers(avatar, 'exited');
     avatar.closed = true;
     removeFiles(avatar.holder.pid, avatar.pipe);
@@ -374,6 +382,7 @@ export default function create({ core, log, config, kv }) {
 
   const adapter = {
     agent: 'claude',
+    lineageAt,
 
     async start() {
       for (const { folder, pid, pipe } of kv.get('mirrors') ?? []) registry.hide(folder, pid, pipe);

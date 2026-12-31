@@ -384,6 +384,8 @@ export default function create({ core, log, config, kv }) {
       return session.id;
     },
 
+    lineageAt: (id) => avatars.get(id)?.lineage,
+
     addressOf(session, caller) {
       const project = store.session(caller).meta.project;
       return isLocal(session, project) ? session.nativeId : avatarAt(session.lineage, project);
