@@ -684,8 +684,7 @@ export default function create({ core, log, config, kv }) {
   /** Claude tells its hooks how a turn ends, but not that somebody interrupted it. */
   function stopped(id) {
     const since = core.workingSince.get(id);
-    const at = Date.now();
-    setTimeout(() => { if (!(ends.get(id) > at - HOOK_DELAY)) core.excuse(id, say('stopped unanswered'), since); }, HOOK_DELAY).unref();
+    setTimeout(() => { if (!(ends.get(id) > since)) core.excuse(id, say('stopped unanswered'), since); }, HOOK_DELAY).unref();
   }
 
   const finished = (id, text) => { core.turnEnded(id, { text }).catch((error) => log('error', `${id}: end of turn`, error)); };

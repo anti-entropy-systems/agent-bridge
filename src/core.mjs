@@ -124,6 +124,7 @@ export class Core {
 
     const session = this.store.session(id);
     if (session.kind === 'session') {
+      if (known && known.status !== 'live') this.log('info', `${id} is back`);
       if (!known || known.status !== 'live' || known.name !== session.name) this.scheduleSync();
     }
     return session;
@@ -147,7 +148,7 @@ export class Core {
     if (!session || session.status !== 'live') return;
     this.excuse(id, say('ended unanswered'));
     this.store.updateSession(id, { status: 'ended', activity: 'unknown', endedAt: this.now(), endReason: reason });
-    if (session.kind === 'session') this.scheduleSync();
+    if (session.kind === 'session') { this.log('info', `${id} ended: ${reason}`); this.scheduleSync(); }
   }
 
   /** For a session that stops in the middle of its work: whoever wrote to it since it began that, and was read, would wait forever. */

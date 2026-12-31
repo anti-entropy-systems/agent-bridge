@@ -106,7 +106,7 @@ const parts = {
       row('B 正忙', `${w.label}：两件事的回答不混`, done?.includes(`LONG-${w.kind}`) && !done.includes('MID-') && mid && !mid.body.includes('LONG-'), `user got: ${done}; other got: ${mid?.body ?? 'nothing'}`);
 
       // While it is writing its answer to the user. What it says to them must not get lost, nor the other's answer take its place.
-      const story = await tell(w.id, `Without any tool: tell me a story of twelve sentences about a lighthouse, and then, as its last line, TALE-${w.kind}-${RUN}. That story is your answer to me.`);
+      const story = await tell(w.id, `Tell me a story of twelve sentences about a lighthouse, and then, as its last line, TALE-${w.kind}-${RUN}. Write it as your answer to me, not into a message sent with a tool. Whatever others ask of you meanwhile, do as well.`);
       await until(() => readings(w.id, `TALE-${w.kind}-${RUN}`).length, 25_000);
       await sleep(1200);
       const other = await from(hx.id, w.id, `Send the sender of this message a message with exactly: CUT-${w.kind}-${RUN}`);

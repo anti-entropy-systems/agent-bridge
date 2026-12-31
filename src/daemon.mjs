@@ -26,7 +26,9 @@ async function readBody(req) {
 const reply = (res, status, body) => {
   // A connection kept for the next call would be a dead one after a restart, and that call would fail.
   res.writeHead(status, { 'content-type': 'application/json', connection: 'close' });
-  res.end(JSON.stringify(body));
+  // Closed before the request is read to its end, a connection is reset, and the answer lost.
+  const end = () => res.end(JSON.stringify(body));
+  if (res.req.complete) end(); else res.req.on('end', end).resume();
 };
 
 export function createHttp({ core, token, log, version, embedOrigins, onStop }) {
@@ -81,8 +83,8 @@ export function createHttp({ core, token, log, version, embedOrigins, onStop }) 
         return reply(res, 200, { ok: true, version, pid: process.pid, agents });
       }
       if (route === 'POST /stop') {
-        reply(res, 200, { ok: true });
-        return onStop?.();
+        req.socket.once('close', () => onStop?.()); // once the answer is out
+        return reply(res, 200, { ok: true });
       }
       if (route === 'POST /hook') {
         const { agent, ...hook } = await readBody(req);

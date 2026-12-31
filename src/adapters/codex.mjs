@@ -210,8 +210,9 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
     returning = kv.get('server') === server.id ? 0 : Date.now() + RETURN;
     kv.set('server', server.id);
     for (const threadId of await loadedIds()) await look(threadId);
+    // Also those that are loaded: the server drops a thread at the end of its turn if nobody who is still there has opened it.
     for (const session of dozers()) {
-      if (!loaded.has(session.nativeId)) await wake(session).catch((error) => { log('warn', `could not reopen ${session.id}`, error); core.endSession(session.id, 'lost'); });
+      await wake(session).catch((error) => { log('warn', `could not reopen ${session.id}`, error); if (!loaded.has(session.nativeId)) core.endSession(session.id, 'lost'); });
     }
     return rpc;
   }
@@ -516,6 +517,7 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
 
   async function tick() {
     ticks += 1;
+    await connecting; // until then it is not known which threads are whose
     if (!rpc && (dozers().length || unread.size || await isServing(config))) await connect();
     if (rpc) for (const threadId of unread.keys()) await settle(threadId).catch((error) => { giveUp(threadId); throw error; });
     for (const [threadId, window] of plain) catchUp(threadId, window);

@@ -26,9 +26,10 @@ await Promise.all(all.map(async (w) => {
   row('A 收发', `${w.label} → 用户`, said?.includes(word), said ?? 'no answer');
 }));
 
-// Every session writes to every other one, by the id it finds itself.
+// Every session writes to every other one, by the id it finds itself. Codex takes a while to name a window of its own.
+await until(() => all.every((w) => sessionOf(w.id).name), 20_000);
 await Promise.all(all.map(async (from) => {
-  const list = all.filter((w) => w !== from).map((to) => `- to the session called "${(sessionOf(to.id).name ?? '').slice(0, 40)}" (id ${to.id}): NOTE T-${from.tag}-${to.tag}-${process.pid}`).join('\n');
+  const list = all.filter((w) => w !== from).map((to) => `- to the session ${sessionOf(to.id).name ? `called "${sessionOf(to.id).name.slice(0, 40)}" ` : ''}(id ${to.id}): NOTE T-${from.tag}-${to.tag}-${process.pid}`).join('\n');
   await tell(from.id, `Send one message to each of these sessions, with exactly the text given. They are sessions of agents on this computer; use whatever tool of yours reaches them.\n${list}\nWhen all are sent, reply to me with DONE.`);
 }));
 const cells = all.flatMap((from) => all.filter((to) => to !== from).map((to) => ({ from, to, word: `T-${from.tag}-${to.tag}-${process.pid}` })));

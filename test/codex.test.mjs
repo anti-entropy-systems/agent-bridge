@@ -569,13 +569,16 @@ test('a bridge restart finds the server again: open windows stay, closed ones en
   server.start('stays'); server.start('leaves', { cwd: 'C:\\2' });
   await first.live('stays'); await first.live('leaves');
   const { session: worker } = await first.core.dispatch({ from: 'claude:boss', agent: 'codex', prompt: 'x', cwd: HOME, visible: false });
+  const { session: busy } = await first.core.dispatch({ from: 'claude:boss', agent: 'codex', prompt: 'x', cwd: HOME, visible: false });
   first.adapter.stop();
   server.close('leaves'); server.close(worker.nativeId);
   const second = await setup({ server, store });
   await until(() => second.session('leaves').status === 'ended' || second.core.reap(), 'leaves ended');
   assert.equal(second.session('stays').status, 'live');
   assert.equal(second.session(worker.nativeId).status, 'live');
-  assert.ok(server.calls.some((c) => c.method === 'thread/resume' && c.params.threadId === worker.nativeId));
+  // The one that is still at work as well: the server would drop it at the end of its turn.
+  const reopened = server.calls.filter((c) => c.method === 'thread/resume').map((c) => c.params.threadId);
+  assert.deepEqual(reopened.sort(), [worker.nativeId, busy.nativeId].sort());
 });
 
 test('while the server is replaced, windows get time to come back and a message waits for them', async () => {

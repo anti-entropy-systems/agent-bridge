@@ -215,6 +215,7 @@ test('who waits for a session that is interrupted hears of it, unlike after a tu
     const message = await core.send({ from: session.id, to: id, body });
     appendFileSync(claude.transcript, `${JSON.stringify({ type: 'user', origin: { kind: 'peer', msg_id: message.id } })}\n`);
     await until('reading', () => store.message(message.id).state === 'confirmed');
+    return message;
   };
   await work('for your information');
   await claude.hook(adapter, 'Stop', { last_assistant_message: 'done' });
@@ -227,6 +228,12 @@ test('who waits for a session that is interrupted hears of it, unlike after a tu
   await core.reap();
   await until('the word', () => store.lastTo(session.id), 9000);
   assert.match(store.lastTo(session.id).body, /interrupted before it answered/);
+  // That the turn before ended just now says nothing about this one.
+  await claude.hook(adapter, 'Stop', { last_assistant_message: 'done' });
+  const { id: again } = await work('and now?');
+  claude.write({ status: 'idle' });
+  await core.reap();
+  await until('the word on the second', () => store.lastTo(session.id).replyTo === again, 9000);
   await stop();
 });
 
