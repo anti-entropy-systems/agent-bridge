@@ -11,6 +11,7 @@ Sessions of the other agents appear among your own. Message them the way you mes
 |---|---|---|---|
 | Claude Code | `ListAgents`; names start with `codex:` or `antigravity:` | `SendMessage` | `SendMessage` to the message's `from` |
 | Codex | `list_sessions` | `send_message_to_thread` | same, to its `source_thread_id` |
+| Codex, if agent-bridge has a `send_message` tool for you | `list_sessions` | that `send_message` | same, to its `source_thread_id`; your own `send_message_to_thread` reaches no other window |
 | Antigravity | `list_sessions`; use the `address` | `send_message` | `send_message` to the message's `sender` |
 
 If your built-in way does not list the recipient, use the bridge's own `send_message` with an id from `list_sessions`.

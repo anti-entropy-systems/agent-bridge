@@ -1,4 +1,4 @@
-// stdio MCP server: node mcp.mjs <agent>
+// stdio MCP server: node mcp.mjs <agent>[-window]
 // It only forwards to the daemon, so a daemon restart never breaks the agent's MCP connection.
 import { createInterface } from 'node:readline';
 import { call } from '../src/client.mjs';
@@ -7,12 +7,13 @@ import { explain, NeedsUser } from '../src/core.mjs';
 import { createMcp } from '../src/mcp.mjs';
 import { languageOf, say, speak } from '../src/text.mjs';
 
-const agent = process.argv[2];
+const kind = process.argv[2];
+const agent = kind?.split('-')[0];
 const ENV = ['CLAUDE_CODE_MESSAGING_SOCKET'];
 const env = Object.fromEntries(ENV.filter((k) => process.env[k]).map((k) => [k, process.env[k]]));
 
 const answer = createMcp({
-  agent,
+  agent: kind,
   async run(name, args, meta) {
     try { return (await call('POST', '/tool', { agent, name, args, env, meta }, { timeout: 120_000 })).text; }
     catch (error) {

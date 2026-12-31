@@ -214,7 +214,7 @@ export class Core {
 
   sync() {
     this.syncing = (this.syncing ?? Promise.resolve()).then(async () => {
-      const live = this.store.live().filter((s) => !s.meta.unreachable);
+      const live = this.store.live();
       await Promise.all([...this.adapters.values()].map(async (adapter) => {
         try { await adapter.syncAvatars?.(live.filter((s) => s.agent !== adapter.agent)); }
         catch (error) { this.log('error', `${adapter.agent}: avatar sync failed`, error); }
@@ -240,11 +240,11 @@ export class Core {
     return this.post(sender, recipient, body, { replyTo, clientId });
   }
 
-  /** Send to every live session that can be reached. Resolves with one message for each; some may have failed. */
+  /** Send to every live session. Resolves with one message for each; some may have failed. */
   async broadcast({ from, body, clientId }) {
     const sender = this.sender(from, body);
     if (this.sentAs(sender, clientId).length) return this.settled(sender, clientId);
-    const others = this.store.live().filter((s) => s.lineage !== sender.lineage && s.agent !== HUMAN && !s.meta.unreachable);
+    const others = this.store.live().filter((s) => s.lineage !== sender.lineage && s.agent !== HUMAN);
     if (!others.length) throw new BridgeError(say('nobody else'));
     const batch = randomUUID();
     return Promise.all(others.map((recipient) => this.post(sender, recipient, body, { batch, clientId })));
@@ -400,16 +400,16 @@ export class Core {
     return { session: this.store.session(child.id), message };
   }
 
-  /** A turn finished. A dispatched session that did not answer its dispatcher has its final text sent back. */
-  async turnEnded(id, { text } = {}) {
+  /** A turn finished. Its final text goes to whoever waits for an answer and got none: `to`, or else the session that dispatched this one. */
+  async turnEnded(id, { text, to = [this.store.parentOf(id, 'dispatched')].filter(Boolean) } = {}) {
     this.setActivity(id, 'idle');
-    const parent = this.store.parentOf(id, 'dispatched');
-    if (!parent) return;
-    const boss = this.current(this.store.session(parent));
-    // What it has not read yet gets its own turn, and these words are no answer to it.
-    const { asked, unread } = this.open(boss.id, id);
-    if (boss.status !== 'live' || (!asked && (unread || this.store.hasReplied(id, boss.id)))) return;
-    await this.send({ from: id, to: boss.id, body: text?.trim() || say('silent end'), replyTo: asked?.id });
+    for (const asker of to) {
+      const boss = this.current(this.store.session(asker));
+      // What it has not read yet gets its own turn, and these words are no answer to it.
+      const { asked, unread } = this.open(boss.id, id);
+      if (boss.status !== 'live' || (!asked && (unread || this.store.hasReplied(id, boss.id)))) continue;
+      await this.send({ from: id, to: boss.id, body: text?.trim() || say('silent end'), replyTo: asked?.id });
+    }
   }
 
   // --- control ------------------------------------------------------------

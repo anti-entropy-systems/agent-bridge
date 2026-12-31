@@ -144,7 +144,6 @@ svg{display:block}
 .rt.rt-claude{color:var(--rt-claude);background:color-mix(in srgb,var(--rt-claude) 12%,transparent)}
 .rt.rt-codex{color:var(--rt-codex);background:color-mix(in srgb,var(--rt-codex) 12%,transparent)}
 .rt.rt-human{color:var(--rt-human);background:color-mix(in srgb,var(--rt-human) 12%,transparent)}
-.tag-n{flex:0 0 auto;font-size:11px;line-height:18px;padding:0 6px;border-radius:4px;color:var(--text-2);background:var(--hover);white-space:nowrap}
 .unread{flex:0 0 auto;min-width:18px;height:18px;padding:0 5px;border-radius:9px;font-size:11px;font-weight:500;line-height:18px;text-align:center;background:var(--hover);color:var(--text-2)}
 .empty-note{padding:18px 12px;font-size:12.5px;line-height:1.6;color:var(--text-3)}
 .empty-note b{display:block;font-weight:500;color:var(--text-2)}
@@ -721,8 +720,6 @@ svg{display:block}
    'time.hour': '{n} h ago',
    'time.day': '{n} d ago',
    'name.you': 'You',
-   'unreachable.tag': 'Unreachable',
-   'unreachable.title': 'This Codex window was opened without the bridge, so nothing can write to it. Close it and reopen it with agent-bridge to change that.',
    'rel.dispatched': 'Dispatched',
    'rel.subagent': 'Subagent',
    'rel.forked': 'Fork',
@@ -907,8 +904,6 @@ svg{display:block}
    'time.hour': '{n} 小时前',
    'time.day': '{n} 天前',
    'name.you': '你',
-   'unreachable.tag': '不可达',
-   'unreachable.title': '这个 Codex 窗口打开时没有经过 bridge，所以没法给它发消息。关掉后用 agent-bridge 重新打开即可',
    'rel.dispatched': '派出',
    'rel.subagent': '子代理',
    'rel.forked': '分叉',
@@ -1181,7 +1176,6 @@ svg{display:block}
    h('span', { class: 'row-1' }, [
     h('span', { class: 'dot ' + status }),
     h('span', { class: 'row-name', text: name }),
-    s.reachable ? null : h('span', { class: 'tag-n', title: t('unreachable.title'), text: t('unreachable.tag') }),
     h('span', { class: 'rt rt-' + s.agent, text: AGENTS[s.agent] }),
     waiting ? h('span', { class: 'unread', title: t('unread.title', { n: waiting }), text: String(waiting) }) : null
    ]),
@@ -1228,7 +1222,7 @@ svg{display:block}
   return h('button', { type: 'button', class: 'grp-head', 'data-grp': key, 'aria-expanded': String(open) }, [chevron(), label + ' · ' + count]);
  }
  function renderSendTargets() {
-  var now = Date.now(), live = openSessions().filter(function (s) { return s.reachable; }).sort(byActivity);
+  var now = Date.now(), live = openSessions().sort(byActivity);
   var option = function (s) {
    var text = short(displayName(s.id), 48) + ' · ' + AGENTS[s.agent] + (s.cwd ? ' · ' + shortPath(s.cwd) : '');
    return { id: s.id, text: text };
@@ -1448,10 +1442,8 @@ svg{display:block}
    [t('kv.messages'), counts]
   ];
   if (!s.live && s.end_reason) rows.splice(1, 0, [t('kv.reason'), lookup('end.', s.end_reason)]);
-  var action = null;
-  if (s.live && s.kind === 'session') action = s.reachable
-   ? h('div', { class: 'dr-actions' }, [h('button', { type: 'button', class: 'btn-ink', 'data-action': 'dm', 'data-id': id, text: t('action.message') })])
-   : h('p', { class: 'dr-empty', text: t('unreachable.title') });
+  var action = s.live && s.kind === 'session'
+   ? h('div', { class: 'dr-actions' }, [h('button', { type: 'button', class: 'btn-ink', 'data-action': 'dm', 'data-id': id, text: t('action.message') })]) : null;
   return [h('dl', { class: 'kv' }, kvRows(rows)), action].concat(parts).filter(Boolean);
  }
  function messageDrawer(id) {
@@ -1500,7 +1492,7 @@ svg{display:block}
   if (!m) return;
   // Answer who wrote it; to what you wrote yourself, add something for who got it.
   var ends = [m.from, m.to].filter(function (x) { return x !== '*' && !isHuman(x); }).map(currentOf);
-  var target = ends.filter(function (s) { return s.live && s.reachable; })[0];
+  var target = ends.filter(function (s) { return s.live; })[0];
   if (!target && ends.length) { flashNotice('notice.closedReply'); return; }
   if (target) els.to.value = target.id;
   state.reply = { id: m.deliveries[0].id, from: m.from, target: target ? target.id : null };

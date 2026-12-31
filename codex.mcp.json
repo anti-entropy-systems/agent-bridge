@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "agent-bridge": {
+      "command": "node",
+      "args": ["./bin/mcp.mjs", "codex-window"],
+      "cwd": ".",
+      "env_vars": ["AGENT_BRIDGE_HOME", "AGENT_BRIDGE_PORT"],
+      "tool_timeout_sec": 130,
+      "default_tools_approval_mode": "approve"
+    }
+  }
+}

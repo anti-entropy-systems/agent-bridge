@@ -27,7 +27,7 @@ agent-bridge install
 | Agent | What it does |
 |---|---|
 | Claude Code | Adds this repository as a plugin marketplace and installs the plugin from it |
-| Codex | The same, and puts a `codex` launcher in `~/.local/bin`, so that the windows you open can be reached |
+| Codex | The same, and puts a `codex` launcher in `~/.local/bin`, so that messages join a running turn, and the bridge can interrupt and close the windows you open |
 | Antigravity | Copies the plugin into `~/.gemini/config/plugins` |
 
 `~/.local/bin` has to be on `PATH` before the folder that `codex` is in; if it is not, `agent-bridge install` says what to add. Reopen Codex windows that were already open. To update, run the same two commands again.
@@ -98,7 +98,7 @@ prints the answer alone, or exits with 2 if none came in time. What follows `--`
 
 ## Limits
 
-- **Codex**: a window opened without the launcher is listed but cannot be messaged. `--add-dir` and `--worktree` open such a plain window. MCP tools in Codex see the environment of the shared Codex server, not of your terminal.
+- **Codex**: a window opened without the launcher (also by an editor, or with `--add-dir` or `--worktree`) gets its messages through Codex's own queue: when its current turn is over, within about ten seconds, marked as from another session but in the place of a prompt. It is listed once something has been said in it. The bridge cannot interrupt or close it, or change its model. MCP tools in Codex see the environment of the shared Codex server, not of your terminal.
 - **Claude Code**: `--safe-mode` windows send and receive, but have no `dispatch` and other tools. Only the window itself can interrupt a session you opened or change its model.
 - **Claude Code** tells the model that every message from outside comes "from another session", including yours from the dashboard. It acts on them, but does not take them as your approval of something that waits for it.
 - **Antigravity**: the App has to be running. Each session that writes to it keeps an archived conversation in the project concerned, as its address; it is deleted 7 days after that session ends. With the App, the bridge has been tested on Windows only.

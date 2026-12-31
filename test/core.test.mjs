@@ -169,7 +169,6 @@ test('only a definite answer ends a session', async () => {
 test('each agent gets avatars for exactly the live foreign sessions', async () => {
   const { core, add, claude, codex } = setup();
   add('claude', 'aaa'); add('codex', 'bbb'); add('codex', 'sub', { kind: 'subagent' });
-  add('codex', 'plain', { meta: { unreachable: true } });
   await core.sync();
   assert.deepEqual([claude.avatars, codex.avatars], [['codex:bbb'], ['claude:aaa']]);
   core.endSession('codex:bbb', 'exit');
@@ -253,6 +252,7 @@ test('list_sessions shows foreign sessions at the address the caller can message
 
 test('each agent sees one way to send, under the name it knows', async () => {
   const names = (agent) => toolsFor(agent).map((t) => t.name).filter((n) => n.startsWith('send'));
+  assert.deepEqual(names('codex-window'), ['send_message'], 'it has a send_message_to_thread of its own');
   assert.deepEqual([names('claude'), names('antigravity'), names('codex')], [['send_message'], ['send_message'], ['send_message_to_thread']]);
   assert.deepEqual(Object.keys(toolsFor('codex')[0]), ['name', 'description', 'inputSchema']);
 
@@ -301,9 +301,9 @@ test('an answer is linked to the message it answers', async () => {
   await assert.rejects(core.send({ from: 'codex:bbb', to: 'claude:aaa', body: 'x', replyTo: 'nope' }), /no message nope/);
 });
 
-test('a message to everyone goes to each live session that can be reached, and one failure stops none', async () => {
+test('a message to everyone goes to each live session, and one failure stops none', async () => {
   const { core, add, claude, codex } = setup();
-  add('claude', 'aaa'); add('claude', 'ccc'); add('codex', 'bbb'); add('codex', 'plain', { meta: { unreachable: true } }); core.user();
+  add('claude', 'aaa'); add('claude', 'ccc'); add('codex', 'bbb'); core.user();
   codex.result = new Error('pipe gone');
   const run = (caller) => tools.find((t) => t.name === 'send_message').run(core, { to: '*', message: 'hi' }, caller);
   const text = await run('claude:aaa');

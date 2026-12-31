@@ -110,7 +110,9 @@ function serverArgs(config) {
     // Codex on a shared server has its own codex_tui tools but no way to send; this adds one under the name its models know.
     // Codex asks nobody before its own codex_tui tools, and in a session without a window nobody could answer.
     // It must not go into the user's config: beside a plain window's own codex_tui it would hide that one's send tool.
+    // Those windows get the tools from the plugin, which would be there twice here.
     '-c', `mcp_servers.codex_tui=${mcp}`,
+    '-c', 'plugins.agent-bridge@agent-bridge.mcp_servers.agent-bridge.enabled=false',
     'app-server', '--listen', `ws://127.0.0.1:${portOf(config)}`,
     '--ws-auth', 'capability-token', '--ws-token-file', serverToken(config).file,
   ];

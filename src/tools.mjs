@@ -89,7 +89,7 @@ export function find(core, { query, agent, cwd, dispatched_by: by, include_ended
   };
 }
 
-/** The tools an agent is shown. One with `agents` exists only for those. */
+/** The tools an agent is shown. One with `agents` exists only for those. `codex-window` is a Codex window on no shared server. */
 export const toolsFor = (agent) => tools.filter((t) => !t.agents || t.agents.includes(agent))
   .map(({ name, description, inputSchema }) => ({ name, description, inputSchema }));
 
@@ -158,7 +158,7 @@ export const tools = [
   },
   {
     name: 'send_message',
-    agents: ['claude', 'antigravity'],
+    agents: ['claude', 'antigravity', 'codex-window'],
     description: 'Send a message to a session of another agent. Prefer your own built-in way of messaging sessions when the recipient '
       + 'appears there; use this when it does not.',
     inputSchema: {

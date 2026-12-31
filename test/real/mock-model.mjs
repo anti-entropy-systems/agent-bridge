@@ -1,13 +1,13 @@
 // A model that does as it is told, for running the real agents without an account. It speaks enough of the Anthropic
 // Messages API for Claude Code and of the OpenAI Responses API for Codex.
 //
-// Orders stand in the newest input that has any: [[call TOOL {json}]] and [[say text]], carried out one per request.
+// Orders stand in the newest input that has any: [[call TOOL {json}]] and [[say text]], carried out one per request. [[hang on]] never gets an answer.
 // $FROM in an order is the address of the session the input came from. An order inside an order writes it as $$FROM.
 import { randomUUID } from 'node:crypto';
 import { appendFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 
-const ORDERS = /\[\[(call|say) /;
+const ORDERS = /\[\[(call|say|hang) /;
 
 function* ordersIn(text) {
   for (let at = 0; ;) {
@@ -15,7 +15,7 @@ function* ordersIn(text) {
     if (!found) return;
     const start = at + found.index + found[0].length;
     let end = text.indexOf(']]', start);
-    if (found[1] === 'say') yield { say: text.slice(start, end) };
+    if (found[1] !== 'call') yield { [found[1]]: text.slice(start, end) };
     else {
       const space = text.indexOf(' ', start);
       // The JSON may hold further orders, so it ends at the first ]] that leaves it whole.
@@ -102,6 +102,7 @@ export async function startMock({ port = 0, record } = {}) {
     const answer = path.endsWith('/messages') ? forClaude(body) : path.endsWith('/responses') && req.method === 'POST' ? forCodex(body) : null;
     if (record) appendFileSync(record, `${JSON.stringify({ at: Date.now(), method: req.method, path, body, step: answer?.step })}\n`);
     if (!answer) { res.writeHead(path.endsWith('/count_tokens') || req.method !== 'GET' ? 200 : 404, { 'content-type': 'application/json' }); return res.end('{"input_tokens":1}'); }
+    if (answer.step.hang) return undefined;
     if (!body.stream) { res.writeHead(200, { 'content-type': 'application/json' }); return res.end(JSON.stringify(answer.whole)); }
     res.writeHead(200, { 'content-type': 'text/event-stream' });
     for (const event of answer.events) res.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);

@@ -1,6 +1,7 @@
 // Codex sessions reach each other through the app-server they share: `turn/start` with a `toolOutput` puts a message in a
 // thread's context as another session's, wakes an idle thread and joins a busy one. Windows opened by bin/codex.mjs share the
-// server that codex-server.mjs keeps; a plain `codex` window runs alone, and Codex lets nobody else write to its thread.
+// server that codex-server.mjs keeps. A plain `codex` window, or one of an editor, runs alone and lets nobody else write to its
+// thread, but it takes what is in Codex's own queue (`codex queue`) as soon as it is idle.
 // Observed on codex-cli 0.180.0.
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -10,6 +11,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { cleanEnv } from '../client.mjs';
 import { BridgeError, HUMAN, NeedsUser } from '../core.mjs';
+import { follow } from './codex-record.mjs';
 import { CODEX_HOME, Rpc, ensureServer, findCodex, isServing, portOf } from './codex-server.mjs';
 import { windowArgs } from './codex-window.mjs';
 import { endProgram } from '../end-program.mjs';
@@ -31,7 +33,6 @@ const PATIENCE = 20_000;
 const EMPTY = 10 * 60_000;
 /** A session without a window is unloaded after this long idle. A message loads it again. */
 const DOZE = 30 * 60_000;
-const PLAIN = 'unreachable: not opened through the bridge';
 const MODES = ['read-only', 'workspace-write', 'danger-full-access'];
 const RESERVED = /^(--(cd|model|sandbox|ask-for-approval|full-auto|yolo|dangerously-bypass-approvals-and-sandbox)|-[Cmsa])(=|$)|^((-c|--config)=?)?(sandbox_mode|approval_policy|default_permissions|permissions|model_reasoning_effort)\b/;
 const AGENT_NAMES = { claude: 'Claude Code', codex: 'Codex', antigravity: 'Antigravity' };
@@ -98,8 +99,11 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
   const loaded = new Map();
   /** When threads left the server: thread id -> time. */
   const left = new Map();
-  /** Threads that plain windows hold. */
-  let plain = new Set();
+  /** Threads that plain windows hold: thread id -> { path, news, activity, askers }. */
+  const plain = new Map();
+  /** What is in the queue of a plain window: client id, which is that of the message -> { threadId, item, notice }. */
+  const queued = new Map(kv.entries('queued:').map(([slot, entry]) => [slot.slice('queued:'.length), entry]));
+  let searching = null;
   let unlisted = 0;
   let searched = false;
   const asked = new Set();
@@ -275,12 +279,13 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
     core.upsertSession({
       agent: 'codex', nativeId: thread.id, alias: window?.alias, kind: thread.parentThreadId ? 'subagent' : known?.kind, continues, parent,
       name: seen.name ?? thread.agentNickname ?? undefined, cwd: thread.cwd, activity: seen.activity,
-      meta: { ...(known?.meta.unreachable && { unreachable: false }), ...(window && { window: window.pid, headless: false }) },
+      meta: { ...(known?.meta.plain && { plain: false }), ...(window && { window: window.pid, headless: false }) },
     });
   }
 
-  /** Plain windows. Codex tells nobody whether they are busy, so they are listed as unreachable and nothing more. */
-  async function findPlain() {
+  const findPlain = () => { searching ??= searchPlain().finally(() => { searching = null; }); return searching; };
+
+  async function searchPlain() {
     const locked = await heldNow();
     for (const [threadId, at] of left) if (Date.now() - at > LETTING_GO) left.delete(threadId);
     const held = locked.filter((threadId) => !loaded.has(threadId) && !left.has(threadId));
@@ -297,20 +302,75 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
       catch { nameless += 1; continue; } // nothing said in it yet, so nothing about it is on disk
       if (thread.status.type !== 'notLoaded' || isHidden(thread) || thread.parentThreadId) continue;
       found.add(threadId);
-      core.upsertSession({ agent: 'codex', nativeId: threadId, name: thread.name ?? undefined, cwd: thread.cwd, activity: PLAIN, meta: { unreachable: true } });
+      const window = { path: thread.path, news: follow(thread.path), activity: 'idle', askers: new Set() };
+      plain.set(threadId, window);
+      core.upsertSession({ agent: 'codex', nativeId: threadId, name: thread.name ?? undefined, cwd: thread.cwd, meta: { plain: true, headless: false } });
+      catchUp(threadId, window);
     }
-    const gone = [...plain].filter((threadId) => !found.has(threadId) && !loaded.has(threadId));
-    plain = found;
     unlisted = nameless;
     searched = true;
-    for (const threadId of gone) core.endSession(idOf(threadId), 'closed');
+    for (const [threadId, window] of plain) {
+      if (found.has(threadId)) continue;
+      catchUp(threadId, window);
+      plain.delete(threadId);
+      kv.delete(`tools:${threadId}`);
+      if (!loaded.has(threadId)) core.endSession(idOf(threadId), 'closed');
+    }
+    // Whoever opens the thread again some day must not find old mail in it.
+    for (const [id, entry] of queued) if (!plain.has(entry.threadId)) await withdraw(id, entry);
+  }
+
+  /** Read what a plain window has done since the last look. */
+  function catchUp(threadId, window) {
+    let events = [];
+    try { events = window.news(); }
+    catch (error) { fault = say('codex no record', { version: rpc?.version, reason: error.message }); }
+    for (const { type, id, text, stopped } of events) {
+      if (type === 'read') {
+        const entry = queued.get(id);
+        if (!entry) continue;
+        forget(id);
+        if (entry.notice) continue;
+        core.messageStatus(id, 'confirmed');
+        const { from, replyTo } = store.message(id);
+        // Its last words are its answer: it may have no tool to send one. If it has, not every answer needs another.
+        if (!replyTo || !kv.get(`tools:${threadId}`)) window.askers.add(from);
+        continue;
+      }
+      window.activity = type === 'started' ? 'busy' : 'idle';
+      if (type !== 'ended' || !window.askers.size) continue;
+      const to = [...window.askers];
+      window.askers.clear();
+      core.turnEnded(idOf(threadId), { to, text: stopped ? say('silent end as', { agent: 'Codex', status: stopped }) : text })
+        .catch((error) => log('warn', `turn of ${threadId}`, error));
+    }
+    if (window.shown !== window.activity) core.setActivity(idOf(threadId), window.activity);
+    window.shown = window.activity;
+  }
+
+  async function enqueue(threadId, text, { id = randomUUID(), notice = false } = {}) {
+    await connect();
+    const { queuedSubmission } = await handOver('thread/queue/add', { threadId, clientUserMessageId: id, input: [{ type: 'text', text, text_elements: [] }] });
+    const entry = { threadId, item: queuedSubmission.id, notice };
+    queued.set(id, entry);
+    kv.set(`queued:${id}`, entry);
+  }
+
+  const forget = (id) => { queued.delete(id); kv.delete(`queued:${id}`); };
+
+  async function withdraw(id, { threadId, item, notice }) {
+    await connect();
+    await rpc.call('thread/queue/delete', { threadId, queuedSubmissionId: item });
+    forget(id);
+    if (!notice) core.messageStatus(id, 'failed', new BridgeError(say('not read', { reason: say('it ended') })));
   }
 
   async function tick() {
     ticks += 1;
     if (!rpc && (dozers().length || await isServing(config))) await connect();
     if (rpc) for (const threadId of unread.keys()) await settle(threadId).catch((error) => { unread.delete(threadId); throw error; });
-    if (ticks % 5 === 0) await findPlain();
+    for (const [threadId, window] of plain) catchUp(threadId, window);
+    if (ticks % 5 === 1) await findPlain();
     if (!rpc || ticks % 10) return;
     for (const session of dozers()) {
       const seen = loaded.get(session.nativeId);
@@ -333,10 +393,18 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
 
   const reopen = (session) => `node "${WINDOW}" resume ${session.nativeId}`;
 
-  async function hand(session, source, text) {
-    if (session.meta.unreachable) {
-      throw new NeedsUser(say('codex plain', { id: session.id, command: reopen(session) }));
+  /** Call the server with something for a thread. */
+  async function handOver(method, params) {
+    try { return await rpc.call(method, params); }
+    catch (error) {
+      // -32600: this thread cannot take it now. Anything else means the server no longer speaks what this was written for.
+      if (error.code === -32600) throw new BridgeError(say('refused', { agent: 'Codex', reason: error.message }));
+      fault = say('codex changed', { version: rpc?.version, reason: error.message });
+      throw new NeedsUser(fault);
     }
+  }
+
+  async function hand(session, source, text) {
     await connect();
     if (!loaded.has(session.nativeId)) {
       if (session.meta.headless) await wake(session);
@@ -350,17 +418,10 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
       }
     }
     const output = envelope(source, text);
-    try {
-      await rpc.call('turn/start', {
-        threadId: session.nativeId, input: [],
-        toolOutput: { kind: 'delegation', namespace: 'codex_tui', name: 'send_message_to_thread', output },
-      });
-    } catch (error) {
-      // -32600: this thread cannot take it now. Anything else means the server no longer speaks what this was written for.
-      if (error.code === -32600) throw new BridgeError(say('refused', { agent: 'Codex', reason: error.message }));
-      fault = say('codex changed', { version: rpc?.version, reason: error.message });
-      throw new NeedsUser(fault);
-    }
+    await handOver('turn/start', {
+      threadId: session.nativeId, input: [],
+      toolOutput: { kind: 'delegation', namespace: 'codex_tui', name: 'send_message_to_thread', output },
+    });
     return output;
   }
 
@@ -440,39 +501,52 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
       const threadId = meta.threadId ?? meta['x-codex-turn-metadata']?.thread_id;
       if (!threadId) return null;
       if (!isLive(threadId) && rpc) await look(threadId).catch(() => {});
+      if (!isLive(threadId)) await findPlain().catch(() => {});
+      if (plain.has(threadId)) kv.set(`tools:${threadId}`, true);
       // A subagent speaks for the session it works in: that one is still there when the answer comes.
       let session = store.session(idOf(threadId));
       while (session?.kind === 'subagent') session = store.session(store.parentOf(session.id, 'subagent'));
-      const permissionMode = modeIn(loaded.get(threadId)?.path);
+      const permissionMode = modeIn((loaded.get(threadId) ?? plain.get(threadId))?.path);
       if (session && permissionMode && permissionMode !== session.meta.permissionMode) core.upsertSession({ agent: 'codex', nativeId: session.nativeId, meta: { permissionMode } });
       return session?.id ?? null;
     },
 
     async check(session) {
-      if (session.meta.unreachable) return { alive: plain.has(session.nativeId) || (searched ? false : null), activity: PLAIN };
       const seen = loaded.get(session.nativeId);
+      if (session.meta.plain && !seen) return { alive: plain.has(session.nativeId) || (searched ? false : null), activity: plain.get(session.nativeId)?.activity };
       if (seen) return { alive: true, activity: seen.activity, name: seen.name ?? undefined };
       return { alive: session.meta.headless || Date.now() < returning ? null : false };
     },
 
-    unread: (session) => (unread.get(session.nativeId) ?? []).map(({ id }) => id),
+    unread(session) {
+      const window = plain.get(session.nativeId);
+      if (window) catchUp(session.nativeId, window);
+      return [...(unread.get(session.nativeId) ?? []).map(({ id }) => id), ...[...queued].filter(([, q]) => q.threadId === session.nativeId).map(([id]) => id)];
+    },
 
     async deliver(session, message, sender) {
       const name = sender.name || (sender.cwd ? basename(sender.cwd) : null);
       const from = say(`from ${sender.agent === 'codex' ? 'codex' : 'other'}${name ? ' named' : ''}`, { agent: AGENT_NAMES[sender.agent], name });
-      const output = await hand(session, sender.agent === 'codex' ? sender.nativeId : sender.id,
-        sender.agent === HUMAN ? message.body : say('text of session', { from, text: message.body }));
+      const source = sender.agent === 'codex' ? sender.nativeId : sender.id;
+      const text = sender.agent === HUMAN ? message.body : say('text of session', { from, text: message.body });
+      if (plain.has(session.nativeId)) {
+        await enqueue(session.nativeId, envelope(source, `${text}\n\n${say('codex answer', { to: sender.id })}`), message);
+        return { state: 'sent' };
+      }
+      const output = await hand(session, source, text);
       unread.set(session.nativeId, [...(unread.get(session.nativeId) ?? []), { id: message.id, output, at: Date.now() }]);
       return { state: 'sent' };
     },
 
     async notify(session, { message, recipient }) {
-      await hand(session, recipient.agent === 'codex' ? recipient.nativeId : recipient.id,
-        `[agent-bridge] Your message to ${recipient.id} is ${message.state}: ${message.detail ?? 'no reason given'}\nIt began: ${message.body.slice(0, 200)}`);
+      const source = recipient.agent === 'codex' ? recipient.nativeId : recipient.id;
+      const text = `[agent-bridge] Your message to ${recipient.id} is ${message.state}: ${message.detail ?? 'no reason given'}\nIt began: ${message.body.slice(0, 200)}`;
+      if (plain.has(session.nativeId)) await enqueue(session.nativeId, envelope(source, text), { notice: true });
+      else await hand(session, source, text);
     },
 
     /** What send_message_to_thread takes. */
-    addressOf: (session) => (session.meta.unreachable ? undefined : session.id),
+    addressOf: (session) => session.id,
 
     /** The launcher of a window reports which thread that window has opened. */
     async onHook({ payload: { threadId, pid }, env: { AGENT_BRIDGE_PEER: alias } }) {
@@ -510,7 +584,7 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
     },
 
     async close(session) {
-      if (session.meta.unreachable) throw new NeedsUser(say('codex close plain', { id: session.id }));
+      if (plain.has(session.nativeId)) throw new NeedsUser(say('codex close plain', { id: session.id }));
       if (session.meta.headless) {
         await connect();
         if (loaded.has(session.nativeId)) { await this.interrupt(session); await rpc.call('thread/unsubscribe', { threadId: session.nativeId }); }
@@ -525,7 +599,7 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
     },
 
     async setEngine(session, { model, effort }) {
-      if (session.meta.unreachable) throw new NeedsUser(say('codex model plain', { id: session.id }));
+      if (plain.has(session.nativeId)) throw new NeedsUser(say('codex model plain', { id: session.id }));
       await connect();
       if (!loaded.has(session.nativeId)) {
         if (!session.meta.headless) throw new NeedsUser(say('codex not connected', { id: session.id }));
@@ -542,7 +616,7 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
       if (fault) notes.push(fault);
       if (!rpc && await isServing(config)) notes.push(say('port taken', { port: portOf(config) }));
       if (outdated()) notes.push(say('codex outdated', { old: rpc.version, new: installed }));
-      if (plain.size + unlisted) notes.push(say('codex unreachable', { count: plain.size + unlisted }));
+      if (unlisted) notes.push(say('codex silent', { count: unlisted }));
       return { ok: !fault, version: installed, server: rpc?.version ?? 'not running; starts when needed', degraded: notes.join('; ') || undefined };
     },
   };

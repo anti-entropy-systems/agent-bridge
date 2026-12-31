@@ -76,7 +76,7 @@ Live sessions, and dispatched ones that are still starting.
   "launches": [{ "id": "…", "agent": "codex", "name": "tests", "state": "failed", "detail": "…why…", "dispatched_by": "claude:3e1a…", "…": "…" }] }
 ```
 
-`launches` are starts that led to no session, or not yet (`starting`, `failed`). `task_problem` says why a session that did start never got its task. A window keeps its `lineage` when `/clear` gives it a new id. `reachable: false` is a Codex window opened without the launcher.
+`launches` are starts that led to no session, or not yet (`starting`, `failed`). `task_problem` says why a session that did start never got its task. A window keeps its `lineage` when `/clear` gives it a new id.
 
 ### `GET /api/graph?session=<session>&depth=<1 to 6>`
 

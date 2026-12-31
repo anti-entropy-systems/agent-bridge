@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -38,7 +38,7 @@ async function appServer() {
   const calls = [];
   const sockets = new Set();
   const fake = {
-    threads, calls, version: '0.180.0', pid: 1e9, refuse: null,
+    threads, calls, queue: new Map(), version: '0.180.0', pid: 1e9, refuse: null,
     notify(method, params) {
       const frame = textFrame(JSON.stringify({ method, params }));
       for (const socket of sockets) socket.write(frame);
@@ -72,6 +72,13 @@ async function appServer() {
         if (fake.refuse) throw Object.assign(new Error('refused'), { code: fake.refuse });
         if (!fake.swallow) thread.items.push({ type: 'functionCallOutput', ...params.toolOutput });
         return { turn: { id: 't' } };
+      case 'thread/queue/add': {
+        if (fake.refuse) throw Object.assign(new Error('refused'), { code: fake.refuse });
+        const queuedSubmission = { id: `q${fake.queue.size}`, ...params };
+        fake.queue.set(queuedSubmission.id, queuedSubmission);
+        return { queuedSubmission };
+      }
+      case 'thread/queue/delete': return { deleted: fake.queue.delete(params.queuedSubmissionId) };
       case 'config/read': return { config: { projects: fake.projects ?? {} } };
       default: return {};
     }
@@ -131,6 +138,76 @@ async function setup({ server, store = new Store(':memory:'), before, held } = {
   return { server, store, core, adapter, got, notices, session, live, send };
 }
 
+/** The file a Codex window keeps about its thread. */
+function record(name) {
+  const path = join(HOME, `${name}-${Math.random()}.jsonl`);
+  const write = (payload) => appendFileSync(path, `${JSON.stringify({ timestamp: 't', type: 'event_msg', payload })}\n`);
+  write({ type: 'task_started' });
+  return {
+    path, write,
+    read: ({ clientUserMessageId: id }) => { write({ type: 'task_started' }); write({ type: 'item_completed', item: { type: 'UserMessage', client_id: id } }); },
+    end: (text) => write({ type: 'task_complete', last_agent_message: text }),
+  };
+}
+
+test('a window opened without the launcher gets messages from the queue, and its last words are the answer', async () => {
+  let held = ['p'];
+  const { server, core, adapter, live, session, send, got } = await setup({ held: async () => held });
+  const file = record('p');
+  server.open('p', { cwd: 'C:\\p', status: { type: 'notLoaded' }, path: file.path });
+  assert.equal((await live('p')).activity, 'busy');
+  file.end('said to its user');
+  await until(() => session('p').activity === 'idle', 'idle');
+  assert.deepEqual(got, [], 'what it says to its user is nobody else\'s');
+
+  const { id, state } = await send('p', 'how far?');
+  assert.equal(state, 'sent');
+  const [item] = server.queue.values();
+  assert.equal(item.clientUserMessageId, id);
+  assert.match(item.input[0].text, /^<codex_delegation>\n  <source_thread_id>claude:boss<.*From a Claude Code session \(lead\), not from your user.*how far\?.*use send_message of agent-bridge with to="claude:boss"/s);
+  assert.deepEqual(adapter.unread(session('p')), [id]);
+  server.queue.clear();
+  file.read(item);
+  await until(() => core.store.message(id).state === 'confirmed' && session('p').activity === 'busy', 'read');
+  file.end('half way');
+  await until(() => got.length, 'the answer');
+  assert.deepEqual(got, [{ from: 'codex:p', body: 'half way' }]);
+  assert.equal(core.store.answerTo(id).replyTo, id);
+
+  // With tools of its own it decides itself whether an answer needs another.
+  assert.equal(await adapter.identify({ meta: { threadId: 'p' } }), 'codex:p');
+  await core.send({ from: 'claude:boss', to: 'codex:p', body: 'thanks', replyTo: core.store.answerTo(id).id });
+  file.read([...server.queue.values()][0]);
+  server.queue.clear();
+  file.end('you are welcome');
+  await until(() => session('p').activity === 'idle' && !adapter.unread(session('p')).length, 'the end of that turn');
+  await sleep(50);
+  assert.equal(got.length, 1);
+
+  await assert.rejects(core.close('codex:p', { by: core.user().id }), /has to be closed by hand/);
+  const late = await send('p', 'too late');
+  held = [];
+  await until(() => session('p').status === 'ended', 'closed', 8000);
+  await until(() => core.store.message(late.id).state === 'failed', 'taken back');
+  assert.equal(server.queue.size, 0);
+  assert.equal(got.length, 1);
+});
+
+test('after a restart the bridge still knows what waits in the queue of a window', async () => {
+  const file = record('q');
+  file.end('old words');
+  const open = (server) => server.open('q', { cwd: 'C:\\q', status: { type: 'notLoaded' }, path: file.path });
+  const first = await setup({ held: async () => ['q'], before: open });
+  await first.live('q');
+  const { id } = await first.send('q', 'hi');
+  await first.core.stop();
+  file.read({ clientUserMessageId: id });
+  file.end('hello');
+  const { store, got } = await setup({ server: first.server, store: first.store, held: async () => ['q'] });
+  await until(() => got.length, 'the answer');
+  assert.deepEqual([got[0].body, got.length, store.message(id).state], ['hello', 1, 'confirmed']);
+});
+
 test('a window is a session from the moment it opens until it closes', async () => {
   const { server, live, session } = await setup();
   server.start('one');
@@ -148,13 +225,13 @@ test('a thread that closes while the locks are being read is not taken for a win
   const read = Promise.withResolvers();
   const { server, live, session } = await setup({ held: () => { reading.resolve(); return read.promise; } });
   server.start('t');
-  server.open('p', { cwd: 'C:\\p', status: { type: 'notLoaded' } });
+  server.open('p', { cwd: 'C:\\p', status: { type: 'notLoaded' }, path: record('p').path });
   await live('t');
   await reading.promise;
   server.close('t');
   await until(() => session('t').status === 'ended', 'closed');
   read.resolve(['t', 'p']);
-  assert.equal((await live('p')).meta.unreachable, true);
+  assert.equal((await live('p')).meta.plain, true);
   assert.equal(session('t').status, 'ended');
 });
 
@@ -277,8 +354,6 @@ test('what an agent can solve and what only the user can are told apart', async 
   server.close('one');
   await until(() => core.store.session('codex:one').status === 'ended', 'ended');
   assert.match((await send('one', 'x')).detail, /has ended$/);
-  core.upsertSession({ agent: 'codex', nativeId: 'plain', meta: { unreachable: true } });
-  assert.match((await send('plain', 'x')).detail, /reopen it with: node ".*codex\.mjs" resume plain.*tell your user/s);
 });
 
 test('a dispatched session starts in a trusted folder and its last words come back', async () => {
@@ -494,9 +569,9 @@ test('what a session may do is read from its thread when it uses the bridge', as
 });
 
 test('the plugin manifest keeps Codex away from the files that belong to the other agents', () => {
-  // Without these two, Codex loads .mcp.json and hooks/hooks.json from the plugin root, and asks the user to trust the hooks.
+  // Without a word on these two, Codex loads .mcp.json and hooks/hooks.json from the plugin root, and asks the user to trust the hooks.
   const manifest = JSON.parse(readFileSync(new URL('../.codex-plugin/plugin.json', import.meta.url), 'utf8'));
-  assert.deepEqual([manifest.mcpServers, manifest.hooks], [{}, {}]);
+  assert.deepEqual([manifest.mcpServers, manifest.hooks], ['./codex.mcp.json', {}]);
 });
 
 test('text cannot break out of the envelope', () => {

@@ -47,7 +47,7 @@ function launcherFiles(home, path) {
   if (!elsewhere) return [];
   const at = folders.findIndex((dir) => same(dir, own));
   if (at < 0 || at > folders.indexOf(elsewhere.dir)) {
-    throw new Error(`${own} has to be on PATH before ${elsewhere.dir}, so that "codex" opens windows the bridge can reach${
+    throw new Error(`${own} has to be on PATH before ${elsewhere.dir}, so that "codex" opens windows on the shared Codex server${
       WINDOWS ? '' : '. Add this to your shell\'s startup file, open a new terminal and try again: export PATH="$HOME/.local/bin:$PATH"'}`);
   }
   return Object.entries(launchers()).map(([name, text]) => {

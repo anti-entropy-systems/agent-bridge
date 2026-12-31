@@ -10,7 +10,7 @@ const MAX_WAIT = 60;
 
 const viewSession = (s) => ({
   id: s.id, agent: s.agent, kind: s.kind, lineage: s.lineage, name: s.name, cwd: s.cwd, pid: s.pid,
-  live: s.status === 'live', activity: s.activity, reachable: !s.meta.unreachable,
+  live: s.status === 'live', activity: s.activity,
   created_at: s.createdAt, active_at: s.activeAt, ended_at: s.endedAt, end_reason: s.endReason,
 });
 
