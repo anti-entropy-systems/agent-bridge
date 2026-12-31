@@ -113,6 +113,5 @@ test('a Codex window: options, a new engine, and closing it', visible, async () 
   const second = await say(session, 'TWO-x2');
   assert.deepEqual([second.model, second.reasoning?.effort], ['mock-2', 'high']);
   await adapters.codex.close(store.session(session.id));
-  if (process.platform === 'linux') { await sleep(800); console.log('TAIL', JSON.stringify((await import('node:fs')).readFileSync(at('window.log'), 'latin1').slice(-260))); }
   await until('its end', () => !live(session));
 });

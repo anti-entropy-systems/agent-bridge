@@ -1,0 +1,36 @@
+name: Probe
+on:
+  push:
+    branches: [cross-platform]
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 12
+    env:
+      AGENT_BRIDGE_VISIBLE: 1
+      HOMEBREW_NO_AUTO_UPDATE: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm install -g --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code
+      - run: brew install --cask codex iterm2
+      - run: which codex; ls -l "$(which codex)"; codex --version; open /Applications/iTerm.app; sleep 5
+      - run: sed -i '' "s/^if (process.platform === 'linux' .*/writeFileSync(at('bridge', 'config.json'), '{\"terminal\":\"iTerm\"}');/" test/real/setup.mjs; grep -n iTerm test/real/setup.mjs; npm run test:real
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    env:
+      AGENT_BRIDGE_VISIBLE: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: sudo "$(which node)" bin/agent-bridge.mjs status || true
+      - run: sudo HOME="$HOME" "$(which node)" bin/agent-bridge.mjs status || true
+      - run: ls -ld ~/.agent-bridge || true
+      - run: npm install -g --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code @openai/codex
+      - run: sudo apt-get install -y --no-install-recommends xterm xvfb && which x-terminal-emulator; readlink -f "$(which x-terminal-emulator)"
+      - run: sed -i "s/^if (process.platform === 'linux' .*//" test/real/setup.mjs; xvfb-run -a npm run test:real
