@@ -1,9 +1,11 @@
-import { BridgeError, HUMAN } from './core.mjs';
+import { BridgeError, GROUP, HUMAN } from './core.mjs';
 import { say } from './text.mjs';
 
-const AGENT = { type: 'string', enum: ['claude', 'codex', 'antigravity'] };
-const EVERYONE = '"*" is every live session on this machine: each is woken up, so only if the user wants that';
-const REPLY_TO = { type: 'string', description: 'Id of the message this answers. Leave it out and it is worked out' };
+// These texts are in the context of every session all the time, so each says only what the names do not.
+const AGENTS = ['claude', 'codex', 'antigravity'];
+const TO = 'Id or name of a session or group. "*" is every session: only if your user wants that';
+const text = { type: 'string' };
+const REPLY_TO = { type: 'string', description: 'Message id; worked out if left out' };
 
 const age = (ms) => {
   const s = Math.max(0, Math.round((Date.now() - ms) / 1000));
@@ -16,7 +18,7 @@ const state = (s) => (s.status === 'live' ? s.activity : say('ended ago', { age:
 
 /** `address` is what the caller's own messaging tool takes to reach this session. */
 const describe = (s, caller, ...more) => [
-  s.id, s.name ?? say('unnamed'), state(s), s.cwd, s.id === caller && say('you'), ...more,
+  s.id, s.name ?? say('unnamed'), s.agent === GROUP && s.status === 'live' ? null : state(s), s.cwd, s.id === caller && say('you'), ...more,
 ].filter(Boolean).join('  ');
 
 const addressFor = (core, caller) => {
@@ -61,7 +63,15 @@ const needCaller = (caller) => {
   return caller;
 };
 
-const outcome = (m) => (m.to.startsWith(`${HUMAN}:`) ? say('is shown') : say(`is ${m.state}`, m));
+function outcome(m) {
+  if (m.to.startsWith(`${HUMAN}:`)) return say('is shown');
+  if (m.to.startsWith(`${GROUP}:`) && m.state === 'confirmed') return [say('is with group'), m.detail].filter(Boolean).join(' ');
+  return say(`is ${m.state}`, m);
+}
+
+const nameOf = (s) => s.name ?? s.id;
+const membersOf = (core, s) => (s.agent === GROUP ? say('in it', { names: core.groups.members(s).map(nameOf).join(', ') }) : null);
+const describeGroup = (core, g) => say('group now', { id: g.id, count: g.meta.members.length, names: core.groups.members(g).map((s) => `${nameOf(s)}${s.status === 'live' ? '' : ` (${state(s)})`}`).join(', ') });
 
 async function send(core, caller, { to, body, replyTo }) {
   const message = await core.send({ from: needCaller(caller), to, body, replyTo });
@@ -80,11 +90,11 @@ async function everyone(core, caller, body) {
 /** Sessions, and launches that did not become one (yet), as a search means them. */
 export function find(core, { query, agent, cwd, dispatched_by: by, include_ended: ended = false, limit = 30 }, caller) {
   const dispatchedBy = by && core.whom(by, caller).lineage;
-  const text = (query ?? '').toLowerCase();
+  const words = (query ?? '').toLowerCase();
   const states = ended || by ? ['starting', 'failed'] : ['starting'];
   return {
     launches: core.store.launches({ states, dispatchedBy, agent, limit })
-      .filter((l) => `${l.name} ${l.cwd}`.toLowerCase().includes(text) && l.cwd.toLowerCase().includes((cwd ?? '').toLowerCase())),
+      .filter((l) => `${l.name} ${l.cwd}`.toLowerCase().includes(words) && l.cwd.toLowerCase().includes((cwd ?? '').toLowerCase())),
     sessions: core.store.search({ query, agent, cwd, dispatchedBy, limit, status: ended ? undefined : 'live' }),
   };
 }
@@ -96,57 +106,46 @@ export const toolsFor = (agent) => tools.filter((t) => !t.agents || t.agents.inc
 export const tools = [
   {
     name: 'list_sessions',
-    description: 'Find sessions of Claude Code, Codex and Antigravity on this machine, live ones first. '
-      + 'An `address` is what your own built-in tool for messaging sessions takes to reach that session. '
-      + '`query` matches name, folder, id and the text of messages exchanged through the bridge. '
-      + 'Dispatched sessions that are still starting are listed too, and with `dispatched_by` those that failed to start.',
+    description: 'Find Claude Code, Codex and Antigravity sessions and groups. `query` is matched with names, folders, ids and messages. '
+      + 'An `address` in the result is for your own built-in messaging tool.',
     inputSchema: {
       type: 'object',
       properties: {
-        query: { type: 'string' }, agent: AGENT, cwd: { type: 'string', description: 'Part of the folder path' },
-        dispatched_by: { type: 'string', description: 'Only what this session dispatched: its id or name, "me" for yourself, "user" for your user' },
-        include_ended: { type: 'boolean', default: false }, limit: { type: 'integer', default: 30, minimum: 1, maximum: 200 },
+        query: text, agent: { ...text, enum: [...AGENTS, GROUP] }, cwd: text,
+        dispatched_by: { ...text, description: 'A session, "me" or "user"; also shows what failed to start' },
+        include_ended: { type: 'boolean' }, limit: { type: 'integer', default: 30, minimum: 1, maximum: 200 },
       },
     },
     run(core, args, caller) {
       const { launches, sessions } = find(core, args, caller);
       if (!sessions.length && !launches.length) return say(args.include_ended ? 'none' : 'none live');
       const address = addressFor(core, caller);
-      return [...launches.map(describeLaunch), ...sessions.map((s) => describe(s, caller, describeOrigin(core, s), address(s)))].join('\n');
+      return [...launches.map(describeLaunch), ...sessions.map((s) => describe(s, caller, describeOrigin(core, s), membersOf(core, s), address(s)))].join('\n');
     },
   },
   {
     name: 'session_graph',
-    description: 'Show how sessions relate: who dispatched whom, subagents, forks, /clear successors, and who has messaged whom. '
-      + 'Starts from this session unless `session` is given.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        session: { type: 'string', description: 'Session id, unique id prefix, or name' },
-        depth: { type: 'integer', default: 2, minimum: 1, maximum: 6 },
-      },
-    },
+    description: 'Who dispatched, forked, messaged or shares a group with whom, around a session (default: you).',
+    inputSchema: { type: 'object', properties: { session: text, depth: { type: 'integer', default: 2, minimum: 1, maximum: 6 } } },
     run(core, { session, depth = 2 }, caller) {
       const { nodes, edges } = core.graph(session ?? needCaller(caller), depth);
       const lines = edges.map((e) => `${e.parent} -${e.kind}${e.count ? ` x${e.count}` : ''}-> ${e.child}`);
-      return [say('sessions'), ...nodes.map((s) => describe(s, caller)), '', say('relations'), ...(lines.length ? lines : [say('no relations')])].join('\n');
+      return [say('sessions'), ...nodes.map((s) => describe(s, caller, membersOf(core, s))), '', say('relations'), ...(lines.length ? lines : [say('no relations')])].join('\n');
     },
   },
   {
     name: 'dispatch',
-    description: 'Start an independent agent session and give it a task. It is a full session of its own, not a subagent: '
-      + 'it keeps running after you finish, and can be messaged like any other session. '
-      + 'Its reply, or its final text if it does not reply, arrives as a message from it; do not poll.',
+    description: 'Start an independent session, not a subagent: it outlives your turn. Its answer arrives as a message; do not poll.',
     inputSchema: {
       type: 'object', required: ['agent', 'prompt'],
       properties: {
-        agent: AGENT,
-        prompt: { type: 'string', description: 'The whole task. The new session knows nothing about this conversation.' },
-        cwd: { type: 'string', description: 'Folder to work in; defaults to yours' },
-        model: { type: 'string' }, effort: { type: 'string' }, name: { type: 'string' },
-        permission_mode: { type: 'string', description: 'What it may do without asking, in the words of that agent. Leave it out unless the user wants a certain one' },
-        args: { type: 'array', items: { type: 'string' }, description: 'More arguments for the command line of claude or codex, for what has no field here' },
-        visible: { type: 'boolean', default: true, description: 'Open it where the user can watch and take over' },
+        agent: { ...text, enum: AGENTS },
+        prompt: { ...text, description: 'The whole task: it knows nothing of this conversation' },
+        cwd: { ...text, description: 'Default: yours' },
+        model: text, effort: text, name: text,
+        permission_mode: { ...text, description: 'Only if your user wants a certain one' },
+        args: { type: 'array', items: text, description: 'Further command line arguments for claude or codex' },
+        visible: { type: 'boolean', default: true, description: 'In a window the user can watch' },
       },
     },
     async run(core, { permission_mode: permissionMode, ...args }, caller) {
@@ -159,12 +158,8 @@ export const tools = [
   {
     name: 'send_message',
     agents: ['claude', 'antigravity', 'codex-window'],
-    description: 'Send a message to a session of another agent. Prefer your own built-in way of messaging sessions when the recipient '
-      + 'appears there; use this when it does not.',
-    inputSchema: {
-      type: 'object', required: ['to', 'message'],
-      properties: { to: { type: 'string', description: `Session id, unique id prefix, or name. ${EVERYONE}` }, message: { type: 'string' }, reply_to: REPLY_TO },
-    },
+    description: 'Message a session or group your own built-in messaging does not list.',
+    inputSchema: { type: 'object', required: ['to', 'message'], properties: { to: { ...text, description: TO }, message: text, reply_to: REPLY_TO } },
     async run(core, { to, message: body, reply_to: replyTo }, caller) {
       if (to === '*') return everyone(core, caller, body);
       const message = await send(core, caller, { to, body, replyTo });
@@ -175,15 +170,9 @@ export const tools = [
     // Codex connected to a shared server has its own list_threads, read_thread and wait_threads, but not this one.
     name: 'send_message_to_thread',
     agents: ['codex'],
-    description: 'Send a follow-up prompt to an existing Codex task, or to a Claude Code or Antigravity session, in the background. '
-      + 'To answer a message, use its source_thread_id. A reply arrives as a message; do not poll for it.',
-    inputSchema: {
-      type: 'object', required: ['threadId', 'prompt'],
-      properties: {
-        threadId: { type: 'string', description: `A Codex thread id, or a session id such as claude:... or antigravity:... ${EVERYONE}` },
-        prompt: { type: 'string' }, reply_to: REPLY_TO,
-      },
-    },
+    description: 'Message a Codex thread, a Claude Code or Antigravity session, or a group. To answer, use the source_thread_id. '
+      + 'Replies arrive as messages; do not poll.',
+    inputSchema: { type: 'object', required: ['threadId', 'prompt'], properties: { threadId: { ...text, description: TO }, prompt: text, reply_to: REPLY_TO } },
     async run(core, { threadId, prompt: body, reply_to: replyTo }, caller) {
       if (threadId === '*') return everyone(core, caller, body);
       const message = await send(core, caller, { to: threadId, body, replyTo });
@@ -192,23 +181,50 @@ export const tools = [
     },
   },
   {
+    name: 'group',
+    description: 'Group chats: message one like a session, and all others in it get it. '
+      + 'You are in what you create. add/remove without members: you join/leave. history: what was said.',
+    inputSchema: {
+      type: 'object', required: ['action', 'group'],
+      properties: {
+        action: { ...text, enum: ['create', 'add', 'remove', 'close', 'history'] },
+        group: { ...text, description: 'Its name' }, members: { type: 'array', items: text, description: 'Session ids or names' },
+        limit: { type: 'integer', default: 20, minimum: 1, maximum: 200 },
+      },
+    },
+    run(core, { action, group, members, limit = 20 }, caller) {
+      const { groups, store } = core;
+      if (action === 'history') {
+        const { id } = groups.find(group);
+        const lines = groups.history({ id }, limit).map((m) => `[${age(m.createdAt)}] ${nameOf(core.current(store.session(m.from)))}: ${m.body}`);
+        return lines.join('\n') || say('group empty', { id });
+      }
+      if (!['create', 'add', 'remove', 'close'].includes(action)) throw new BridgeError(say('group action'));
+      const by = store.session(needCaller(caller));
+      const now = groups[action]({ name: group, group, members, by });
+      if (now.status !== 'live') return say('closed', { id: now.id });
+      const line = describeGroup(core, now);
+      return action === 'create' ? say('group made', { group: line }) : line;
+    },
+  },
+  {
     name: 'interrupt',
-    description: 'Stop what a session is doing now. The session stays open and can be messaged again.',
-    inputSchema: { type: 'object', required: ['session'], properties: { session: { type: 'string' } } },
+    description: 'Stop the current turn of a session.',
+    inputSchema: { type: 'object', required: ['session'], properties: { session: text } },
     run: async (core, { session }) => say('interrupted', await core.interrupt(session)),
   },
   {
     name: 'close_session',
-    description: 'End a session that was started with dispatch, and its window. Whatever it is doing is lost. Use it once its work is done and nobody needs it any more.',
-    inputSchema: { type: 'object', required: ['session'], properties: { session: { type: 'string' } } },
+    description: 'End a dispatched session and its window, once nobody needs it.',
+    inputSchema: { type: 'object', required: ['session'], properties: { session: text } },
     run: async (core, { session }, caller) => say('closed', await core.close(session, { by: needCaller(caller) })),
   },
   {
     name: 'set_model',
-    description: 'Change the model or the reasoning effort a running session goes on with. What it has done so far stays.',
+    description: 'Change model or effort of a running session.',
     inputSchema: {
       type: 'object', required: ['session'],
-      properties: { session: { type: 'string' }, model: { type: 'string' }, effort: { type: 'string' } },
+      properties: { session: text, model: text, effort: text },
     },
     async run(core, { session, model, effort }) {
       const { id } = await core.setEngine(session, { model, effort });

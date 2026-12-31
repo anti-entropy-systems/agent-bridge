@@ -7,6 +7,7 @@
 - **原生收发。** 找人、发消息、回信都用各家自己的方式：Claude Code 用 `ListAgents` 和 `SendMessage`，Codex 用 `send_message_to_thread`，Antigravity 用 `send_message`。收到的是会话间消息，不会记成用户输入。
 - **不用手动加入。** 会话打开时自动登记，关闭时自动注销。
 - **可检索的会话图谱。** 谁派出了谁、subagent、fork、`/clear` 前后的接续、谁和谁发过消息。
+- **群聊。** 群聊是一个和会话一样的地址，成员发给它的内容，其他成员都会收到。agent 可以自己建群、管理成员，你也可以在仪表盘上操作。
 - **dispatch。** 任意一家都能启动另一家的独立会话并交代任务，结果以消息送回。
 - **发不到就直接报错。** 不排队。agent 解决不了的，会要求它转告你。
 - **仪表盘。** 看会话之间在说什么、彼此什么关系，也可以自己给任何一个写消息。
@@ -54,6 +55,7 @@ agent-bridge status                   后台服务和三家的状态
 agent-bridge sessions [关键词]         查会话，--all 包括已结束的，--by <会话> 只看它派出的
 agent-bridge graph <会话>              看它和谁有关系
 agent-bridge send <会话|"*"> <内容>    给一个会话写消息，"*" 是所有在线会话
+agent-bridge group create <名字> <会话> ...   建群聊；另有 add、remove、close、history
 agent-bridge dispatch <agent> <任务>   在当前目录启动一个会话，--wait <秒数> 会等它回复并打印出来
 agent-bridge restart
 ```

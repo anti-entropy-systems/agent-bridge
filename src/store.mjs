@@ -259,6 +259,17 @@ export class Store {
       .get(resetSeq, since, a, b).n;
   }
 
+  /** How many messages sessions, not the user, wrote to a group. */
+  saidBySessions(group, resetSeq, since) {
+    return this.sql("SELECT count(*) AS n FROM messages WHERE recipient = ? AND seq > ? AND created_at > ? AND state <> 'failed' AND sender NOT LIKE 'human:%'")
+      .get(group, resetSeq, since).n;
+  }
+
+  /** The latest messages to one session, oldest first. */
+  saidTo(id, limit) {
+    return this.sql("SELECT * FROM messages WHERE recipient = ? AND state <> 'failed' ORDER BY seq DESC LIMIT ?").all(id, limit).map(toMessage).reverse();
+  }
+
   pause({ a, b }, at) {
     this.sql('INSERT INTO pairs (a, b, paused_at) VALUES (?, ?, ?) ON CONFLICT (a, b) DO UPDATE SET paused_at = excluded.paused_at').run(a, b, at);
     this.changed('pair', { a, b, pausedAt: at });
@@ -271,10 +282,11 @@ export class Store {
 
   // --- what the dashboard opens with --------------------------------------------
 
-  /** The latest messages, and older ones since `since` that still wait for the user. */
+  /** The latest messages, and older ones since `since` that still wait for the user. A copy from a group comes with what it is a copy of. */
   recentMessages(limit, since) {
-    return this.sql(`SELECT * FROM messages WHERE seq > (SELECT coalesce(max(seq), 0) FROM messages) - ?1
-      OR (created_at > ?2 AND (state = 'held' OR (state = 'failed' AND needs_user))) ORDER BY seq`).all(limit, since).map(toMessage);
+    return this.sql(`WITH recent AS (SELECT * FROM messages WHERE seq > (SELECT coalesce(max(seq), 0) FROM messages) - ?1
+        OR (created_at > ?2 AND (state = 'held' OR (state = 'failed' AND needs_user))))
+      SELECT * FROM recent UNION SELECT * FROM messages WHERE id IN (SELECT batch FROM recent) ORDER BY seq`).all(limit, since).map(toMessage);
   }
 
   /** Live sessions and subagents, and sessions that did something after `since`, latest first. */

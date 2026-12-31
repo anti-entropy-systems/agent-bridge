@@ -51,7 +51,7 @@ test('the MCP server lists tools and keeps working across a daemon restart', asy
   try {
     assert.equal((await ask('initialize', { protocolVersion: '2025-06-18' })).serverInfo.name, 'agent-bridge');
     const { tools } = await ask('tools/list');
-    assert.deepEqual(tools.map((t) => t.name), ['list_sessions', 'session_graph', 'dispatch', 'interrupt', 'close_session', 'set_model']);
+    assert.deepEqual(tools.map((t) => t.name), ['list_sessions', 'session_graph', 'dispatch', 'group', 'interrupt', 'close_session', 'set_model']);
     const list = () => ask('tools/call', { name: 'list_sessions', arguments: {} });
     assert.match((await list()).content[0].text, /No live session/);
     await run(process.execPath, [cli, 'stop'], { env });

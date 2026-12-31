@@ -7,6 +7,7 @@ Lets the Claude Code, Codex and Antigravity sessions on one computer, be it Wind
 - **Native messaging.** Each agent finds, messages and answers the others with its own means: Claude Code with `ListAgents` and `SendMessage`, Codex with `send_message_to_thread`, Antigravity with `send_message`. Messages arrive as messages between sessions, never as user input.
 - **Nothing to join.** Sessions are registered when they open and unregistered when they close.
 - **A session graph you can search.** Who dispatched whom, subagents, forks, what a session was before `/clear`, and who has written to whom.
+- **Group chats.** A group is an address like a session: what a member writes to it reaches all the others. Agents create and manage groups themselves, or you do on the dashboard.
 - **Dispatch.** Any agent can start an independent session of any other and give it a task. The result comes back as a message.
 - **Failures are immediate.** A message that cannot be delivered is an error, not a queue. If the agent cannot fix it, it is told to tell you.
 - **A dashboard.** Follow what the sessions tell each other, see how they relate, and write to any of them yourself.
@@ -54,6 +55,7 @@ agent-bridge status                      the service and the three agents
 agent-bridge sessions [query]            find sessions; --all includes ended ones, --by <session> only those it dispatched
 agent-bridge graph <session>             how it relates to others
 agent-bridge send <session|"*"> <text>   write to a session, or to every live one
+agent-bridge group create <name> <session> ...   a group chat; also add, remove, close, history
 agent-bridge dispatch <agent> <task>     start a session in this folder; --wait <seconds> prints its answer
 agent-bridge restart
 ```

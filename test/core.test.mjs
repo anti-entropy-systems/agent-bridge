@@ -221,6 +221,86 @@ test('what a session says before it has read a message is no answer to that mess
   assert.equal(claude.delivered.length, 2);
 });
 
+test('a group hands on what a member writes to all the others, and says who it was', async () => {
+  const { core, add, claude, codex } = setup();
+  add('claude', 'aaa', { name: 'lead' }); add('claude', 'ccc'); add('codex', 'bbb', { name: 'worker' }); add('codex', 'out');
+  const run = (args, caller) => tools.find((t) => t.name === 'group').run(core, args, caller);
+  assert.match(run({ action: 'create', group: 'design review', members: ['worker', 'claude:ccc'] }, 'claude:aaa'), /^Created group:design-review, 3 members: lead, worker, claude:ccc\n/);
+  assert.equal(claude.delivered.length + codex.delivered.length, 0, 'nobody is woken up by it');
+  assert.throws(() => run({ action: 'create', group: 'Design-Review' }, 'codex:bbb'), /exists already/);
+
+  const { id, state, replyTo } = await core.send({ from: 'claude:aaa', to: 'design-review', body: 'tabs or spaces?' });
+  assert.deepEqual([state, replyTo], ['confirmed', null]);
+  assert.deepEqual([...claude.delivered, ...codex.delivered].map((d) => [d.to, d.from]), [['claude:ccc', 'group:design-review'], ['codex:bbb', 'group:design-review']]);
+  assert.match(codex.delivered[0].body, /^In the group chat "design-review" \(3 members\), from lead \(claude:aaa\), not your user\..*\n\ntabs or spaces\?$/);
+  const copy = core.store.messages({ limit: 9 }).find((m) => m.to === 'codex:bbb');
+  assert.deepEqual([copy.batch, copy.body, copy.replyTo], [id, 'tabs or spaces?', null]);
+
+  const answer = await core.send({ from: 'codex:bbb', to: 'group:design-review', body: 'spaces' });
+  assert.equal(answer.replyTo, copy.id);
+  assert.equal((await core.answer(id)).answer.body, 'spaces');
+  assert.deepEqual(claude.delivered.slice(-2).map((d) => d.to).sort(), ['claude:aaa', 'claude:ccc']);
+  await core.send({ from: core.user().id, to: 'group:design-review', body: 'neither' });
+  assert.match(claude.delivered.at(-1).body, /, from your user\./);
+  await core.send({ from: core.user().id, to: 'group:design-review', body: 'why?', replyTo: answer.id });
+  assert.match(claude.delivered.at(-1).body, /, from your user\..*\nIt is about the message "spaces"\n\nwhy\?$/);
+  assert.deepEqual(core.store.recentMessages(1, 0).map((m) => m.body), ['why?', 'why?'], 'the last copy, and what it is a copy of');
+  assert.match(run({ action: 'history', group: 'design-review' }, 'claude:aaa'), /lead: tabs or spaces\?\n.*worker: spaces\n.*: neither\n.*: why\?$/);
+
+  await assert.rejects(tools.find((t) => t.name === 'send_message').run(core, { to: 'group:design-review', message: 'x' }, 'codex:out'), /not in group:design-review/);
+  assert.throws(() => run({ action: 'remove', group: 'design-review', members: ['worker'] }, 'codex:out'), /not in group/);
+  assert.match(run({ action: 'add', group: 'design-review' }, 'codex:out'), /4 members/);
+  assert.match(run({ action: 'remove', group: 'design-review' }, 'codex:out'), /3 members/);
+  assert.throws(() => run({ action: 'add', group: 'design-review', members: ['group:design-review'] }, 'claude:aaa'), /only sessions of agents/);
+  assert.match(tools[0].run(core, {}, 'claude:aaa'), /^group:design-review {2}design-review {2}members: lead, worker, claude:ccc$/m);
+  assert.equal(core.graph('codex:bbb', 1).edges.filter((e) => e.kind === 'member').length, 1);
+
+  const before = claude.delivered.length;
+  await core.broadcast({ from: 'codex:out', body: 'all' });
+  assert.equal(claude.delivered.length, before + 2, 'a message to everyone does not come once more through the group');
+  assert.match(run({ action: 'close', group: 'design-review' }, 'claude:aaa'), /^Closed/);
+  assert.match((await core.send({ from: 'claude:aaa', to: 'group:design-review', body: 'x' })).detail, /has been closed$/);
+  assert.match(run({ action: 'create', group: 'design-review' }, 'claude:aaa'), /group:design-review-2/, 'a new group does not show what was said in an old one');
+});
+
+test('a member of a group stays in it through /clear, and one that is away or fails is reported', async () => {
+  const { core, add, claude, codex } = setup();
+  add('claude', 'aaa', { name: 'lead' }); add('codex', 'bbb', { name: 'b' }); add('codex', 'ccc', { name: 'c' });
+  core.groups.create({ name: 'g', members: ['b', 'c'], by: core.store.session('claude:aaa') });
+  add('codex', 'after clear', { continues: 'bbb', name: 'b' });
+  core.endSession('codex:ccc', 'exit');
+  const { state, detail } = await core.send({ from: 'claude:aaa', to: 'g', body: 'hi' });
+  assert.deepEqual([state, detail, codex.delivered.map((d) => d.to)], ['confirmed', 'not there at the moment: c', ['codex:after clear']]);
+
+  add('claude', 'ddd', { name: 'd' });
+  core.groups.add({ group: 'g', members: ['d'], by: core.store.session('claude:aaa') });
+  codex.result = new Error('pipe gone');
+  assert.equal((await core.send({ from: 'claude:aaa', to: 'g', body: 'again' })).state, 'confirmed');
+  await sleep(5);
+  assert.deepEqual(claude.notices, [{ to: 'claude:aaa', state: 'failed' }]);
+  core.endSession('claude:ddd', 'exit');
+  const failed = await core.send({ from: 'claude:aaa', to: 'g', body: 'anybody?' });
+  assert.equal(failed.state, 'failed');
+  assert.match(failed.detail, /nobody in the group got it:\ncodex:after clear: pipe gone.*tell your user/s);
+  core.endSession('codex:after clear', 'exit');
+  assert.match((await core.send({ from: 'claude:aaa', to: 'g', body: 'x' })).detail, /nobody else is in/);
+});
+
+test('a group that talks too much is paused as a whole, but not for the user', async () => {
+  const { core, add, codex } = setup({ loopGuard: { messages: 2, seconds: 60 } });
+  add('claude', 'aaa'); add('codex', 'bbb');
+  const { id } = core.groups.create({ name: 'g', members: ['codex:bbb'], by: core.store.session('claude:aaa') });
+  const say = async (from) => (await core.send({ from, to: id, body: 'ok' })).state;
+  assert.deepEqual([await say('claude:aaa'), await say('codex:bbb'), await say('claude:aaa'), await say('codex:bbb')], Array(4).fill('confirmed'));
+  assert.equal(await say('claude:aaa'), 'failed');
+  assert.deepEqual(core.store.paused().map((p) => [p.a, p.b]), [[id, id]]);
+  const before = codex.delivered.length;
+  assert.equal(await say(core.user().id), 'confirmed');
+  assert.equal(codex.delivered.length, before + 1);
+  core.resume(id, id);
+  assert.equal(await say('claude:aaa'), 'confirmed');
+});
+
 test('graph and search find related sessions', async () => {
   const { core, add } = setup();
   add('claude', 'aaa', { name: 'lead', cwd: 'K:\\proj' });

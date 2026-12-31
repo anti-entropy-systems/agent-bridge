@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { Groups } from './groups.mjs';
 import { nameInFolder, usable } from './names.mjs';
 import { ADVICE, say } from './text.mjs';
 
@@ -21,7 +22,10 @@ const ALARMING = new Set(['held', 'failed']);
 /** The `agent` of the session that stands for the person at the dashboard. It has no adapter: whatever is sent to it is shown there. */
 export const HUMAN = 'human';
 
-const excerpt = (text) => { const line = text.replace(/\s+/g, ' ').trim(); return line.length > 160 ? `${line.slice(0, 160)}…` : line; };
+/** The `agent` of a session that is a group chat. It has no adapter either: groups.mjs hands on what is sent to it. */
+export const GROUP = 'group';
+
+export const excerpt = (text) => { const line = text.replace(/\s+/g, ' ').trim(); return line.length > 160 ? `${line.slice(0, 160)}…` : line; };
 
 const fromUser = (body, quoted) => [say('from user'), ...(quoted ? [say('about message', { text: excerpt(quoted) })] : []), '', body].join('\n');
 
@@ -37,6 +41,7 @@ export class Core {
     this.syncDelay = syncDelay;
     this.adapters = new Map();
     this.lanes = new Map();
+    this.groups = new Groups(this);
   }
 
   register(adapter) { this.adapters.set(adapter.agent, adapter); }
@@ -183,6 +188,7 @@ export class Core {
 
   /** Ask each adapter which sessions still exist. Only a definite "gone" ends one. */
   async reap() {
+    this.groups.reap();
     await Promise.all(this.store.live().map(async (session) => {
       const adapter = this.adapters.get(session.agent);
       if (!adapter) return;
@@ -240,11 +246,11 @@ export class Core {
     return this.post(sender, recipient, body, { replyTo, clientId });
   }
 
-  /** Send to every live session. Resolves with one message for each; some may have failed. */
+  /** Send to every live session of an agent. Resolves with one message for each; some may have failed. */
   async broadcast({ from, body, clientId }) {
     const sender = this.sender(from, body);
     if (this.sentAs(sender, clientId).length) return this.settled(sender, clientId);
-    const others = this.store.live().filter((s) => s.lineage !== sender.lineage && s.agent !== HUMAN);
+    const others = this.store.live().filter((s) => s.lineage !== sender.lineage && s.agent !== HUMAN && s.agent !== GROUP);
     if (!others.length) throw new BridgeError(say('nobody else'));
     const batch = randomUUID();
     return Promise.all(others.map((recipient) => this.post(sender, recipient, body, { batch, clientId })));
@@ -298,7 +304,7 @@ export class Core {
     const id = randomUUID();
     this.store.insertMessage({
       id, from: sender.id, to: recipient.id, body, batch, clientId, state: 'sending', createdAt: this.now(),
-      replyTo: replyTo ?? (sender.agent === HUMAN ? null : this.open(recipient.id, sender.id).asked?.id),
+      replyTo: replyTo ?? (sender.agent === HUMAN || sender.agent === GROUP ? null : this.open(recipient.id, sender.id).asked?.id),
     });
     const refusal = this.loops(sender, recipient);
     if (refusal) this.store.setMessage(id, { state: 'failed', detail: explain(refusal) }, this.now());
@@ -314,15 +320,19 @@ export class Core {
 
   /** Two agents answering each other never stop by themselves. The error for a message that must not go out, if any. */
   loops(sender, recipient) {
-    if (sender.agent === HUMAN || recipient.agent === HUMAN) return null;
-    const { messages, seconds } = this.loopGuard;
-    const pair = this.store.pair(sender.lineage, recipient.lineage);
+    if (sender.agent === HUMAN || recipient.agent === HUMAN || sender.agent === GROUP) return null;
+    // In a group everybody talks to everybody, so it is the group that is paused, and it may take twice as much.
+    const group = recipient.agent === GROUP;
+    const seconds = this.loopGuard.seconds;
+    const messages = this.loopGuard.messages * (group ? 2 : 1);
+    const pair = this.store.pair(group ? recipient.lineage : sender.lineage, recipient.lineage);
     if (!pair.pausedAt) {
-      if (this.store.exchanged(pair, this.now() - seconds * 1000) <= messages) return null;
+      const since = this.now() - seconds * 1000;
+      if ((group ? this.store.saidBySessions(recipient.id, pair.resetSeq, since) : this.store.exchanged(pair, since)) <= messages) return null;
       this.store.pause(pair, this.now());
       this.log('warn', `paused ${pair.a} and ${pair.b}: more than ${messages} messages in ${seconds} s`);
     }
-    return new NeedsUser(say('paused', { from: sender.id, to: recipient.id, messages, seconds }));
+    return new NeedsUser(say(group ? 'paused group' : 'paused', { from: sender.id, to: recipient.id, messages, seconds }));
   }
 
   resume(one, other) {
@@ -347,8 +357,10 @@ export class Core {
     const sender = this.store.session(message.from);
     this.store.setMessage(id, { state: 'sending', to: recipient.id }, this.now());
     try {
-      const body = sender.agent === HUMAN ? fromUser(message.body, message.replyTo && this.store.message(message.replyTo).body) : message.body;
+      const body = sender.agent === HUMAN && recipient.agent !== GROUP ? fromUser(message.body, message.replyTo && this.store.message(message.replyTo).body)
+        : sender.agent === GROUP ? this.groups.wrap(sender, message) : message.body;
       const { state, detail } = recipient.agent === HUMAN ? { state: 'confirmed' }
+        : recipient.agent === GROUP ? await this.groups.deliver(recipient, message, sender)
         : await this.adapter(recipient.agent).deliver(recipient, { ...message, body, to: recipient.id }, sender);
       // The adapter may already have reported a later state while deliver() was running.
       if (this.store.message(id).state === 'sending') this.messageStatus(id, state, detail);
@@ -369,6 +381,7 @@ export class Core {
     this.store.setMessage(id, { state, detail: error ? explain(error) : reason, needsUser: Boolean(error) && forUser(error) }, this.now());
     if (!notify || !error || before.state === 'sending') return;
     const sender = this.current(this.store.session(before.from));
+    if (sender.agent === GROUP) return void this.groups.tell(this.store.message(id));
     const recipient = this.store.session(before.to);
     Promise.resolve(this.adapters.get(sender.agent)?.notify?.(sender, { message: this.store.message(id), recipient }))
       .catch((error) => this.log('warn', `could not notify ${sender.id}`, error));
@@ -417,6 +430,7 @@ export class Core {
   controlled(ref) {
     const session = this.resolve(ref);
     if (session.agent === HUMAN) throw new BridgeError(say('is user', { id: session.id }));
+    if (session.agent === GROUP) throw new BridgeError(say('is group', { id: session.id }));
     if (session.status !== 'live') throw new BridgeError(say('ended', { id: session.id }));
     return session;
   }
@@ -429,6 +443,7 @@ export class Core {
 
   /** End a session and its window. An agent may only close what was dispatched; the rest are windows the user opened. */
   async close(ref, { by }) {
+    if (this.resolve(ref).agent === GROUP) return this.groups.close({ group: ref, by: this.store.session(by) });
     const session = this.controlled(ref);
     const { agent, lineage } = this.store.session(by);
     if (lineage === session.lineage) throw new BridgeError(say('close itself'));
@@ -459,7 +474,7 @@ export class Core {
     for (let hop = 0; hop < depth && frontier.length; hop += 1) {
       const next = [];
       for (const id of frontier) {
-        for (const edge of [...this.store.edges(id), ...this.store.conversations(id)]) {
+        for (const edge of [...this.store.edges(id), ...this.groups.edges(id), ...this.store.conversations(id)]) {
           edges.set(`${edge.parent}|${edge.child}|${edge.kind}`, edge);
           for (const other of [edge.parent, edge.child]) {
             if (nodes.has(other)) continue;

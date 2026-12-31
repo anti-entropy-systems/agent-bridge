@@ -38,7 +38,8 @@ daemon 由第一个 hook 或 MCP 调用拉起，全机一个。
   - Antigravity：一个已归档、从没跑过的 conversation，信件由 App 存着，不唤醒也不跑模型。App 禁止跨项目发消息，所以每条 lineage 在每个用到它的项目里各一个。
   - Codex：没有替身。窗口都连在一个共享的 app-server 上，外部消息由它直接放进 thread，记录与原生的跨 thread 消息同型；Codex 往外发用 bridge 补上的 `send_message_to_thread`。server 独立于 daemon，daemon 重启不影响窗口。
 - **plain 窗口**：没连在共享 app-server 上的 Codex（直接开的 `codex`、编辑器里的）。别的进程写不了它的 thread，但它闲下来会自己取 Codex 队列（`thread/queue/add`，同 `codex queue`）里的内容。队列只收用户输入，所以正文用 `<codex_delegation>` 信封标明来源。忙闲、已读和最后的回复从它的 rollout 文件读（`codex-record.mjs`）。窗口没读就关了，要从队列撤回并报 `failed`，否则以后恢复那个 thread 时会冒出旧消息。它的工具来自插件的 `codex.mcp.json`；没有工具的旧窗口，由最后的回复代答。
-- **edge**：`dispatched`（派出）、`subagent`、`forked`、`continued`（/clear 接续）。`messaged` 由消息记录算出，不单独存。
+- **群聊**：`group:<名字>`，`src/groups.mjs`。和用户一样是没有 adapter 的特殊会话，但各家都给它做 avatar，所以 agent 用原生工具就能发。成员记的是 lineage。一条消息先记成「发言人 → 群」，再逐个转成「群 → 成员」，转发的那些以原消息的 id 为 `batch`。建群不唤醒任何人；最后的回复不会自动转进群，要说话必须主动发，否则每个 turn 结束都会吵醒所有人。循环保护按整个群计，上限是两人对话的两倍。
+- **edge**：`dispatched`（派出）、`subagent`、`forked`、`continued`（/clear 接续）。`messaged` 由消息记录算出，`member` 由群聊的成员算出，都不单独存。
 
 ## 消息状态
 

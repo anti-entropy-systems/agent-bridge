@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
-## [1.0.0-alpha.11] - 2026-12-31
+## [1.0.0-alpha.12] - 2026-12-31
 
 ### Added
 - The dashboard is back: `agent-bridge dashboard` shows messages, sessions and the session graph live, and you can write to agents and answer them there. What you write is marked as coming from you.
@@ -32,6 +32,8 @@ All notable changes to this project are documented here. The format follows [Kee
 - Commands in a Codex window get the environment of its terminal again. The bridge took settings Codex merely lists for settings the user had made, and said so in every window.
 - Claude Code sessions dispatched by you, Codex or Antigravity start with your own default permission mode. Before, they started in the one that asks for everything, and without a window they could not even answer.
 - The tools of the bridge take the address on a message as recipient, and say which fields they have when called with others.
+- Group chats: `agent-bridge group`, the tool `group`, and on the dashboard. A group is an address like a session, so agents use it with their own messaging.
+- The texts the bridge keeps in the context of every agent are shorter.
 - Codex windows opened without the launcher, and those of editors, get messages too, show whether they are busy, answer, and have the tools of the bridge.
 - What a session says before it has read a message no longer counts as the answer to that message.
 - A Codex turn that ends without a word says how Codex recorded it.

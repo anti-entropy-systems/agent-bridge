@@ -88,6 +88,10 @@ const commands = {
     if (!to || !words.length) throw misused('send <session|"*"> <text>');
     return asUser('send_message', { to, message: words.join(' ') });
   },
+  group(action, group, ...members) {
+    if (!action || !group) throw misused('group <create|add|remove|close|history> <name> [<session> ...]');
+    return action === 'history' ? tool('group', { action, group }) : asUser('group', { action, group, members });
+  },
   async dispatch(...all) {
     const end = all.indexOf('--');
     const { values, positionals: [agent, ...words] } = parse(end < 0 ? all : all.slice(0, end), {

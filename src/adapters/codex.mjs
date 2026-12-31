@@ -10,7 +10,7 @@ import { basename, dirname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { cleanEnv } from '../client.mjs';
-import { BridgeError, HUMAN, NeedsUser } from '../core.mjs';
+import { BridgeError, GROUP, HUMAN, NeedsUser } from '../core.mjs';
 import { follow } from './codex-record.mjs';
 import { CODEX_HOME, Rpc, ensureServer, findCodex, isServing, portOf } from './codex-server.mjs';
 import { windowArgs } from './codex-window.mjs';
@@ -334,7 +334,8 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
         core.messageStatus(id, 'confirmed');
         const { from, replyTo } = store.message(id);
         // Its last words are its answer: it may have no tool to send one. If it has, not every answer needs another.
-        if (!replyTo || !kv.get(`tools:${threadId}`)) window.askers.add(from);
+        // In a group nobody has to answer, so what it says there it says with a tool.
+        if (store.session(from).agent !== GROUP && (!replyTo || !kv.get(`tools:${threadId}`))) window.askers.add(from);
         continue;
       }
       window.activity = type === 'started' ? 'busy' : 'idle';
@@ -528,9 +529,9 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
       const name = sender.name || (sender.cwd ? basename(sender.cwd) : null);
       const from = say(`from ${sender.agent === 'codex' ? 'codex' : 'other'}${name ? ' named' : ''}`, { agent: AGENT_NAMES[sender.agent], name });
       const source = sender.agent === 'codex' ? sender.nativeId : sender.id;
-      const text = sender.agent === HUMAN ? message.body : say('text of session', { from, text: message.body });
+      const text = sender.agent === HUMAN || sender.agent === GROUP ? message.body : say('text of session', { from, text: message.body });
       if (plain.has(session.nativeId)) {
-        await enqueue(session.nativeId, envelope(source, `${text}\n\n${say('codex answer', { to: sender.id })}`), message);
+        await enqueue(session.nativeId, envelope(source, `${text}\n\n${say(sender.agent === GROUP ? 'codex answer group' : 'codex answer', { to: sender.id })}`), message);
         return { state: 'sent' };
       }
       const output = await hand(session, source, text);

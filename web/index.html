@@ -24,7 +24,7 @@ color-scheme:light;
 --text:#18181b;--text-2:#52525b;--text-3:#8a8a93;
 --ink:#18181b;--on-ink:#ffffff;
 --ok:#1f883d;--warn:#b07d0b;--danger:#cf222e;
---rt-antigravity:#5b7cfa;--rt-claude:#d97757;--rt-codex:#2fb38a;--rt-human:#9b7cf6;--rt-other:#8a8a93;
+--rt-antigravity:#5b7cfa;--rt-claude:#d97757;--rt-codex:#2fb38a;--rt-human:#9b7cf6;--rt-group:#cf5a97;--rt-other:#8a8a93;
 --shadow:0 12px 32px rgba(0,0,0,.10);
 --sans:"PingFang SC","Microsoft YaHei UI","Segoe UI",system-ui,sans-serif;
 --mono:"JetBrains Mono","Cascadia Code",Consolas,monospace;
@@ -87,7 +87,7 @@ svg{display:block}
 .icon-btn:hover{background:var(--hover);color:var(--text)}
 .icon-btn svg{width:15px;height:15px}
 .lang-toggle{min-width:36px;padding:0 8px;font-size:12px;font-weight:600;color:var(--text)}
-.chip-b{height:24px;padding:0 7px;border-radius:6px;border:1px solid transparent;font-size:12px;color:var(--text-2);white-space:nowrap;transition:background-color 140ms ease-out,color 140ms ease-out}
+.chip-b{height:24px;padding:0 4px;border-radius:6px;border:1px solid transparent;font-size:12px;color:var(--text-2);white-space:nowrap;transition:background-color 140ms ease-out,color 140ms ease-out}
 .chip-b:hover{color:var(--text);background:var(--hover)}
 .chip-b[aria-pressed="true"]{background:var(--raised);border-color:var(--line-strong);color:var(--text)}
 .check{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--text-2);white-space:nowrap;cursor:pointer;user-select:none}
@@ -113,12 +113,14 @@ svg{display:block}
 .side{min-height:0;display:flex;flex-direction:column;background:var(--surface);border-right:1px solid var(--line)}
 .side-pane{flex:1 1 auto;min-height:0;display:flex;flex-direction:column}
 .side-tools{display:flex;flex-direction:column;gap:8px;padding:12px 12px 8px}
-.chips{display:flex;flex-wrap:wrap;align-items:center;gap:4px 3px;min-width:0}
+.chips{display:flex;flex-wrap:wrap;align-items:center;gap:4px 2px;min-width:0}
 .peers{flex:1 1 auto;min-height:0;overflow-y:auto;padding:0 8px 12px}
 .grp-head{display:flex;align-items:center;gap:6px;width:100%;height:30px;padding:0 8px;margin-top:4px;font-size:12px;font-weight:500;color:var(--text-3);text-align:left;white-space:nowrap}
 .grp-head:hover{color:var(--text-2)}
 .grp-head .chev{width:10px;height:10px;flex:0 0 auto;transition:transform 140ms ease-out}
 .grp-head[aria-expanded="false"] .chev{transform:rotate(-90deg)}
+.grp-row{display:flex;align-items:center;gap:4px;margin-top:4px}
+.grp-row .grp-head{flex:1 1 auto;width:auto;min-width:0;margin-top:0}
 .row{position:relative;display:flex;flex-direction:column;gap:2px;width:100%;min-width:0;padding:8px 10px;border:1px solid transparent;border-radius:8px;text-align:left;transition:background-color 140ms ease-out,border-color 140ms ease-out}
 .row:hover{background:var(--hover)}
 .row[aria-pressed="true"]{background:var(--raised);border-color:var(--line-strong)}
@@ -137,6 +139,7 @@ svg{display:block}
 .dot.idle{background:var(--warn)}
 .dot.offline{background:transparent;box-shadow:inset 0 0 0 1.5px var(--text-3)}
 .dot.human{background:var(--rt-human)}
+.dot.group,.from-dot.group,.g-legend i.group{border-radius:2px;background:var(--rt-group)}
 .row-name{flex:1 1 auto;min-width:0;font-size:13.5px;font-weight:600;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .row.is-offline .row-name{color:var(--text-2);font-weight:500}
 .rt{flex:0 0 auto;font-size:11px;font-weight:600;line-height:18px;padding:0 6px;border-radius:4px;white-space:nowrap;color:var(--rt-other);background:color-mix(in srgb,var(--rt-other) 12%,transparent)}
@@ -144,6 +147,7 @@ svg{display:block}
 .rt.rt-claude{color:var(--rt-claude);background:color-mix(in srgb,var(--rt-claude) 12%,transparent)}
 .rt.rt-codex{color:var(--rt-codex);background:color-mix(in srgb,var(--rt-codex) 12%,transparent)}
 .rt.rt-human{color:var(--rt-human);background:color-mix(in srgb,var(--rt-human) 12%,transparent)}
+.rt.rt-group{color:var(--rt-group);background:color-mix(in srgb,var(--rt-group) 12%,transparent)}
 .unread{flex:0 0 auto;min-width:18px;height:18px;padding:0 5px;border-radius:9px;font-size:11px;font-weight:500;line-height:18px;text-align:center;background:var(--hover);color:var(--text-2)}
 .empty-note{padding:18px 12px;font-size:12.5px;line-height:1.6;color:var(--text-3)}
 .empty-note b{display:block;font-weight:500;color:var(--text-2)}
@@ -279,6 +283,7 @@ svg{display:block}
 .g-body{fill:var(--surface);stroke:var(--rt,var(--rt-other));stroke-width:1.6;transition:stroke-width 140ms ease-out}
 .g-node.is-offline .g-body{stroke-dasharray:3.5 2.5;opacity:.7}
 .g-node.is-human .g-body{fill:color-mix(in srgb,var(--rt-human) 12%,var(--surface))}
+.g-node.is-group .g-body{fill:color-mix(in srgb,var(--rt-group) 12%,var(--surface))}
 .g-node.selected .g-body{stroke:var(--text);stroke-width:2.6}
 .g-node.dim{opacity:.22}
 .g-node:hover .g-body{stroke-width:2.6}
@@ -313,6 +318,7 @@ svg{display:block}
 .rel-dispatched{stroke-dasharray:7 4}
 .rel-subagent{stroke-dasharray:1.5 4;stroke-linecap:round}
 .rel-forked{stroke-dasharray:9 3 2 3}
+.rel-member{stroke:var(--rt-group);stroke-opacity:.5}
 .g-rel.dim{stroke-opacity:.15}
 .is-hovering .g-rel:not(.hl){stroke-opacity:.12}
 .rel-legend{position:absolute;left:16px;bottom:12px;display:flex;flex-wrap:wrap;gap:4px 16px;padding:6px 10px;border-radius:8px;background:color-mix(in srgb,var(--surface) 88%,transparent);font-size:12px;color:var(--text-3);pointer-events:none}
@@ -329,6 +335,7 @@ svg{display:block}
 .sw-lane-label{fill:var(--text-2);font-size:12px;font-weight:500;cursor:pointer}
 .sw-lane-label:hover{fill:var(--text)}
 .sw-lane-label.human{fill:var(--text);font-weight:600}
+.sw-lane-group{fill:var(--rt-group)}
 .sw-time{fill:var(--text-3);font-family:var(--mono);font-size:11px}
 .sw-paused-band{fill:var(--danger);opacity:.07}
 .sw-paused{fill:var(--danger);font-size:11px;font-weight:600}
@@ -372,6 +379,28 @@ svg{display:block}
 .dr-card .card{border:1px solid var(--line)}
 .dr-card .card-extra{opacity:1}
 .dr-empty{font-size:12.5px;color:var(--text-3)}
+.dr-field{display:flex;flex-direction:column;gap:6px;font-size:12px;font-weight:500;color:var(--text-3)}
+.dr-input{width:100%;height:32px;padding:0 10px;border:1px solid var(--line);border-radius:6px;background:var(--bg);font-size:13px;font-weight:400;color:var(--text)}
+.dr-input::placeholder{color:var(--text-3)}
+.dr-input:hover{border-color:var(--line-strong)}
+.dr-input:focus{outline:none;border-color:var(--text-3)}
+.dr-find{margin-top:8px}
+.dr-pick{margin-top:6px}
+.pick,.mem{display:flex;align-items:center;gap:8px;width:100%;min-width:0;border-radius:8px}
+.pick{padding:7px 8px;cursor:pointer}
+.pick input{flex:0 0 auto}
+.pick .row-name{flex:0 1 auto;font-size:13px}
+.pick .ws{flex:1 1 0;min-width:0;font-size:12px;color:var(--text-3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pick:hover,.mem:hover{background:var(--hover)}
+.mem-open{display:flex;align-items:center;gap:8px;flex:1 1 auto;min-width:0;padding:7px 0 7px 8px;text-align:left}
+.mem .row-name{font-size:13px}
+.mem-x{flex:0 0 auto;width:24px;height:24px;margin-right:4px;border-radius:5px;font-size:15px;line-height:22px;color:var(--text-3)}
+.mem-x:hover{color:var(--danger);background:color-mix(in srgb,var(--danger) 10%,transparent)}
+.dr-foot{position:sticky;bottom:-22px;margin:8px -18px -22px;padding:10px 18px 16px;border-top:1px solid var(--line);background:var(--surface)}
+.dr-foot .dr-actions{margin-top:0}
+.dr-err{margin-top:10px;font-size:12.5px;color:var(--danger);overflow-wrap:anywhere;white-space:pre-line}
+.dr-foot .dr-err{margin:0 0 8px}
+.btn.danger{color:var(--danger);border-color:color-mix(in srgb,var(--danger) 45%,transparent)}
 .side-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;padding:14px 16px 8px;border-bottom:1px solid var(--line)}
 .side-title{font-size:14px;font-weight:600;color:var(--text)}
 .side-count{font-size:12px;color:var(--text-3);white-space:nowrap}
@@ -431,6 +460,7 @@ svg{display:block}
             <button type="button" class="chip-b" data-rt="antigravity" aria-pressed="false">Antigravity</button>
             <button type="button" class="chip-b" data-rt="claude" aria-pressed="false">Claude</button>
             <button type="button" class="chip-b" data-rt="codex" aria-pressed="false">Codex</button>
+            <button type="button" class="chip-b" data-rt="group" aria-pressed="false" data-i18n="filter.groups"></button>
           </div>
         </div>
         <div class="peers" id="peers"></div>
@@ -477,7 +507,7 @@ svg{display:block}
             <button type="button" data-gview="swimlane" aria-pressed="false" data-i18n="graph.timeline"></button>
           </div>
           <span class="g-summary" id="graph-summary"></span>
-          <span class="g-legend" aria-hidden="true"><i style="--rt:var(--rt-claude)"></i>Claude<i style="--rt:var(--rt-antigravity)"></i>Antigravity<i style="--rt:var(--rt-codex)"></i>Codex<i style="--rt:var(--rt-human)"></i><span data-i18n="name.you"></span></span>
+          <span class="g-legend" aria-hidden="true"><i style="--rt:var(--rt-claude)"></i>Claude<i style="--rt:var(--rt-antigravity)"></i>Antigravity<i style="--rt:var(--rt-codex)"></i>Codex<i style="--rt:var(--rt-human)"></i><span data-i18n="name.you"></span><i class="group"></i><span data-i18n="kind.group"></span></span>
           <div class="g-right">
             <label class="g-win" id="g-win-opt"><span data-i18n="graph.window"></span>
               <select id="graph-win" data-i18n-aria="graph.window">
@@ -571,6 +601,7 @@ svg{display:block}
    'peers.search': 'Search sessions',
    'aria.runtime': 'App',
    'filter.all': 'All',
+   'filter.groups': 'Groups',
    'group.online': 'Active',
    'group.dormant': 'Dormant',
    'group.more': '{n} more not shown. Search to narrow down.',
@@ -591,6 +622,30 @@ svg{display:block}
    'peers.noMatchHint': 'Try another app or clear the search.',
    'peers.noneOnline': 'No active sessions right now',
    'peers.noneOnlineHint': 'Dormant sessions are in the folded group below. Messages of ended ones are still in the Messages list.',
+   'grp.title': 'Group chats',
+   'grp.new': 'New group chat',
+   'grp.none': 'No group chats yet',
+   'grp.noneHint': 'What one member writes in a group chat reaches all the others.',
+   'grp.count': '{n} members',
+   'grp.count.one': '1 member',
+   'grp.members': 'Members',
+   'grp.name': 'Name',
+   'grp.nameHint': 'For example api-review',
+   'grp.who': 'Who is in it',
+   'grp.create': 'Create',
+   'grp.needName': 'Give it a name first',
+   'grp.needWho': 'Choose at least one session',
+   'grp.add': 'Add members',
+   'grp.addThese': 'Add',
+   'grp.allIn': 'Every open session is in it already',
+   'grp.cancel': 'Cancel',
+   'grp.remove': 'Remove {name} from the group',
+   'grp.removeLast': '{name} is the last member: without anybody the group closes',
+   'grp.close': 'Close group',
+   'grp.closeSure': 'Click again to close it',
+   'grp.write': 'Write to the group',
+   'grp.noMessages': 'Nothing has been said in it yet',
+   'grp.of': 'Group chats',
    'aria.scope': 'Message scope',
    'scope.unacked': 'Not received',
    'msg.search': 'Search content or session',
@@ -599,7 +654,7 @@ svg{display:block}
    'count.all.one': '1 message',
    'count.filtered': '{a} / {b} messages',
    'composer.to': 'Send to',
-   'composer.pick': 'Choose session…',
+   'composer.pick': 'Choose a session or group…',
    'reply.to': 'Replying to {name}',
    'reply.cancel': 'Cancel reply',
    'composer.body': 'Message',
@@ -618,6 +673,7 @@ svg{display:block}
    'empty.firstRun': 'No session has connected yet.',
    'empty.firstRunHint': 'Run "agent-bridge install" if you have not yet, open a session of Claude Code, Codex or Antigravity, and it will appear here by itself.',
    'pause.text': '{pair} paused: exchanging too fast',
+   'pause.group': 'Group {name} paused: too many messages in a short time',
    'pause.resume': 'Resume',
    'dlv.stale': 'Waiting too long',
    'dlv.title': '{label}: {time}',
@@ -646,6 +702,7 @@ svg{display:block}
    'label.unreceivedN': 'Not received {n}',
    'peer.msgCounts': 'Sent {sent} · Received {recv} · Not received {unread}',
    'kind.session': 'Session',
+   'kind.group': 'Group',
    'kind.link': 'Link',
    'kind.message': 'Message',
    'drawer.aria': 'Details',
@@ -660,12 +717,14 @@ svg{display:block}
    'kv.app': 'App',
    'kv.workspace': 'Folder',
    'kv.sessionId': 'Session ID',
+   'kv.groupId': 'Group ID',
    'kv.pid': 'Process',
    'kv.messages': 'Messages',
    'kv.sent': 'Sent',
    'kv.id': 'ID',
    'kv.reason': 'Reason',
    'filter.session': 'Session: {name}',
+   'filter.group': 'Group: {name}',
    'filter.edge': 'Session: {from} → {to}',
    'filter.clear': 'Clear filter',
    'jump.new': '{n} new messages ↓',
@@ -713,6 +772,7 @@ svg{display:block}
    'graph.pausedExchange': 'Paused exchange',
    'graph.replyLink': 'Reply link',
    'graph.laneTitle': '{name}: click to open session',
+   'graph.laneGroup': '{name}: click to open group',
    'graph.colTitle': 'Click to open message',
    'empty.filterGraph': 'No messages match this filter',
    'time.now': 'just now',
@@ -724,6 +784,7 @@ svg{display:block}
    'rel.subagent': 'Subagent',
    'rel.forked': 'Fork',
    'rel.continued': 'Continued after /clear',
+   'rel.member': 'Group member',
    'rel.byDispatched': 'Dispatched by {who}',
    'rel.bySubagent': 'Subagent of {who}',
    'rel.byForked': 'Forked from {who}',
@@ -736,6 +797,7 @@ svg{display:block}
    'end.closed': 'Closed through the bridge',
    'end.continued': '/clear started a new session in its window',
    'end.finished': 'Finished',
+   'end.forgotten': 'None of its members had been open for a week',
    'glyph.human': 'You',
    'time.local': ' (local time)'
   },
@@ -760,6 +822,7 @@ svg{display:block}
    'peers.search': '搜索会话',
    'aria.runtime': '应用',
    'filter.all': '全部',
+   'filter.groups': '群聊',
    'group.online': '活跃',
    'group.dormant': '休眠',
    'group.more': '还有 {n} 个未显示，搜索可缩小范围',
@@ -779,6 +842,29 @@ svg{display:block}
    'peers.noMatchHint': '换个应用或清空搜索试试',
    'peers.noneOnline': '现在没有活跃的会话',
    'peers.noneOnlineHint': '休眠的会话在下面折叠的分组里，已结束会话的消息仍在消息列表里',
+   'grp.title': '群聊',
+   'grp.new': '新建群聊',
+   'grp.none': '还没有群聊',
+   'grp.noneHint': '在群聊里，一个成员说的话会送到其他所有成员。',
+   'grp.count': '{n} 个成员',
+   'grp.members': '成员',
+   'grp.name': '名字',
+   'grp.nameHint': '例如 api-review',
+   'grp.who': '选择成员',
+   'grp.create': '创建',
+   'grp.needName': '先起个名字',
+   'grp.needWho': '至少选一个会话',
+   'grp.add': '添加成员',
+   'grp.addThese': '添加',
+   'grp.allIn': '打开的会话都已经在群里了',
+   'grp.cancel': '取消',
+   'grp.remove': '把 {name} 移出群聊',
+   'grp.removeLast': '{name} 是最后一个成员，移出后群聊会关闭',
+   'grp.close': '关闭群聊',
+   'grp.closeSure': '再点一次确认关闭',
+   'grp.write': '在群里发消息',
+   'grp.noMessages': '群里还没有消息',
+   'grp.of': '所在群聊',
    'aria.scope': '消息范围',
    'scope.unacked': '未收到',
    'msg.search': '搜索内容或会话',
@@ -786,7 +872,7 @@ svg{display:block}
    'count.all': '{n} 条消息',
    'count.filtered': '{a} / {b} 条',
    'composer.to': '发给',
-   'composer.pick': '选择会话…',
+   'composer.pick': '选择会话或群聊…',
    'reply.to': '回复 {name}',
    'reply.cancel': '取消回复',
    'composer.body': '内容',
@@ -805,6 +891,7 @@ svg{display:block}
    'empty.firstRun': '还没有会话连上来。',
    'empty.firstRunHint': '还没安装的话先运行 agent-bridge install，再打开一个 Claude Code、Codex 或 Antigravity 会话，它会自动出现在这里。',
    'pause.text': '{pair} 来回太快，已自动暂停',
+   'pause.group': '群聊 {name} 短时间内消息太多，已自动暂停',
    'pause.resume': '恢复',
    'dlv.stale': '等待过久',
    'dlv.title': '{label}：{time}',
@@ -833,6 +920,7 @@ svg{display:block}
    'label.unreceivedN': '未收到 {n}',
    'peer.msgCounts': '发出 {sent} · 收到 {recv} · 未收到 {unread}',
    'kind.session': '会话',
+   'kind.group': '群聊',
    'kind.link': '连线',
    'kind.message': '消息',
    'drawer.aria': '详情',
@@ -847,12 +935,14 @@ svg{display:block}
    'kv.app': '应用',
    'kv.workspace': '目录',
    'kv.sessionId': '会话 ID',
+   'kv.groupId': '群聊 ID',
    'kv.pid': '进程',
    'kv.messages': '消息',
    'kv.sent': '发出',
    'kv.id': '编号',
    'kv.reason': '原因',
    'filter.session': '会话：{name}',
+   'filter.group': '群聊：{name}',
    'filter.edge': '会话：{from} → {to}',
    'filter.clear': '清除筛选',
    'jump.new': '{n} 条新消息 ↓',
@@ -862,7 +952,7 @@ svg{display:block}
    'send.notInList': '该对象不在会话列表里，请手动选择收件人',
    'send.preparing': '准备发给 {name}',
    'send.empty': '内容为空，未发送',
-   'send.pickFirst': '先选择发给哪个会话',
+   'send.pickFirst': '先选择发给谁',
    'send.sending': '发送中…',
    'send.failed': '发送失败：{err}',
    'send.sent': '已发送给 {to}',
@@ -897,6 +987,7 @@ svg{display:block}
    'graph.pausedExchange': '已暂停的来回',
    'graph.replyLink': '回复关系',
    'graph.laneTitle': '{name}：点击查看会话',
+   'graph.laneGroup': '{name}：点击查看群聊',
    'graph.colTitle': '点击查看消息',
    'empty.filterGraph': '这个筛选条件下没有消息',
    'time.now': '刚刚',
@@ -908,6 +999,7 @@ svg{display:block}
    'rel.subagent': '子代理',
    'rel.forked': '分叉',
    'rel.continued': '/clear 之后接续',
+   'rel.member': '群成员',
    'rel.byDispatched': '由 {who} 派出',
    'rel.bySubagent': '{who} 的子代理',
    'rel.byForked': '从 {who} 分叉',
@@ -920,6 +1012,7 @@ svg{display:block}
    'end.closed': '通过 bridge 关闭',
    'end.continued': '窗口里执行了 /clear，换成了新会话',
    'end.finished': '已完成',
+   'end.forgotten': '一周里没有成员在线',
    'glyph.human': '你',
    'time.local': '（本地时间）'
   }
@@ -954,18 +1047,18 @@ svg{display:block}
  var ACTIVE_MS = 6 * 60 * 60 * 1000, DORMANT_CAP = 60;
  var GRAPH_WINDOWS = { '6h': ACTIVE_MS, '24h': DAY_MS, '7d': 7 * DAY_MS, all: Infinity };
  var G = { R_MIN: 15, R_MAX: 26 };
- var RELATION_KINDS = { dispatched: 1, subagent: 1, forked: 1, continued: 1 };
+ var RELATION_KINDS = { dispatched: 1, subagent: 1, forked: 1, continued: 1, member: 1 };
  var SUN_ICON = '<circle cx="8" cy="8" r="3" stroke="currentColor" stroke-width="1.4"/><path d="M8 1.6v1.5M8 12.9v1.5M1.6 8h1.5M12.9 8h1.5M3.5 3.5l1 1M11.5 11.5l1 1M12.5 3.5l-1 1M4.5 11.5l-1 1" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>';
  var MOON_ICON = '<path d="M12.8 10.2A5.5 5.5 0 0 1 5.8 3.2a5.5 5.5 0 1 0 7 7z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>';
  var state = {
-  // messages holds one entry for each text sent; a broadcast is one entry with a delivery for each recipient.
-  // cardOf finds it by the id of any of its deliveries.
+  // messages holds one entry for each text sent; a broadcast is one entry with a delivery for each recipient,
+  // and so is what was written to a group. cardOf finds it by the id of any of its deliveries.
   version: '', loadedFrom: 0, sessions: new Map(), edges: [], pauses: new Map(), messages: [], byId: new Map(), cardOf: new Map(),
   model: null, gmodel: null, layout: null, xf: null,
   view: storedText(KEY_VIEW) === 'graph' ? 'graph' : 'messages',
   rt: 'all', query: '', mq: '',
-  groupOpen: { on: true, dormant: false }, scope: 'all',
-  filter: null, drawer: null, drawerKey: '', reply: null, expanded: new Set(), dlvOpen: new Set(), gwinCount: 0,
+  groupOpen: { groups: true, on: true, dormant: false }, scope: 'all',
+  filter: null, drawer: null, drawerKey: '', draft: null, reply: null, expanded: new Set(), dlvOpen: new Set(), gwinCount: 0,
   follow: true, newSinceFollow: 0, notice: '', noticeParams: null, noticeTimer: null,
   sendKey: '', sendParams: null, sendErr: false,
   flashId: null, flashUntil: 0, flashTimer: null,
@@ -1011,6 +1104,8 @@ svg{display:block}
  function sessionOf(id) { return state.sessions.get(id); }
  function agentOf(id) { return id.slice(0, id.indexOf(':')); }
  function isHuman(id) { return agentOf(id) === 'human'; }
+ function isGroup(id) { return agentOf(id) === 'group'; }
+ function agentName(agent) { return agent === 'group' ? t('kind.group') : AGENTS[agent]; }
  function lineageOf(id) { var s = sessionOf(id); return s ? s.lineage : id; }
  // The session a window shows now; after /clear that is not the one a message went to.
  function currentOf(id) {
@@ -1023,7 +1118,7 @@ svg{display:block}
   if (id === '*') return t('broadcast');
   if (isHuman(id)) return t('name.you');
   var s = sessionOf(id);
-  return s && s.name ? s.name : (s && s.cwd ? shortPath(s.cwd).split('/').pop() : AGENTS[agentOf(id)]) + ' ' + id.slice(id.indexOf(':') + 1).slice(0, 8);
+  return s && s.name ? s.name : (s && s.cwd ? shortPath(s.cwd).split('/').pop() : agentName(agentOf(id))) + ' ' + id.slice(id.indexOf(':') + 1).slice(0, 8);
  }
  function statusOf(s) { return !s.live ? 'offline' : (/^(busy|idle|waiting)$/.test(s.activity) ? s.activity : 'open'); }
  var README_URL = 'https://github.com/anti-entropy-systems/agent-bridge#readme';
@@ -1111,11 +1206,13 @@ svg{display:block}
   if (!(isStaleDelivery(d) || d.state === 'held' || (d.state === 'failed' && d.needs_user)) || Date.now() - d.created_at > DAY_MS) return false;
   var from = lineageOf(d.from), to = lineageOf(d.to);
   return !state.messages.some(function (m) {
-   return m.at > d.created_at && lineageOf(m.from) === from && m.deliveries.some(function (x) { return lineageOf(x.to) === to && (x.state === 'sent' || x.state === 'confirmed'); });
+   return allDeliveries(m).some(function (x) { return x.created_at > d.created_at && lineageOf(x.from) === from && lineageOf(x.to) === to && (x.state === 'sent' || x.state === 'confirmed'); });
   });
  }
  function pairKey(a, b) { return a < b ? a + '\u0001' + b : b + '\u0001' + a; }
- function pauseOf(d) { return state.pauses.get(pairKey(lineageOf(d.from), lineageOf(d.to))); }
+ // A group is paused as a whole, as a pair with itself.
+ function pauseKey(d) { var to = lineageOf(d.to); return pairKey(isGroup(d.to) ? to : lineageOf(d.from), to); }
+ function pauseOf(d) { return state.pauses.get(pauseKey(d)); }
  // Refused because the two were paused.
  function isPausedDelivery(d) { var p = pauseOf(d); return !!p && d.state === 'failed' && d.updated_at >= p.paused_at; }
  function isPaused(m) { return m.deliveries.some(isPausedDelivery); }
@@ -1126,7 +1223,7 @@ svg{display:block}
   var f = state.filter;
   if (!f) return true;
   if (f.type === 'node') return involves(m, f.id);
-  if (f.type === 'edge') return m.from === f.from && recipientsOf(m).indexOf(f.to) !== -1;
+  if (f.type === 'edge') return isOnLink(m, f.from, f.to);
   if (f.type === 'attention') return isPaused(m) || needsAttention(m);
   return true;
  }
@@ -1151,9 +1248,21 @@ svg{display:block}
   var ba = a.activity === 'busy' ? 1 : 0, bb = b.activity === 'busy' ? 1 : 0;
   return bb - ba || lastActiveMs(b) - lastActiveMs(a) || displayName(a.id).localeCompare(displayName(b.id));
  }
- // The sessions a person would call open: no subagents, not the user, not ended ones.
- function openSessions() { return Array.from(state.sessions.values()).filter(function (s) { return s.live && s.kind === 'session' && s.agent !== 'human'; }); }
+ // The sessions a person would call open: no subagents, not the user, no group chats, not ended ones.
+ function openSessions() { return Array.from(state.sessions.values()).filter(function (s) { return s.live && s.kind === 'session' && s.agent !== 'human' && s.agent !== 'group'; }); }
  // ---- end activity
+ // ---- group chats
+ function openGroups() {
+  return Array.from(state.sessions.values()).filter(function (s) { return s.live && s.agent === 'group'; })
+   .sort(function (a, b) { return lastActiveMs(b) - lastActiveMs(a) || a.name.localeCompare(b.name); });
+ }
+ // Each member as its window is now. One that ended long ago may not be loaded.
+ function membersOf(g) { return g.members.map(function (id) { var s = currentOf(id); return s ? s.id : id; }); }
+ function groupsOf(id) {
+  var lineage = lineageOf(id);
+  return openGroups().filter(function (g) { return g.members.some(function (m) { return lineageOf(m) === lineage; }); });
+ }
+ // ---- end group chats
  // ---- header
  function renderTop() {
   els.conn.setAttribute('data-state', state.conn);
@@ -1176,7 +1285,7 @@ svg{display:block}
    h('span', { class: 'row-1' }, [
     h('span', { class: 'dot ' + status }),
     h('span', { class: 'row-name', text: name }),
-    h('span', { class: 'rt rt-' + s.agent, text: AGENTS[s.agent] }),
+    h('span', { class: 'rt rt-' + s.agent, text: agentName(s.agent) }),
     waiting ? h('span', { class: 'unread', title: t('unread.title', { n: waiting }), text: String(waiting) }) : null
    ]),
    h('span', { class: 'row-2' }, [
@@ -1187,6 +1296,33 @@ svg{display:block}
   ]);
  }
  function relationText(key, id) { return t(key, { who: displayName(id) }); }
+ function groupRow(g, selected) {
+  var ms = lastActiveMs(g), members = membersOf(g);
+  return h('button', { type: 'button', class: 'row', 'data-session': g.id, 'aria-pressed': String(selected), title: [g.name].concat(members.map(displayName)).join('\n') }, [
+   h('span', { class: 'row-1' }, [h('span', { class: 'dot group' }), h('span', { class: 'row-name', text: g.name }), h('span', { class: 'rt rt-group', text: t('kind.group') })]),
+   h('span', { class: 'row-2' }, [
+    h('span', { class: 'ws', text: t('grp.count', { n: members.length }) }),
+    h('span', { class: 'sep', text: '·' }),
+    h('span', { class: 'seen', 'data-seen': ms, text: relTime(ms) })
+   ])
+  ]);
+ }
+ // Group chats come first, under a heading that also makes new ones. Choosing an app hides them, and so does a search that finds none.
+ function groupSection(q, selected) {
+  var only = state.rt === 'group', all = openGroups();
+  var found = all.filter(function (g) { return !q || [g.id, g.name].concat(membersOf(g).map(displayName)).join(' ').toLowerCase().indexOf(q) !== -1; });
+  if (!snapshotSeen || !(only || (state.rt === 'all' && (q ? found.length : all.length || openSessions().length)))) return [];
+  var open = only || state.groupOpen.groups || !!q;
+  var plus = sv('svg', { viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': 'true' });
+  plus.appendChild(sv('path', { d: 'M8 3.5v9M3.5 8h9', stroke: 'currentColor', 'stroke-width': 1.5, 'stroke-linecap': 'round' }));
+  var nodes = [h('div', { class: 'grp-row' }, [
+   groupHead('groups', t('grp.title'), found.length, open),
+   h('button', { type: 'button', class: 'icon-btn', 'data-action': 'new-group', 'aria-label': t('grp.new'), title: t('grp.new') }, [plus])
+  ])];
+  if (open) found.forEach(function (g) { nodes.push(groupRow(g, g.id === selected)); });
+  if (only && !found.length) nodes.push(h('div', { class: 'empty-note' }, all.length ? [h('b', { text: t('peers.noMatch') }), t('peers.noMatchHint')] : [h('b', { text: t('grp.none') }), t('grp.noneHint')]));
+  return nodes;
+ }
  function unreceivedBy(id) {
   return state.messages.filter(function (m) { return m.deliveries.some(function (d) { return d.to === id && isUnreceived(d) && d.state !== 'failed'; }); }).length;
  }
@@ -1198,9 +1334,10 @@ svg{display:block}
    return (state.rt === 'all' || s.agent === state.rt) && (!q || [displayName(s.id), s.cwd, s.id].join(' ').toLowerCase().indexOf(q) !== -1);
   }).sort(byActivity);
   var tiers = { on: rows.filter(function (s) { return isActive(s, now); }), dormant: rows.filter(function (s) { return !isActive(s, now); }) };
-  var sel = state.drawer && state.drawer.kind === 'session' ? state.drawer.id : null, nodes = [];
+  var sel = state.drawer && state.drawer.kind === 'session' ? state.drawer.id : null, nodes = groupSection(q, sel);
   els.sideCount.textContent = tiers.on.length ? String(tiers.on.length) : '';
-  if (!open.length) { if (snapshotSeen) nodes.push(h('div', { class: 'empty-note' }, [h('b', { text: t('peers.none') }), t('peers.noneHint'), h('div', {}, [readmeLink(t('link.install'))])])); }
+  if (state.rt === 'group' || (q && nodes.length && !rows.length)) { /* the group chats are all there is to list */ }
+  else if (!open.length) { if (snapshotSeen) nodes.push(h('div', { class: 'empty-note' }, [h('b', { text: t('peers.none') }), t('peers.noneHint'), h('div', {}, [readmeLink(t('link.install'))])])); }
   else if (!rows.length) nodes.push(h('div', { class: 'empty-note' }, [h('b', { text: t('peers.noMatch') }), t('peers.noMatchHint')]));
   else {
    // Active sessions are always listed; dormant ones fold away (a search opens them).
@@ -1224,17 +1361,19 @@ svg{display:block}
  function renderSendTargets() {
   var now = Date.now(), live = openSessions().sort(byActivity);
   var option = function (s) {
-   var text = short(displayName(s.id), 48) + ' · ' + AGENTS[s.agent] + (s.cwd ? ' · ' + shortPath(s.cwd) : '');
+   var text = short(displayName(s.id), 48) + ' · ' + agentName(s.agent) + (s.cwd ? ' · ' + shortPath(s.cwd) : '');
    return { id: s.id, text: text };
   };
   var act = live.filter(function (s) { return isActive(s, now); }).map(option);
   var rest = live.filter(function (s) { return !isActive(s, now); }).map(option).sort(function (a, b) { return a.text.localeCompare(b.text); });
-  var key = JSON.stringify([act, rest]);
+  var groups = openGroups().map(function (g) { return { id: g.id, text: short(g.name, 48) + ' · ' + t('grp.count', { n: g.members.length }) }; });
+  var key = JSON.stringify([act, groups, rest]);
   if (els.to.getAttribute('data-key') === key) return;
   var current = els.to.value;
   var node = function (o) { return h('option', { value: o.id, text: o.text }); };
   // No default recipient: a broadcast reaches every session, so it must be an explicit choice.
   var options = [h('option', { value: '', text: t('composer.pick'), disabled: 'disabled' })].concat(act.map(node));
+  if (groups.length) options.push(h('optgroup', { label: t('grp.title') }, groups.map(node)));
   if (rest.length) options.push(h('optgroup', { label: t('group.dormant') }, rest.map(node)));
   if (live.length) options.push(h('option', { value: '*', text: t('broadcast') }));
   els.to.replaceChildren.apply(els.to, options);
@@ -1246,7 +1385,7 @@ svg{display:block}
  function renderFilters() {
   var f = state.filter, nodes = [];
   if (f) {
-   var text = f.type === 'node' ? t('filter.session', { name: displayName(f.id) }) : (f.type === 'edge' ? t('filter.edge', { from: displayName(f.from), to: displayName(f.to) }) : t('attn.label'));
+   var text = f.type === 'node' ? t(isGroup(f.id) ? 'filter.group' : 'filter.session', { name: displayName(f.id) }) : (f.type === 'edge' ? t('filter.edge', { from: displayName(f.from), to: displayName(f.to) }) : t('attn.label'));
    nodes.push(h('span', { class: 'fchip' }, [h('span', { text: text }), h('button', { type: 'button', 'data-action': 'clear-filter', 'aria-label': t('filter.clear'), title: t('filter.clear'), text: '×' })]));
   }
   if (state.notice) nodes.push(h('span', { class: 'count', text: t(state.notice, state.noticeParams) }));
@@ -1286,7 +1425,7 @@ svg{display:block}
  }
  function pauseBanner(p) {
   return h('div', { class: 'pause-banner', role: 'status' }, [
-   h('span', { class: 'pause-text', text: t('pause.text', { pair: pairLabel(p) }) }),
+   h('span', { class: 'pause-text', text: isGroup(p.a) ? t('pause.group', { name: displayName(p.a) }) : t('pause.text', { pair: pairLabel(p) }) }),
    h('button', { type: 'button', class: 'btn', 'data-action': 'resume', 'data-a': p.a, 'data-b': p.b, text: t('pause.resume') })
   ]);
  }
@@ -1316,13 +1455,21 @@ svg{display:block}
   if (open) list.forEach(function (d) {
    if (d.detail && !isPausedDelivery(d)) nodes.push(h('span', { class: 'dlv-why', text: list.length > 1 ? t('dlv.why', { name: displayName(d.to), why: d.detail }) : d.detail }));
   });
+  var note = groupNote(m);
+  if (note) nodes.push(h('span', { class: 'dlv-why', text: note }));
   return nodes;
+ }
+ // What the group says about the whole that its copies do not tell one by one: who was away.
+ function groupNote(m) {
+  if (!m.whole || !m.copies.length || m.whole.state === 'failed') return '';
+  return m.copies.reduce(function (text, d) { return text.replace(d.to + ': ' + d.detail, function () { return ''; }); }, m.whole.detail || '').trim();
  }
  function messageCard(m) {
   var paused = isPaused(m), flashing = state.flashId === m.id && Date.now() < state.flashUntil;
   var head = h('div', { class: 'card-head' }, [
-   h('span', { class: 'from-dot', style: rtStyle(agentOf(m.from)) }),
-   h('span', { class: 'route' }, [h('span', { title: displayName(m.from), text: displayName(m.from) }), h('span', { class: 'arr', text: '→' }), h('span', { class: 'to', title: displayName(m.to), text: displayName(m.to) })]),
+   h('span', { class: 'from-dot' + (isGroup(m.from) ? ' group' : ''), style: rtStyle(agentOf(m.from)) }),
+   h('span', { class: 'route' }, [h('span', { title: displayName(m.from), text: displayName(m.from) })].concat(m.from === m.to ? [] : [h('span', { class: 'arr', text: '→' }), h('span', { class: 'to', title: displayName(m.to), text: displayName(m.to) })])),
+   isGroup(m.to) ? h('span', { class: 'rt rt-group', text: t('kind.group') }) : null,
    paused ? h('span', { class: 'flag', text: t('flag.paused') }) : null,
    h('time', { class: 'time', datetime: new Date(m.at).toISOString(), title: stampTitle(m.at), text: msgTime(m.at) })
   ]);
@@ -1411,7 +1558,7 @@ svg{display:block}
  }
  function msgItem(m) {
   return h('button', { type: 'button', class: 'dr-item', 'data-action': 'open-msg', 'data-id': m.id }, [
-   h('span', { class: 'dr-item-1' }, [h('span', { text: displayName(m.from) + ' → ' + displayName(m.to) }), h('time', { text: msgTime(m.at) })]),
+   h('span', { class: 'dr-item-1' }, [h('span', { text: displayName(m.from) + (m.from === m.to ? '' : ' → ' + displayName(m.to)) }), h('time', { text: msgTime(m.at) })]),
    h('span', { class: 'dr-item-2', text: firstLine(m.body) })
   ]);
  }
@@ -1425,6 +1572,7 @@ svg{display:block}
   var counts = t('peer.msgCounts', { sent: node.sent, recv: node.recv, unread: unreceivedBy(id) });
   var recent = state.messages.filter(function (m) { return involves(m, id); }).slice(-8).reverse();
   var parts = [h('div', { class: 'dr-sec' }, [h('h4', { text: t('drawer.recent') }), msgList(recent, t('drawer.noRecent'))])];
+  if (s.agent === 'group') return groupDrawer(s, node.recv, recent);
   if (s.agent === 'human') return [h('dl', { class: 'kv' }, kvRows([[t('kv.messages'), counts]]))].concat(parts);
   var relations = relationsOf(id);
   if (relations.length) parts.unshift(h('div', { class: 'dr-sec' }, [h('h4', { text: t('drawer.relations') }), h('div', { class: 'dr-list' }, relations.map(function (r) {
@@ -1432,9 +1580,15 @@ svg{display:block}
     h('span', { class: 'dr-item-1' }, [h('span', { text: relationText(r.key, r.other) }), h('time', { text: msgTime(r.at) })])
    ]);
   }))]));
+  var groups = groupsOf(id);
+  if (groups.length) parts.unshift(h('div', { class: 'dr-sec' }, [h('h4', { text: t('grp.of') }), h('div', { class: 'dr-list' }, groups.map(function (g) {
+   return h('button', { type: 'button', class: 'dr-item', 'data-action': 'open-session', 'data-id': g.id }, [
+    h('span', { class: 'dr-item-1' }, [h('i', { class: 'dot group' }), h('span', { text: g.name }), h('time', { text: t('grp.count', { n: g.members.length }) })])
+   ]);
+  }))]));
   var rows = [
    [t('kv.status'), s.live ? t('status.' + statusOf(s)) : t('status.ended', { time: relTime(s.ended_at) })],
-   [t('kv.app'), AGENTS[s.agent]],
+   [t('kv.app'), agentName(s.agent)],
    [t('kv.workspace'), s.cwd ? copyValue(s.cwd) : '—'],
    [t('kv.sessionId'), copyValue(s.id)],
    [t('kv.pid'), s.pid ? String(s.pid) : '—', 'mono'],
@@ -1446,6 +1600,119 @@ svg{display:block}
    ? h('div', { class: 'dr-actions' }, [h('button', { type: 'button', class: 'btn-ink', 'data-action': 'dm', 'data-id': id, text: t('action.message') })]) : null;
   return [h('dl', { class: 'kv' }, kvRows(rows)), action].concat(parts).filter(Boolean);
  }
+ // ---- group chats: what is being chosen in the open drawer
+ function newDraft() { return { name: '', q: '', picks: new Set(), order: new Map(), adding: false, sure: false, busy: false, error: '' }; }
+ // The sessions to choose from, except those in `skip`. They keep the order they had at first: a list must not move under the pointer.
+ function pickList(skip, none) {
+  var d = state.draft, q = d.q.trim().toLowerCase();
+  var open = openSessions().sort(byActivity).filter(function (s) { return skip.indexOf(s.id) === -1; });
+  open.forEach(function (s) { if (!d.order.has(s.id)) d.order.set(s.id, d.order.size); });
+  open.sort(function (a, b) { return d.order.get(a.id) - d.order.get(b.id); });
+  var found = open.filter(function (s) { return !q || [displayName(s.id), s.cwd, s.id].join(' ').toLowerCase().indexOf(q) !== -1; });
+  var find = h('input', { type: 'search', class: 'dr-input dr-find', 'data-draft': 'q', placeholder: t('peers.search'), 'aria-label': t('peers.search'), autocomplete: 'off' });
+  find.value = d.q;
+  setHidden(find, open.length <= 8);
+  var rows = found.slice(0, DORMANT_CAP).map(function (s) {
+   return h('label', { class: 'pick', title: [displayName(s.id), s.cwd].filter(Boolean).join('\n') }, [
+    h('input', { type: 'checkbox', 'data-pick': s.id, checked: d.picks.has(s.id) ? '' : null }),
+    h('span', { class: 'row-name', text: displayName(s.id) }),
+    h('span', { class: 'ws', text: s.cwd ? shortPath(s.cwd) : '' }),
+    h('span', { class: 'rt rt-' + s.agent, text: agentName(s.agent) })
+   ]);
+  });
+  if (!rows.length) rows.push(h('div', { class: 'dr-empty', text: open.length ? t('peers.noMatch') : none }));
+  if (found.length > DORMANT_CAP) rows.push(h('div', { class: 'grp-more', text: t('group.more', { n: found.length - DORMANT_CAP }) }));
+  return [find, h('div', { class: 'dr-pick' }, rows)];
+ }
+ function picked(skip) { return openSessions().map(function (s) { return s.id; }).filter(function (id) { return state.draft.picks.has(id) && skip.indexOf(id) === -1; }); }
+ function draftFoot(action, id, label, n, more) {
+  return h('div', { class: 'dr-foot' }, [
+   state.draft.error ? h('div', { class: 'dr-err', role: 'alert', text: state.draft.error }) : null,
+   h('div', { class: 'dr-actions' }, [h('button', { type: 'button', class: 'btn-ink', 'data-action': action, 'data-id': id, text: label + (n ? ' · ' + t('grp.count', { n: n }) : '') }), more])
+  ]);
+ }
+ function newGroupDrawer() {
+  var name = h('input', { type: 'text', class: 'dr-input', 'data-draft': 'name', maxlength: 60, placeholder: t('grp.nameHint'), autocomplete: 'off' });
+  name.value = state.draft.name;
+  return [h('label', { class: 'dr-field' }, [t('grp.name'), name]), h('div', { class: 'dr-sec' }, [h('h4', { text: t('grp.who') })])]
+   .concat(pickList([], t('peers.none')), draftFoot('create-group', '', t('grp.create'), picked([]).length));
+ }
+ function groupDrawer(g, received, recent) {
+  var d = state.draft, members = membersOf(g), rows = [[t('kv.groupId'), copyValue(g.id)], [t('seen.last'), relTime(lastActiveMs(g))], [t('kv.messages'), t('count.msgs', { n: received })]];
+  if (!g.live) rows.unshift([t('kv.status'), t('status.ended', { time: relTime(g.ended_at) })], [t('kv.reason'), g.end_reason === 'gone' ? t('end.forgotten') : lookup('end.', g.end_reason)]);
+  var list = members.map(function (id) {
+   var s = sessionOf(id), name = displayName(id), tip = t(members.length > 1 ? 'grp.remove' : 'grp.removeLast', { name: name });
+   return h('div', { class: 'mem' }, [
+    h('button', { type: 'button', class: 'mem-open', 'data-action': 'open-session', 'data-id': id, disabled: s ? null : 'disabled', title: [name, t('status.' + (s ? statusOf(s) : 'offline')), s && s.cwd].filter(Boolean).join('\n') }, [
+     h('span', { class: 'dot ' + (s ? statusOf(s) : 'offline') }), h('span', { class: 'row-name', text: name }), h('span', { class: 'rt rt-' + agentOf(id), text: agentName(agentOf(id)) })
+    ]),
+    g.live ? h('button', { type: 'button', class: 'mem-x', 'data-action': members.length > 1 ? 'remove-member' : 'close-group', 'data-id': g.id, 'data-member': id, 'aria-label': tip, title: tip, text: '×' }) : null
+   ]);
+  });
+  var out = [h('dl', { class: 'kv' }, kvRows(rows))];
+  if (g.live) out.push(h('div', { class: 'dr-actions' }, [
+   h('button', { type: 'button', class: 'btn-ink', 'data-action': 'dm', 'data-id': g.id, text: t('grp.write') }),
+   h('button', { type: 'button', class: 'btn' + (d.sure ? ' danger' : ''), 'data-action': 'close-group', 'data-id': g.id, text: t(d.sure ? 'grp.closeSure' : 'grp.close') })
+  ]));
+  if (d.error && !d.adding) out.push(h('div', { class: 'dr-err', role: 'alert', text: d.error }));
+  out.push(h('div', { class: 'dr-sec' }, [
+   h('h4', { text: t('grp.members') + ' · ' + members.length }), h('div', { class: 'dr-list' }, list),
+   g.live && !d.adding ? h('div', { class: 'dr-actions', style: 'margin-top:8px' }, [h('button', { type: 'button', class: 'btn', 'data-action': 'show-add', text: t('grp.add') })]) : null
+  ]));
+  // While members are being chosen, the list and its button are the end of the drawer.
+  if (g.live && d.adding) {
+   return out.concat(pickList(members, t('grp.allIn')), draftFoot('add-members', g.id, t('grp.addThese'), picked(members).length,
+    h('button', { type: 'button', class: 'btn', 'data-action': 'show-add', text: t('grp.cancel') })));
+  }
+  return out.concat(h('div', { class: 'dr-sec' }, [h('h4', { text: t('drawer.recent') }), msgList(recent, t('grp.noMessages'))]));
+ }
+ function refuse(key) { state.draft.error = t(key); renderPanels(); }
+ // Resolves with the group as it is then, or with nothing if it did not work; the drawer says why.
+ async function changeGroup(action, group, members) {
+  var d = state.draft;
+  if (d.busy) return null;
+  d.busy = true; d.error = '';
+  try {
+   var g = (await post('/api/groups', { action: action, group: group, members: members })).group;
+   state.sessions.set(g.id, g);
+   d.adding = false; d.sure = false; d.picks.clear();
+   return g;
+  } catch (e) { d.error = e.message; return null; }
+  finally { d.busy = false; renderAll(); }
+ }
+ async function createGroup() {
+  var name = state.draft.name.trim(), members = picked([]);
+  if (!name) return refuse('grp.needName');
+  if (!members.length) return refuse('grp.needWho');
+  var g = await changeGroup('create', name, members);
+  if (!g) return;
+  if (!els.body.value && !state.reply) els.to.value = g.id; // nothing is being written to anybody else
+  openDrawer({ kind: 'session', id: g.id });
+ }
+ function addMembers(id) {
+  var members = picked(membersOf(sessionOf(id)));
+  if (!members.length) return refuse('grp.needWho');
+  changeGroup('add', id, members);
+ }
+ function toggleAdd() { var d = state.draft; d.adding = !d.adding; d.error = ''; d.q = ''; d.picks.clear(); d.order.clear(); renderPanels(); }
+ function closeGroup(id) {
+  if (state.draft.sure) changeGroup('close', id);
+  else { state.draft.sure = true; renderPanels(); }
+ }
+ function onDraftInput(e) {
+  var field = e.target.getAttribute('data-draft'), pick = e.target.getAttribute('data-pick'), d = state.draft;
+  if (field) d[field] = e.target.value;
+  else if (pick) {
+   if (e.target.checked) d.picks.add(pick); else d.picks.delete(pick);
+   e.target.toggleAttribute('checked', e.target.checked); // what renderDrawer compares
+  } else return;
+  d.error = '';
+  renderPanels();
+ }
+ function onDraftKey(e) {
+  if (e.key === 'Enter' && !e.isComposing && e.target.getAttribute('data-draft') === 'name') { e.preventDefault(); createGroup(); }
+ }
+ // ---- end group chats
  function messageDrawer(id) {
   var m = state.byId.get(id);
   if (!m) return [h('div', { class: 'dr-empty', text: t('drawer.msgOutside') })];
@@ -1458,8 +1725,8 @@ svg{display:block}
   ];
  }
  function edgeDrawer(d) {
-  var msgs = state.messages.filter(function (m) { return m.from === d.from && recipientsOf(m).indexOf(d.to) !== -1; });
-  var waiting = msgs.filter(function (m) { return isUnreceived(deliveryFor(m, d.to)); }).length;
+  var msgs = state.messages.filter(function (m) { return isOnLink(m, d.from, d.to); });
+  var waiting = msgs.filter(function (m) { return isGroup(d.to) ? m.deliveries.some(isUnreceived) : isUnreceived(deliveryFor(m, d.to)); }).length;
   var relations = state.edges.filter(function (e) { return e.parent === d.from && e.child === d.to; })
    .map(function (e) { return [t('rel.' + e.kind), msgTime(e.at)]; });
   return [
@@ -1471,31 +1738,35 @@ svg{display:block}
   var d = state.drawer;
   setHidden(els.drawer, !d);
   if (!d) { state.drawerKey = ''; return; }
-  var kind, title, body;
-  if (d.kind === 'session') { kind = t(sessionOf(d.id).kind === 'subagent' ? 'rel.subagent' : 'kind.session'); title = displayName(d.id); body = sessionDrawer(d.id); }
+  var kind, title, body, key = JSON.stringify(d), same = key === state.drawerKey;
+  if (!same) state.draft = newDraft();
+  if (d.kind === 'new-group') { kind = t('kind.group'); title = t('grp.new'); body = newGroupDrawer(); }
+  else if (d.kind === 'session') { kind = t(isGroup(d.id) ? 'kind.group' : (sessionOf(d.id).kind === 'subagent' ? 'rel.subagent' : 'kind.session')); title = displayName(d.id); body = sessionDrawer(d.id); }
   else if (d.kind === 'edge') { kind = t('kind.link'); title = displayName(d.from) + ' → ' + displayName(d.to); body = edgeDrawer(d); }
   else {
    var m = state.byId.get(d.id);
    kind = t('kind.message'); title = m ? firstLine(m.body) : t('kind.message'); body = messageDrawer(d.id);
   }
-  var key = JSON.stringify(d), scroll = els.drawerBody.scrollTop;
+  var scroll = els.drawerBody.scrollTop, old = Array.from(els.drawerBody.children);
   els.drawerKind.textContent = kind;
   els.drawerTitle.textContent = title;
   els.drawerTitle.setAttribute('title', title);
-  els.drawerBody.replaceChildren.apply(els.drawerBody, body);
-  els.drawerBody.scrollTop = key === state.drawerKey ? scroll : 0;
+  // What has not changed stays: a name being typed must survive whatever arrives meanwhile.
+  if (same && old.length === body.length) body.forEach(function (node, i) { if (!old[i].isEqualNode(node)) old[i].replaceWith(node); });
+  else els.drawerBody.replaceChildren.apply(els.drawerBody, body);
+  els.drawerBody.scrollTop = same ? scroll : 0;
   state.drawerKey = key;
  }
  // ---- composer
  function replyTo(id) {
   var m = state.byId.get(id);
   if (!m) return;
-  // Answer who wrote it; to what you wrote yourself, add something for who got it.
-  var ends = [m.from, m.to].filter(function (x) { return x !== '*' && !isHuman(x); }).map(currentOf);
+  // Answer who wrote it, or the group it was written in; to what you wrote yourself, add something for who got it.
+  var ends = (isGroup(m.to) ? [m.to, m.from] : [m.from, m.to]).filter(function (x) { return x !== '*' && !isHuman(x); }).map(currentOf);
   var target = ends.filter(function (s) { return s.live; })[0];
   if (!target && ends.length) { flashNotice('notice.closedReply'); return; }
   if (target) els.to.value = target.id;
-  state.reply = { id: m.deliveries[0].id, from: m.from, target: target ? target.id : null };
+  state.reply = { id: isGroup(m.to) ? m.id : m.deliveries[0].id, from: m.from, target: target ? target.id : null };
   renderComposerReply();
   setSendStatus(target ? '' : 'send.notInList', !target);
   els.body.focus();
@@ -1563,7 +1834,7 @@ svg{display:block}
   setHidden(els.peerSvg, swim);
   setHidden(els.swimView, !swim);
   var m = state.gmodel;
-  var sessions = Array.from(m.shown).filter(function (id) { return !isHuman(id); }).length;
+  var sessions = Array.from(m.shown).filter(function (id) { return !isHuman(id) && !isGroup(id); }).length;
   var hidden = openSessions().filter(function (s) { return !m.shown.has(s.id); }).length;
   els.graphSummary.textContent = !state.messages.length ? t('empty.none')
    : (swim ? t('graph.swimSummary', { n: Math.min(SWIM_LATEST, state.messages.length) })
@@ -1619,6 +1890,12 @@ svg{display:block}
   else if (act === 'open-msg') openDrawer({ kind: 'message', id: t.getAttribute('data-id') });
   else if (act === 'open-session') selectSession(t.getAttribute('data-id'));
   else if (act === 'dm') writeTo(t.getAttribute('data-id'));
+  else if (act === 'new-group') openDrawer({ kind: 'new-group' });
+  else if (act === 'create-group') createGroup();
+  else if (act === 'show-add') toggleAdd();
+  else if (act === 'add-members') addMembers(t.getAttribute('data-id'));
+  else if (act === 'remove-member') changeGroup('remove', t.getAttribute('data-id'), [t.getAttribute('data-member')]);
+  else if (act === 'close-group') closeGroup(t.getAttribute('data-id'));
   else if (act === 'clear-filter') clearFilter();
   else if (act === 'dlv-toggle') { var id = t.getAttribute('data-id'); if (state.dlvOpen.has(id)) state.dlvOpen.delete(id); else state.dlvOpen.add(id); renderStream(); }
   else if (act === 'show-all') { state.gwin = 'all'; storeText(KEY_WIN, 'all'); renderAll(); }
@@ -1653,7 +1930,7 @@ svg{display:block}
   if (winEmpty) { els.peerLayer.replaceChildren(); return; }
   var ids = new Set(active.map(function (n) { return n.id; }));
   var visEdges = model.edges.filter(function (e) { return ids.has(e.from) && ids.has(e.to); });
-  var relations = state.edges.filter(function (e) { return ids.has(e.parent) && ids.has(e.child); });
+  var relations = state.edges.concat(memberLinks()).filter(function (e) { return ids.has(e.parent) && ids.has(e.child); });
   var ties = visEdges.concat(relations.map(function (e) { return { from: e.parent, to: e.child, count: 1 }; }));
   var laid = active.length ? layoutFor(active, ties) : { pos: new Map() };
   state.layout = laid.pos;
@@ -1694,9 +1971,10 @@ svg{display:block}
   relations.forEach(function (e) {
    var geo = edgeGeom(px.get(e.parent), px.get(e.child), radii.get(e.parent), radii.get(e.child), false, 0);
    var dim = !!filter && !(filter.type === 'attention' || (filter.type === 'node' && (e.parent === filter.id || e.child === filter.id)) || (e.parent === filter.from && e.child === filter.to));
-   edgesG.appendChild(sv('path', { class: 'g-rel rel-' + e.kind + (dim ? ' dim' : ''), d: geo.d, 'marker-end': 'url(#mk-rel)', 'data-from': e.parent, 'data-to': e.child }));
+   edgesG.appendChild(sv('path', { class: 'g-rel rel-' + e.kind + (dim ? ' dim' : ''), d: geo.d, 'marker-end': e.kind === 'member' ? null : 'url(#mk-rel)', 'data-from': e.parent, 'data-to': e.child }));
+   if ((state.pulse.get(e.parent + '\u0001' + e.child) || 0) > now) pulseG.appendChild(sv('path', { class: 'g-edge pulse', d: geo.d, 'stroke-width': 1.6 }));
    var hit = sv('path', { class: 'g-hit', d: geo.d, 'data-from': e.parent, 'data-to': e.child });
-   hit.appendChild(sv('title', {}, displayName(e.parent) + ' → ' + displayName(e.child) + '\n' + t('rel.' + e.kind) + ' · ' + msgTime(e.at)));
+   hit.appendChild(sv('title', {}, displayName(e.parent) + ' → ' + displayName(e.child) + '\n' + t('rel.' + e.kind) + (e.at ? ' · ' + msgTime(e.at) : '')));
    hitG.appendChild(hit);
   });
   renderRelationLegend(relations);
@@ -1742,20 +2020,22 @@ svg{display:block}
  function nodeGroupPx(node, q, r, filter, dim) {
   var s = node.session, name = displayName(node.id), status = statusOf(s);
   var selected = !!(filter && filter.type === 'node' && filter.id === node.id);
-  var cls = 'g-node' + (s.agent === 'human' ? ' is-human' : '') + (s.live ? '' : ' is-offline') + (selected ? ' selected' : '') + (dim ? ' dim' : '');
+  var cls = 'g-node' + (s.agent === 'human' ? ' is-human' : '') + (s.agent === 'group' ? ' is-group' : '') + (s.live ? '' : ' is-offline') + (selected ? ' selected' : '') + (dim ? ' dim' : '');
   var g = sv('g', { class: cls, transform: 'translate(' + round1(q.x) + ' ' + round1(q.y) + ')', 'data-node': node.id, tabindex: '0', role: 'button', 'aria-label': name, style: rtStyle(s.agent) });
   var children = [
    sv('title', {}, tooltipFor(node)),
-   sv('circle', { class: 'g-body', cx: 0, cy: 0, r: r }),
+   s.agent === 'group' ? sv('rect', { class: 'g-body', x: round1(-r * 0.92), y: round1(-r * 0.92), width: round1(r * 1.84), height: round1(r * 1.84), rx: round1(r * 0.42) }) : sv('circle', { class: 'g-body', cx: 0, cy: 0, r: r }),
    s.agent === 'human' ? sv('text', { class: 'g-glyph', x: 0, y: 4, 'text-anchor': 'middle' }, t('glyph.human')) : null,
+   s.agent === 'group' ? sv('text', { class: 'g-glyph', x: 0, y: 4, 'text-anchor': 'middle' }, s.members.length) : null,
    s.agent === 'human' ? null : sv('text', { class: 'g-name', x: 0, y: r + 16, 'text-anchor': 'middle' }, short(name, 20))
   ];
-  if (s.agent !== 'human' && (status === 'busy' || status === 'idle')) children.push(sv('circle', { class: 'g-status ' + status, cx: round1(r * 0.72), cy: round1(r * 0.72), r: 4 }));
+  if (s.agent !== 'human' && s.agent !== 'group' && (status === 'busy' || status === 'idle')) children.push(sv('circle', { class: 'g-status ' + status, cx: round1(r * 0.72), cy: round1(r * 0.72), r: 4 }));
   return appendAll(g, children);
  }
  function tooltipFor(node) {
+  if (isGroup(node.id)) return [displayName(node.id), t('kind.group') + ' · ' + t('grp.count', { n: node.session.members.length }), t('count.msgs', { n: node.recv })].join('\n');
   var lines = [displayName(node.id), t('node.sentRecv', { sent: node.sent, recv: node.recv })];
-  if (node.session.agent !== 'human') lines.splice(1, 0, AGENTS[node.session.agent] + ' · ' + t('status.' + statusOf(node.session)), shortPath(node.session.cwd));
+  if (node.session.agent !== 'human') lines.splice(1, 0, agentName(node.session.agent) + ' · ' + t('status.' + statusOf(node.session)), shortPath(node.session.cwd));
   return lines.join('\n');
  }
  function edgeLabelLines(e, compact) {
@@ -1784,7 +2064,8 @@ svg{display:block}
   if (filter) msgs = base.filter(matchesFilter).slice(-SWIM_FILTER_MAX);
   else msgs = base.slice(-SWIM_LATEST);
   var present = new Set();
-  msgs.forEach(function (m) { present.add(m.from); recipientsOf(m).forEach(function (r) { present.add(r); }); });
+  msgs.forEach(function (m) { present.add(m.from); hopsOf(m).forEach(function (hop) { present.add(hop.to); }); });
+  if (msgs.length && filter && (filter.type === 'node' || isGroup(filter.from || ''))) present.add(filter.id || filter.to); // a member may only have listened
   var lanes = model.nodes.filter(function (n) { return present.has(n.id); }), laneAt = new Map();
   lanes.forEach(function (n, i) { laneAt.set(n.id, i); });
   var wrap = els.swimWrap, avail = wrap.clientWidth || 960, availH = wrap.clientHeight || 420;
@@ -1807,7 +2088,8 @@ svg{display:block}
    if (i % 2) out.push(sv('rect', { class: 'sw-band-bg', x: 0, y: TOP + i * LANE, width: width, height: LANE }));
    out.push(sv('line', { class: 'sw-lane', x1: LEFT - 12, y1: y, x2: width - 12, y2: y }));
    var label = sv('text', { class: 'sw-lane-label' + (isHuman(n.id) ? ' human' : ''), x: 16, y: y + 4, 'data-node': n.id }, short(displayName(n.id), 26));
-   label.appendChild(sv('title', {}, t('graph.laneTitle', { name: displayName(n.id) })));
+   label.appendChild(sv('title', {}, t(isGroup(n.id) ? 'graph.laneGroup' : 'graph.laneTitle', { name: displayName(n.id) })));
+   if (isGroup(n.id)) out.push(sv('rect', { class: 'sw-lane-group', x: 5, y: y - 3.5, width: 7, height: 7, rx: 2 }));
    out.push(label);
   });
   var step = Math.max(1, Math.ceil(56 / colW));
@@ -1827,20 +2109,23 @@ svg{display:block}
   msgs.forEach(function (m, i) {
    var x = colX(i), ys = laneY(m.from), g = sv('g', { class: 'sw-col', 'data-msg': m.id });
    g.appendChild(sv('rect', { class: 'sw-col-hit', x: round1(x - colW / 2), y: TOP - 6, width: colW, height: bottom - TOP + 12 }));
-   recipientsOf(m).forEach(function (r) {
+   hopsOf(m).forEach(function (hop) {
+    var r = hop.to;
     if (r === m.from || !laneAt.has(r)) return;
     var yr = laneY(r), dir = yr > ys ? 1 : -1, tip = yr - dir * 6, base = tip - dir * 8;
     g.appendChild(sv('line', { class: 'sw-line', x1: x, y1: ys, x2: x, y2: base }));
     g.appendChild(sv('polygon', { class: 'sw-arrow', points: round1(x) + ',' + round1(tip) + ' ' + round1(x - 4) + ',' + round1(base) + ' ' + round1(x + 4) + ',' + round1(base) }));
-    g.appendChild(sv('circle', { class: 'sw-state st-' + deliveryFor(m, r).state, cx: round1(x), cy: yr, r: 4.5 }));
+    g.appendChild(sv('circle', { class: 'sw-state st-' + hop.state, cx: round1(x), cy: yr, r: 4.5 }));
    });
+   // Which of the other lanes it reached through the group.
+   if (isGroup(m.to)) m.copies.forEach(function (d) { if (laneAt.has(d.to)) g.appendChild(sv('circle', { class: 'sw-state st-' + d.state, cx: round1(x), cy: laneY(d.to), r: 3 })); });
    g.appendChild(sv('circle', { class: 'sw-dot', cx: round1(x), cy: ys, r: 5.5 }));
    g.appendChild(sv('title', {}, hm(m.at) + '  ' + displayName(m.from) + ' → ' + displayName(m.to) + '\n' + firstLine(m.body) + '\n' + t('graph.colTitle')));
    out.push(g);
   });
   var pausedSeen = new Set();
   msgs.forEach(function (m, i) {
-   var pk = pairKey(lineageOf(m.from), lineageOf(m.deliveries[0].to));
+   var pk = pauseKey(m.deliveries[0]);
    if (!isPaused(m) || pausedSeen.has(pk)) return;
    pausedSeen.add(pk);
    out.push(sv('text', { class: 'sw-paused', x: round1(colX(i)), y: bottom + 20, 'text-anchor': 'middle' }, t('flag.paused')));
@@ -2065,6 +2350,8 @@ function init() {
   });
   els.body.addEventListener('input', autosize);
   els.drawerClose.addEventListener('click', closeDrawer);
+  els.drawerBody.addEventListener('input', onDraftInput);
+  els.drawerBody.addEventListener('keydown', onDraftKey);
   els.graphTabs.addEventListener('click', function (e) {
    var t = e.target.closest('button[data-gview]');
    if (!t) return;
@@ -2195,28 +2482,53 @@ function renderSendStatus() {
  }
  function recipientsOf(m) { return m.deliveries.map(function (d) { return d.to; }); }
  function deliveryFor(m, id) { return m.deliveries.filter(function (d) { return d.to === id; })[0]; }
- function involves(m, id) { return m.from === id || recipientsOf(m).indexOf(id) !== -1; }
+ // With what was written to a group as well, once that is no longer one of its deliveries.
+ function allDeliveries(m) { return m.whole && m.copies.length ? m.copies.concat(m.whole) : m.deliveries; }
+ function involves(m, id) { return m.from === id || m.to === id || recipientsOf(m).indexOf(id) !== -1; }
+ // A link from a group to a member carries what that member got through it.
+ function isOnLink(m, from, to) {
+  if (!isGroup(m.to)) return m.from === from && recipientsOf(m).indexOf(to) !== -1;
+  return m.to === to ? m.from === from : m.to === from && recipientsOf(m).indexOf(to) !== -1;
+ }
+ // The lines a message is drawn as. One to a group is a single line, in the worst state any member's copy is in.
+ function hopsOf(m) {
+  if (!isGroup(m.to)) return m.deliveries.map(function (d) { return { to: d.to, state: d.state, unreceived: isUnreceived(d) }; });
+  if (m.from === m.to) return []; // only copies are loaded, so who wrote it is not known
+  var state = ['failed', 'held', 'unconfirmed', 'sending', 'sent', 'confirmed'].filter(function (s) { return m.deliveries.some(function (d) { return d.state === s; }); })[0];
+  return [{ to: m.to, state: state, unreceived: m.deliveries.some(isUnreceived) }];
+ }
+ function memberLinks() {
+  var links = [];
+  state.sessions.forEach(function (g) { if (g.agent === 'group') membersOf(g).forEach(function (id) { links.push({ parent: g.id, child: id, kind: 'member' }); }); });
+  return links;
+ }
  function buildModel(msgs) {
   var nodes = Array.from(state.sessions.values()).map(function (s) { return { id: s.id, session: s, sent: 0, recv: 0 }; });
   nodes.sort(function (a, b) { return isHuman(b.id) - isHuman(a.id) || displayName(a.id).localeCompare(displayName(b.id)) || a.id.localeCompare(b.id); });
   var byId = new Map(nodes.map(function (n) { return [n.id, n]; })), edges = new Map();
   msgs.forEach(function (m) {
-   byId.get(m.from).sent += 1;
-   m.deliveries.forEach(function (d) {
-    var key = m.from + '\u0001' + d.to, e = edges.get(key);
-    if (!e) { e = { from: m.from, to: d.to, count: 0, unreceived: 0, failed: 0 }; edges.set(key, e); }
-    byId.get(d.to).recv += 1;
+   if (m.from !== m.to) byId.get(m.from).sent += 1;
+   hopsOf(m).forEach(function (hop) {
+    var key = m.from + '\u0001' + hop.to, e = edges.get(key);
+    if (!e) { e = { from: m.from, to: hop.to, count: 0, unreceived: 0, failed: 0 }; edges.set(key, e); }
     e.count += 1;
-    if (isUnreceived(d)) e.unreceived += 1;
-    if (d.state === 'failed') e.failed += 1;
+    if (hop.unreceived) e.unreceived += 1;
+    if (hop.state === 'failed') e.failed += 1;
    });
+   new Set(recipientsOf(m).concat(isGroup(m.to) ? m.to : [])).forEach(function (id) { byId.get(id).recv += 1; });
   });
   return { nodes: nodes, byId: byId, edges: Array.from(edges.values()) };
  }
  // The graph draws who exchanged messages in the chosen time range, who is busy right now, and what is related to them:
  // sessions dispatched or forked in that time, subagents while they work, and what a window went on with after /clear.
+ // A group that was written to, made in that time or is selected comes with its members.
  function shownInGraph(model, since) {
   var shown = new Set(model.nodes.filter(function (n) { return n.sent || n.recv || (n.session.live && n.session.activity === 'busy' && n.session.kind === 'session'); }).map(function (n) { return n.id; }));
+  state.sessions.forEach(function (g) {
+   if (g.agent !== 'group' || !(shown.has(g.id) || (g.live && g.created_at >= since) || (state.filter && state.filter.id === g.id))) return;
+   shown.add(g.id);
+   if (g.live) membersOf(g).forEach(function (id) { var s = sessionOf(id); if (s && s.live) shown.add(id); });
+  });
   state.edges.forEach(function (e) {
    if (!sessionOf(e.parent) || !sessionOf(e.child)) return;
    if (e.kind === 'subagent' ? sessionOf(e.child).live : e.kind !== 'continued' && e.at >= since) shown.add(e.parent).add(e.child);
@@ -2451,15 +2763,21 @@ function renderSendStatus() {
   renderAll(); tickSeen();
  }
  // Put a message into its entry. True if that is a new entry.
+ // A group hands on what is written to it as copies whose batch is that message (`whole`), and either may come first.
+ // Its deliveries are the copies; before there are any, and if there never are, the message itself is.
  function placeMessage(d) {
   var key = d.batch || d.id, m = state.byId.get(key), isNew = !m;
   if (isNew) {
-   m = { id: key, from: d.from, to: d.batch ? '*' : d.to, body: d.body, at: d.created_at, replyTo: d.reply_to, deliveries: [] };
+   m = { id: key, from: d.from, to: d.batch ? (isGroup(d.from) ? d.from : '*') : d.to, body: d.body, at: d.created_at, replyTo: d.reply_to, whole: null, copies: [], deliveries: [] };
    state.byId.set(key, m); state.messages.push(m);
   }
-  var i = m.deliveries.findIndex(function (x) { return x.id === d.id; });
-  if (i === -1) m.deliveries.push(d); else m.deliveries[i] = d;
-  if (!d.batch) m.to = d.to; // it goes to the session its window shows now
+  if (!d.batch && isGroup(d.to)) { m.whole = d; m.from = d.from; m.at = d.created_at; m.replyTo = d.reply_to; }
+  else {
+   var i = m.copies.findIndex(function (x) { return x.id === d.id; });
+   if (i === -1) m.copies.push(d); else m.copies[i] = d;
+   if (!d.batch) m.to = d.to; // it goes to the session its window shows now
+  }
+  m.deliveries = m.copies.length ? m.copies : [m.whole];
   state.cardOf.set(d.id, m);
   return isNew;
  }
@@ -2469,8 +2787,8 @@ function renderSendStatus() {
   var isNewCard = placeMessage(d), now = Date.now();
   while (state.messages.length > STREAM_LIMIT) {
    var old = state.messages.shift();
-   state.loadedFrom = Math.max(state.loadedFrom, old.at + 1);
-   state.byId.delete(old.id); old.deliveries.forEach(function (x) { state.cardOf.delete(x.id); });
+   state.byId.delete(old.id);
+   allDeliveries(old).forEach(function (x) { state.loadedFrom = Math.max(state.loadedFrom, x.created_at + 1); state.cardOf.delete(x.id); });
   }
   if (isNew) {
    state.pulse.forEach(function (until, key) { if (until <= now) state.pulse.delete(key); });

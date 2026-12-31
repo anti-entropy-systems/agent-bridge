@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 const PAGE = new URL('../web/index.html', import.meta.url);
 const KEY_LIFE = 10 * 60_000;
 /** All of the API that the page needs; the rest takes the token. */
-const FOR_PAGE = new Set(['GET /api/events', 'POST /api/messages', 'POST /api/resume']);
+const FOR_PAGE = new Set(['GET /api/events', 'POST /api/messages', 'POST /api/groups', 'POST /api/resume']);
 
 const same = (a, b) => {
   const [x, y] = [a, b].map((text) => createHash('sha256').update(text ?? '').digest());

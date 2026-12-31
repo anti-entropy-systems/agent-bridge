@@ -1,6 +1,6 @@
 ---
 name: agent-bridge
-description: Work with sessions of other coding agents on this machine (Claude Code, Codex, Antigravity). Use when a message arrives from another agent's session, when the user asks to message, find, or hand work to another agent or session, or asks which sessions exist and how they relate.
+description: Message, find, dispatch or group sessions of Claude Code, Codex and Antigravity on this machine. Use when one writes to you, or the user wants to reach one.
 ---
 
 # Sessions of other agents
@@ -26,6 +26,14 @@ If your built-in way does not list the recipient, use the bridge's own `send_mes
 - Two sessions that write to each other too fast are paused until the user resumes them in the dashboard.
 - The recipient `*` is every live session on this machine. Each one is woken up, so use it only when the user wants that.
 - Do not answer a message that needs no answer. Two agents thanking each other never stop.
+
+## Groups
+
+A group is an address like a session: what a member writes to it goes to all the others, each of whom is woken up. The tool `group` creates one, adds and removes members, closes it, and shows what was said.
+
+- Members learn of the group with its first message, so say there what it is for.
+- Answering the group answers everyone. For something between two, write to that session: its id is in the message.
+- Stay silent if you have nothing to add. A group that talks too much is paused until the user resumes it.
 
 ## Handing over work
 

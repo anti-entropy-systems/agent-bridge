@@ -1,5 +1,5 @@
 // The HTTP API under /api, for scripts and for the dashboard. docs/http-api.md describes it.
-import { BridgeError, withoutAdvice } from './core.mjs';
+import { BridgeError, GROUP, withoutAdvice } from './core.mjs';
 import { say } from './text.mjs';
 import { find, originOf } from './tools.mjs';
 
@@ -8,10 +8,12 @@ const DAY = 86_400_000;
 const MAX_BACKLOG = 8 << 20;
 const MAX_WAIT = 60;
 
-const viewSession = (s) => ({
+/** `members` is there for a group chat only. */
+const viewOf = (core) => (s) => ({
   id: s.id, agent: s.agent, kind: s.kind, lineage: s.lineage, name: s.name, cwd: s.cwd, pid: s.pid,
   live: s.status === 'live', activity: s.activity,
   created_at: s.createdAt, active_at: s.activeAt, ended_at: s.endedAt, end_reason: s.endReason,
+  ...(s.agent === GROUP && { members: core.groups.members(s).map((m) => m.id) }),
 });
 
 const viewMessage = (m) => m && {
@@ -35,6 +37,7 @@ const whole = (input, name, fallback, max, min = 1) => {
 
 export function createApi({ core, version }) {
   const { store } = core;
+  const viewSession = viewOf(core);
   const streams = new Set();
   const changed = new Map(); // 'kind id' -> [kind, what changed], sent together shortly after
   const shown = new Map(); // session id -> what the streams were last told about it
@@ -130,6 +133,12 @@ export function createApi({ core, version }) {
       const { id } = senderOf(from);
       const sent = to === '*' ? await core.broadcast({ from: id, body, clientId }) : [await core.send({ from: id, to, body, replyTo, clientId })];
       return { messages: sent.map(viewMessage) };
+    },
+
+    'POST /api/groups'({ from, action, group, members }) {
+      const by = senderOf(from);
+      if (!['create', 'add', 'remove', 'close'].includes(action)) throw new BridgeError(say('group action'));
+      return { group: viewSession(core.groups[action]({ name: group, group, members, by })) };
     },
 
     async 'POST /api/dispatch'({ from, permission_mode: permissionMode, ...input }) {

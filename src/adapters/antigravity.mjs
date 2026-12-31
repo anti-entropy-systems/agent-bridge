@@ -13,7 +13,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
-import { BridgeError, explain, HUMAN, NeedsUser } from '../core.mjs';
+import { BridgeError, explain, GROUP, HUMAN, NeedsUser } from '../core.mjs';
 import { say } from '../text.mjs';
 
 const CONVERSATIONS = 'product.v1.ConversationService';
@@ -440,7 +440,7 @@ export default function create({ core, log, config, kv }) {
         from = await avatarFor(sender, project);
         if (!(await conversation(from))) { dropAvatar(from); from = await avatarFor(sender, project); }
         // The agent only sees a conversation id as the sender, which does not say who that is.
-        if (sender.agent !== HUMAN) {
+        if (sender.agent !== HUMAN && sender.agent !== GROUP) {
           const from = say(sender.cwd ? 'from session in' : 'from session', { agent: sender.agent, name: oneLine(sender.name || sender.nativeId), cwd: sender.cwd });
           content = say('text of session', { from, text: message.body });
         }

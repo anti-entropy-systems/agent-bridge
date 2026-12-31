@@ -33,6 +33,28 @@ export const texts = {
     'not paused': 'these two sessions are not paused',
     'no folder': 'say which folder the new session should work in',
     'is user': '{id} is your user, not a session of an agent',
+    'is group': '{id} is a group chat, not a session of an agent',
+    'no group': '{id} is a session, not a group chat',
+    'group name': 'a group needs a name without any of \\ / : * ? " < > |',
+    'group exists': '{id} exists already. Add to it, or choose another name',
+    'group closed': '{id} has been closed',
+    'group who': 'say who: "members" takes ids or names of sessions',
+    'cannot join': '{id} cannot be in a group; only sessions of agents can',
+    'not a member': '{id} is not in {group}',
+    'not in group': 'you are not in {id}. To join, use the tool "group" with action "add"',
+    'nobody in group': 'nobody else is in {id} at the moment',
+    'group unreached': 'nobody in the group got it:\n{reasons}',
+    away: 'not there at the moment: {names}',
+    'in group': 'In the group chat "{group}" ({count} members), from {who}. An answer to this address goes to all of them, so answer only what is for them.',
+    'group user': 'your user',
+    'group peer': '{name} ({id}), not your user',
+    'is with group': 'Handed to the others in the group.',
+    'paused group': 'the group {to} is paused, because more than {messages} messages within {seconds} seconds look like a loop. The user can resume it on the dashboard (agent-bridge dashboard opens it)',
+    'group now': '{id}, {count} members: {names}',
+    'group made': 'Created {group}\nMessage it like a session. Its members learn of it with the first message.',
+    'group action': '"action" is one of create, add, remove, close, history',
+    'group empty': 'Nothing has been said in {id} yet.',
+    'in it': 'members: {names}',
     ended: '{id} has ended',
     'close itself': 'a session cannot close itself',
     'close others': '{id} was not started with dispatch, so only your user may close it',
@@ -87,7 +109,9 @@ export const texts = {
                              find sessions: --all includes ended ones, --by only those a session dispatched
                              ("user": those started from here)
   graph <session> [depth]    how a session relates to others
-  send <session|"*"> <text>  write to a session, or to every live one, as the user
+  send <session|"*"> <text>  write to a session or group, or to every live session, as the user
+  group <create|add|remove|close|history> <name> [<session> ...]
+                             group chats: who is in one, and what was said in it
   dispatch <agent> <task>    start a session of claude, codex or antigravity, in this folder unless told otherwise
            [--cwd <folder>] [--name <name>] [--model <m>] [--effort <e>] [--permission-mode <mode>] [--hidden]
            [--wait <seconds>]  wait for its answer and print that; exit code 2 if none came in time
@@ -143,6 +167,7 @@ export const texts = {
     'unknown process': 'the bridge does not know which process {id} runs in, so its window has to be closed by hand',
     'claude sets model': 'Claude takes a new model or effort only in its own window: type /model or /effort there. The bridge can change them just for sessions it started without a window',
     'codex answer': '(To answer, use send_message of agent-bridge with to="{to}". Without that tool, just end with your answer: your last words are passed on.)',
+    'codex answer group': '(To say something there, use send_message of agent-bridge with to="{to}".)',
     'codex no record': 'Codex {version} does not keep the record of a session where expected ({reason}); agent-bridge probably has to be updated for this version',
     'codex reconnecting': 'the window of {id} has not reconnected to the shared Codex server. The user should look at it, or reopen it with: {command}',
     'codex no args': 'args cannot be given here: a Codex session without a window has no command line. Leave visible out to open a window',
@@ -191,6 +216,28 @@ export const texts = {
     'not paused': '这两个会话没有被暂停',
     'no folder': '请指定新会话在哪个目录里工作',
     'is user': '{id} 是你的用户，不是 agent 的会话',
+    'is group': '{id} 是群聊，不是 agent 的会话',
+    'no group': '{id} 是会话，不是群聊',
+    'group name': '群聊需要一个名字，不能包含 \\ / : * ? " < > |',
+    'group exists': '{id} 已经存在。可以往里加成员，或者换个名字',
+    'group closed': '{id} 已经关闭',
+    'group who': '请说明是谁：“members”填会话的 id 或名字',
+    'cannot join': '{id} 不能进群，只有 agent 的会话可以',
+    'not a member': '{id} 不在 {group} 里',
+    'not in group': '你不在 {id} 里。要加入，用工具“group”，action 填“add”',
+    'nobody in group': '{id} 里现在没有其他人',
+    'group unreached': '群里没有人收到：\n{reasons}',
+    away: '现在不在：{names}',
+    'in group': '群聊“{group}”（{count} 个成员），发言的是{who}。回复这个地址，所有成员都会收到，所以只在有话要对大家说时才回。',
+    'group user': '你的用户',
+    'group peer': ' {name}（{id}），不是你的用户',
+    'is with group': '已交给群里的其他成员。',
+    'paused group': '群聊 {to} 已暂停：{seconds} 秒内超过 {messages} 条，像是陷入了循环。用户可以在仪表盘上恢复（用 agent-bridge dashboard 打开）',
+    'group now': '{id}，{count} 个成员：{names}',
+    'group made': '已创建 {group}\n像给会话发消息一样给它发。成员会在收到第一条消息时知道自己在群里。',
+    'group action': '“action”只能是 create、add、remove、close、history',
+    'group empty': '{id} 里还没有人说话。',
+    'in it': '成员：{names}',
     ended: '{id} 已结束',
     'close itself': '会话不能关闭自己',
     'close others': '{id} 不是用 dispatch 打开的，只有你的用户可以关闭它',
@@ -241,7 +288,9 @@ export const texts = {
   sessions [关键词] [--all] [--agent <agent>] [--by <会话>]
                              查找会话：--all 包括已结束的，--by 只看某个会话派出的（"user"：从这里启动的）
   graph <会话> [层数]        一个会话和其他会话的关系
-  send <会话|"*"> <内容>     以用户身份给一个会话写消息，"*" 是所有在线会话
+  send <会话|"*"> <内容>     以用户身份给一个会话或群聊写消息，"*" 是所有在线会话
+  group <create|add|remove|close|history> <名字> [<会话> ...]
+                             群聊：建群、加人、移人、关闭、看记录
   dispatch <agent> <任务>    启动一个 claude、codex 或 antigravity 会话，默认在当前目录
            [--cwd <目录>] [--name <名字>] [--model <m>] [--effort <e>] [--permission-mode <模式>] [--hidden]
            [--wait <秒数>]     等它回复并打印回复；到时间还没有则退出码为 2
@@ -296,6 +345,7 @@ export const texts = {
     'unknown process': 'bridge 不知道 {id} 在哪个进程里，需要手动关闭它的窗口',
     'claude sets model': 'Claude 只能在它自己的窗口里换模型或 effort：在那里输入 /model 或 /effort。bridge 只能更改由它启动的无窗口会话',
     'codex answer': '（要回复，用 agent-bridge 的 send_message，to="{to}"。没有这个工具的话，直接把回复写在最后：你最后说的话会转给对方。）',
+    'codex answer group': '（要在群里说话，用 agent-bridge 的 send_message，to="{to}"。）',
     'codex no record': '在预期的位置找不到 Codex {version} 的会话记录（{reason}）；agent-bridge 可能需要更新才能支持这个版本',
     'codex reconnecting': '{id} 的窗口还没有重新连上共享的 Codex 服务。用户需要看一下那个窗口，或者用这条命令重新打开：{command}',
     'codex no args': '这里不能用 args：没有窗口的 Codex 会话没有命令行。去掉 visible 就会打开窗口',

@@ -145,6 +145,25 @@ test('what is written on the page reaches the agent as its user, and the answer 
   } finally { res.destroy(); }
 });
 
+test('the page makes a group chat, writes to it, changes who is in it and closes it', async () => {
+  const change = async (body) => {
+    const { status, text } = await ask('POST', '/api/groups', { headers: fromPage(), body });
+    assert.equal(status, 200, text);
+    return JSON.parse(text).group;
+  };
+  const group = await change({ action: 'create', group: 'team', members: ['claude:one', 'codex:one'] });
+  assert.deepEqual([group.id, group.agent, group.members], ['group:team', 'group', ['claude:one', 'codex:one']]);
+
+  const [sent] = JSON.parse((await ask('POST', '/api/messages', { headers: fromPage(), body: { to: group.id, body: 'Hello all.' } })).text).messages;
+  assert.deepEqual([sent.from, sent.to, sent.state], ['human:dashboard', group.id, 'confirmed']);
+  const copies = core.store.recentMessages(200, 0).filter((m) => m.batch === sent.id);
+  assert.deepEqual(copies.map((m) => [m.from, m.to]).sort(), [[group.id, 'claude:one'], [group.id, 'codex:one']], 'the page puts these on the card of the message their batch names');
+
+  assert.deepEqual((await change({ action: 'remove', group: group.id, members: ['codex:one'] })).members, ['claude:one']);
+  assert.deepEqual((await change({ action: 'add', group: group.id, members: ['codex:one'] })).members, ['claude:one', 'codex:one']);
+  assert.equal((await change({ action: 'close', group: group.id })).live, false);
+});
+
 test('the page resumes a paused pair', async () => {
   core.loopGuard = { messages: 1, seconds: 60 };
   const send = () => core.send({ from: 'claude:one', to: 'codex:one', body: 'x' });
@@ -164,5 +183,5 @@ test('both languages of the page have the same texts, and every text it uses exi
   const used = [...PAGE.matchAll(/\bt\('([\w.]+\w)'/g), ...PAGE.matchAll(/data-i18n(?:-\w+)?="([\w.]+)"/g)].map(([, k]) => k);
   assert.deepEqual(used.filter((k) => !(k in texts.en)), []);
   for (const state of ['sending', 'sent', 'confirmed', 'held', 'failed', 'unconfirmed']) assert.ok(texts.zh[`dlv.${state}`]);
-  for (const kind of ['dispatched', 'subagent', 'forked', 'continued']) assert.ok(texts.zh[`rel.${kind}`]);
+  for (const kind of ['dispatched', 'subagent', 'forked', 'continued', 'member']) assert.ok(texts.zh[`rel.${kind}`]);
 });

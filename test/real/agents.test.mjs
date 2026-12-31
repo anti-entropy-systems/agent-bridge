@@ -46,6 +46,21 @@ test('Codex dispatches Claude, whose answer finds its way back', async () => {
   await heard('codex', 'PONG-3', 'codex_delegation', second);
 });
 
+test('in a group, what one says reaches all the others, each through its own messaging', async () => {
+  const GROUP = 'mcp__plugin_agent-bridge_agent-bridge__group';
+  const [made] = await boss.say(order(GROUP, { action: 'create', group: 'team', members: ['helper', 'second'] }));
+  assert.match(made, /group:team, 3 members: boss, helper, second/);
+  await until('the group among the sessions Claude lists', async () => /group: team/.test((await boss.say(order('ListAgents', {})))[0]));
+  const [sent] = await boss.say(order('SendMessage', { to: 'group: team', message: `GROUP-1 ${answer('GROUP-2')}` }));
+  assert.match(sent, /success.{0,5}:true/);
+  await heard('codex', 'GROUP-1', '<source_thread_id>group:team', 'from boss (');
+  await heard('claude', 'GROUP-1', 'from-name=\\"group: team', 'from boss (');
+  await boss.heard('GROUP-2\\n</cross-session-message>');
+  const [said] = await boss.say(order(GROUP, { action: 'history', group: 'team' }));
+  assert.match(said, /boss: GROUP-1 .*helper: GROUP-2/s);
+  assert.match((await boss.say(order(GROUP, { action: 'close', group: 'team' })))[0], /Closed group:team/);
+});
+
 test('the graph has all of it', async () => {
   const text = await tool('session_graph', { session: codex });
   assert.match(text, /claude:\S+ -dispatched-> codex:/);

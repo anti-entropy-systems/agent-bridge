@@ -76,6 +76,8 @@ Live sessions, and dispatched ones that are still starting.
   "launches": [{ "id": "…", "agent": "codex", "name": "tests", "state": "failed", "detail": "…why…", "dispatched_by": "claude:3e1a…", "…": "…" }] }
 ```
 
+A session with `agent: "group"` is a group chat, and has `members`: the ids of the sessions in it. A message to it is handed on to each of them, as a message from the group whose `batch` is the id of the first one.
+
 `launches` are starts that led to no session, or not yet (`starting`, `failed`). `task_problem` says why a session that did start never got its task. A window keeps its `lineage` when `/clear` gives it a new id.
 
 ### `GET /api/graph?session=<session>&depth=<1 to 6>`
@@ -94,6 +96,10 @@ Start a session and give it a task. Returns `{ "session", "message" }` once the 
 | `name`, `model`, `effort`, `permission_mode` | In the words of that agent |
 | `args` | A list of further arguments for the command line of `claude` or `codex` |
 | `visible` | `false` to open no window |
+
+### `POST /api/groups`
+
+`{"from": "user", "action": "create", "group": "review", "members": ["claude:…", "worker"]}`, where `action` is `create`, `add`, `remove` or `close`, and `members` are ids or names. The answer is `{"group": session}`. A session named in `from` is in the group it creates; the user is in none, and may write to and change all of them. What was said is `GET /api/messages?session=group:review`.
 
 ### `POST /api/close`
 
