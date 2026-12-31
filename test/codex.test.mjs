@@ -5,6 +5,7 @@ import { createServer } from 'node:http';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { after, test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Core } from '../src/core.mjs';
@@ -223,6 +224,46 @@ test('a window is a session from the moment it opens until it closes', async () 
   await until(() => session('one').name === 'fix the build', 'renamed');
   server.close('one');
   await until(() => session('one').status === 'ended', 'ended');
+});
+
+test('a window that says nothing for minutes after /clear is still the same session; one that goes back to an old one is that', async () => {
+  const db = new DatabaseSync(join(process.env.CODEX_HOME, 'logs_1.sqlite'));
+  cleanups.push(() => db.close());
+  db.exec('CREATE TABLE logs (id INTEGER PRIMARY KEY, ts INTEGER, ts_nanos INTEGER, process_uuid TEXT, thread_id TEXT)');
+  const wrote = (thread, process) => db.prepare('INSERT INTO logs (ts, ts_nanos, process_uuid, thread_id) VALUES (?, 0, ?, ?)').run(Date.now(), process, thread);
+  let held = ['w1'];
+  const { server, adapter, session } = await setup({ held: async () => held });
+  const open = (id, { path } = record(id)) => server.open(id, { cwd: 'C:\\p', source: 'cli', status: { type: 'notLoaded' }, path });
+  const first = record('w1');
+  const look = () => adapter.identify({ meta: { threadId: 'none' } }); // it searches for windows right away
+  open('w1', first); wrote('w1', 'P');
+  await look();
+  assert.equal(session('w1').status, 'live');
+  held = [];
+  await look();
+  assert.equal(session('w1').status, 'ended');
+  open('w2'); wrote('w2', 'P');
+  held = ['w2'];
+  await look();
+  assert.deepEqual([session('w2').status, session('w2').lineage], ['live', 'codex:w1']);
+
+  // With /resume the window goes back to the first. That counts at the latest once something is said in it.
+  held = ['w1', 'w2'];
+  await look();
+  assert.deepEqual([session('w1').status, session('w2').status], ['ended', 'live']);
+  first.write({ type: 'task_started' });
+  await look();
+  assert.deepEqual([session('w1').status, session('w2').status], ['live', 'ended']);
+  held = ['w1'];
+  await look();
+  assert.deepEqual([session('w1').status, session('w2').status], ['live', 'ended']);
+  held = [];
+  await look();
+  assert.equal(session('w2').status, 'ended');
+  wrote('w2', 'Q');
+  held = ['w2'];
+  await look();
+  assert.deepEqual([session('w2').status, session('w2').lineage], ['live', 'codex:w1']);
 });
 
 test('a session that is slow to start is not taken for a window opened without the bridge, and can be closed', async () => {

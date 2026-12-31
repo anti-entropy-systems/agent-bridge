@@ -37,7 +37,8 @@ test('the API refuses callers without the token, and browsers even with it', asy
   const token = readFileSync(join(env.AGENT_BRIDGE_HOME, 'token'), 'utf8');
   assert.equal((await health()).status, 401);
   assert.equal((await health({ authorization: `Bearer ${token}`, origin: 'http://evil.example' })).status, 401);
-  assert.equal((await health({ authorization: `Bearer ${token}` })).status, 200);
+  const { status, headers } = await health({ authorization: `Bearer ${token}` });
+  assert.deepEqual([status, headers.get('connection')], [200, 'close'], 'a connection kept for the next call is dead after a restart');
 });
 
 test('the MCP server lists tools and keeps working across a daemon restart', async () => {

@@ -24,7 +24,8 @@ async function readBody(req) {
 }
 
 const reply = (res, status, body) => {
-  res.writeHead(status, { 'content-type': 'application/json' });
+  // A connection kept for the next call would be a dead one after a restart, and that call would fail.
+  res.writeHead(status, { 'content-type': 'application/json', connection: 'close' });
   res.end(JSON.stringify(body));
 };
 

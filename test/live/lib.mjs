@@ -54,7 +54,13 @@ export const query = db;
 export const sessionOf = (id) => { const [s] = db('SELECT * FROM sessions WHERE id = ?', id); return s && { ...s, meta: JSON.parse(s.meta ?? '{}') }; };
 export const messagesSince = (at) => db('SELECT * FROM messages WHERE created_at >= ? ORDER BY seq', at);
 export const tell = async (to, body, more = {}) => (await api('POST', '/api/messages', { from: 'user', to, body, ...more })).messages[0];
-export const answerTo = async (message, wait = 45) => (await api('GET', `/api/answer?message=${message.id}&wait=${wait}`)).answer?.body ?? null;
+/** Under load the models' services take up to a minute for the first word, which says nothing about the bridge. */
+export const answerTo = async (message, wait = 45) => {
+  for (const end = Date.now() + 2.5 * wait * 1000; ;) {
+    const { answer, ended } = await api('GET', `/api/answer?message=${message.id}&wait=${Math.min(wait, 45)}`);
+    if (answer || ended || Date.now() > end) return answer?.body ?? null;
+  }
+};
 /** Ask as the user and wait for the answer. */
 export const ask = async (to, body, wait = 45) => { const m = await tell(to, body); return m.state === 'failed' ? `NOT SENT: ${m.detail}` : answerTo(m, wait); };
 

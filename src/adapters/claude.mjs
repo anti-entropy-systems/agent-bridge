@@ -615,6 +615,7 @@ export default function create({ core, log, config, kv }) {
     async interrupt(session) {
       const child = headless.get(session.nativeId);
       if (!child) throw new NeedsUser(say('claude interrupt'));
+      stopped(session.id);
       await request(child, { subtype: 'interrupt' });
     },
 

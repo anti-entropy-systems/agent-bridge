@@ -370,7 +370,12 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
     for (const [threadId, at] of left) if (Date.now() - at > LETTING_GO) left.delete(threadId);
     const held = locked.filter((threadId) => !loaded.has(threadId) && !left.has(threadId));
     // One that a window left behind counts again once something is said in it there.
-    for (const [threadId, news] of behind) if (!held.includes(threadId) || news().some((e) => e.type === 'started')) behind.delete(threadId);
+    const again = new Set();
+    for (const [threadId, news] of behind) {
+      if (held.includes(threadId) && !news().some((e) => e.type === 'started')) continue;
+      behind.delete(threadId);
+      again.add(threadId);
+    }
     const found = new Set();
     const fresh = [];
     let nameless = 0;
@@ -390,9 +395,15 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
     }
     // After /clear, a window keeps the thread it had before open, out of sight. Editors have several in view.
     // It lets go of that after a minute, maybe before anything is said in the new one, which nobody can see until then.
-    const letGo = fresh.length ? store.search({ agent: 'codex', limit: 200 }).filter((s) => s.status === 'ended' && s.meta.terminal && Date.now() - s.endedAt < DAY).map((s) => s.nativeId) : [];
+    const letGo = fresh.length ? store.search({ agent: 'codex', limit: 200 }).filter((s) => s.status === 'ended' && s.meta.terminal && !held.includes(s.nativeId) && Date.now() - s.endedAt < DAY).map((s) => s.nativeId) : [];
     const inTerminal = [...fresh.filter((t) => t.source === 'cli').map((t) => t.id), ...[...plain].filter(([, w]) => w.source === 'cli').map(([id]) => id), ...letGo];
     const replaced = fresh.length && inTerminal.length > 1 ? leftBehind(inTerminal) : new Map();
+    // With /resume a window goes back to one it had before. What took its place then is let go of, or left behind in turn.
+    for (const [threadId, by] of [...replaced]) {
+      if (held.includes(by) && !again.has(threadId)) continue;
+      replaced.delete(threadId);
+      if (held.includes(by)) replaced.set(by, threadId);
+    }
     for (const threadId of replaced.keys()) found.delete(threadId);
     for (const thread of fresh) {
       if (loaded.has(thread.id)) { found.delete(thread.id); continue; } // it was only just being started
