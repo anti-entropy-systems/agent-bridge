@@ -19,3 +19,26 @@ jobs:
         with:
           node-version: 24
       - run: npm test
+
+  # The real Claude Code and Codex, with test/real/mock-model.mjs as their model. No account is involved.
+  agents:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    env:
+      AGENT_BRIDGE_VISIBLE: 1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm install -g --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code @openai/codex
+      - if: runner.os == 'Linux'
+        run: sudo apt-get install -y --no-install-recommends xterm xvfb
+      - if: runner.os == 'Linux'
+        run: xvfb-run -a npm run test:real
+      - if: runner.os != 'Linux'
+        run: npm run test:real

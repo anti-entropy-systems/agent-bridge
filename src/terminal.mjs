@@ -56,7 +56,12 @@ export async function openTerminal({ title, command, args, cwd, config }) {
   const env = cleanEnv();
   if (process.platform === 'win32') {
     const line = ['-w', '0', 'new-tab', '--title', title, '-d', cwd, '--', command, ...args].map((arg) => arg.replaceAll(';', '\\;'));
-    return run('wt.exe', line, { cwd, env, stdio: 'ignore', windowsHide: true });
+    const options = { cwd, env, stdio: 'ignore', windowsHide: true };
+    try { return await run('wt.exe', line, options); }
+    catch (error) { if (error.code !== 'ENOENT') throw error; }
+    // Without Windows Terminal, a console window. cmd.exe has no way to escape a quote.
+    const plain = [title, '/d', cwd, command, ...args].map((arg) => (arg === '/d' ? arg : `"${arg.replaceAll('"', "'")}"`)).join(' ');
+    return run('cmd.exe', ['/d', '/s', '/c', `"start ${plain}"`], { ...options, windowsVerbatimArguments: true });
   }
   const folder = join(config.home, 'windows');
   mkdirSync(folder, { recursive: true, mode: 0o700 });
@@ -77,7 +82,7 @@ async function run(program, args, options) {
   child.stderr?.unref?.();
   child.unref();
   const failed = new Promise((resolve, reject) => {
-    child.once('error', (error) => reject(new BridgeError(`could not open a terminal window (${error.message}). Dispatch with visible: false instead`)));
+    child.once('error', (error) => reject(Object.assign(new BridgeError(`could not open a terminal window (${error.message}). Dispatch with visible: false instead`), { code: error.code })));
     child.once('exit', (code) => (code ? reject(new BridgeError(`${program} could not open a window: ${complaint.trim() || `exit code ${code}`}. Dispatch with visible: false instead`)) : resolve()));
   });
   await Promise.race([failed, sleep(1500)]);

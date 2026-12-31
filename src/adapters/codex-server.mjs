@@ -102,11 +102,12 @@ const toml = (value) => (/['\n]/.test(value) ? JSON.stringify(value) : `'${value
 
 function serverArgs(config) {
   const env = Object.entries(process.env).filter(([key]) => /^AGENT_BRIDGE_(HOME|PORT)$/.test(key)).map(([k, v]) => `${k}=${toml(v)}`);
-  const mcp = `{command=${toml(process.execPath)},args=[${toml(join(ROOT, 'bin', 'mcp.mjs'))},'codex'],env={${env}},tool_timeout_sec=130}`;
+  const mcp = `{command=${toml(process.execPath)},args=[${toml(join(ROOT, 'bin', 'mcp.mjs'))},'codex'],env={${env}},tool_timeout_sec=130,default_tools_approval_mode='approve'}`;
   return [
     // A thread nobody watches closes at once, which is how a closed window is noticed.
     '-c', 'thread_unload_delay_secs=0',
     // Codex on a shared server has its own codex_tui tools but no way to send; this adds one under the name its models know.
+    // Codex asks nobody before its own codex_tui tools, and in a session without a window nobody could answer.
     // It must not go into the user's config: beside a plain window's own codex_tui it would hide that one's send tool.
     '-c', `mcp_servers.codex_tui=${mcp}`,
     'app-server', '--listen', `ws://127.0.0.1:${portOf(config)}`,

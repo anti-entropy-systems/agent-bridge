@@ -13,6 +13,7 @@ import create from '../src/adapters/antigravity.mjs';
 import { Core } from '../src/core.mjs';
 import { Store } from '../src/store.mjs';
 
+const WINDOWS = process.platform === 'win32';
 const cleanups = [];
 after(async () => { for (const clean of cleanups.reverse()) await clean(); });
 
@@ -44,7 +45,7 @@ function fakeApp() {
   app.add = ({ id = randomUUID(), title = 't', project = 'p1', parent = '', at = stamp(), status = IDLE } = {}) => {
     app.conversations.set(id, { id, project, annotations: { title } });
     db.prepare('INSERT INTO conversation_summaries VALUES (?, ?, ?, 0, 0, ?, ?, ?, ?, ?, ?)')
-      .run(id, title, status, at, parent, parent ? 1 : 0, project, '["file:///k%3A/work"]', 'antigravity');
+      .run(id, title, status, at, parent, parent ? 1 : 0, project, WINDOWS ? '["file:///k%3A/work"]' : '["file:///home/x/a%20b"]', 'antigravity');
     return id;
   };
   app.mail = (id) => { try { return readdirSync(box(id)).filter((f) => f !== 'read.json').map((f) => JSON.parse(readFileSync(join(box(id), f), 'utf8'))); } catch { return []; } };
@@ -168,7 +169,7 @@ test('only conversations that ran since the App started are sessions', async () 
   const report = app.post(used, child, 'from the subagent');
   const { core, store } = await bridge(app);
   assert.equal(store.message(report).from, idOf(child));
-  assert.deepEqual([store.session(idOf(used)).name, store.session(idOf(used)).cwd.toLowerCase()], ['used', 'k:\\work']);
+  assert.deepEqual([store.session(idOf(used)).name, store.session(idOf(used)).cwd.toLowerCase()], ['used', WINDOWS ? 'k:\\work' : '/home/x/a b']);
   assert.equal(store.session(idOf(child)).kind, 'subagent');
   assert.equal(store.parentOf(idOf(child), 'subagent'), idOf(used));
   assert.equal(store.session(idOf(old)), undefined);

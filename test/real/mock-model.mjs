@@ -2,22 +2,39 @@
 // Messages API for Claude Code and of the OpenAI Responses API for Codex.
 //
 // Orders stand in the newest input that has any: [[call TOOL {json}]] and [[say text]], carried out one per request.
-// $FROM in an order is the address of the session the input came from.
+// $FROM in an order is the address of the session the input came from. An order inside an order writes it as $$FROM.
 import { randomUUID } from 'node:crypto';
 import { appendFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 
-const ORDER = /\[\[(?:call ([\w.-]+) (\{[\s\S]*?\})|say ([\s\S]*?))\]\]/g;
+const ORDERS = /\[\[(call|say) /;
+
+function* ordersIn(text) {
+  for (let at = 0; ;) {
+    const found = ORDERS.exec(text.slice(at));
+    if (!found) return;
+    const start = at + found.index + found[0].length;
+    let end = text.indexOf(']]', start);
+    if (found[1] === 'say') yield { say: text.slice(start, end) };
+    else {
+      const space = text.indexOf(' ', start);
+      // The JSON may hold further orders, so it ends at the first ]] that leaves it whole.
+      for (;; end = text.indexOf(']]', end + 1)) {
+        if (end < 0) throw new Error(`order without an end: ${text.slice(start, start + 200)}`);
+        try { yield { call: text.slice(start, space), input: JSON.parse(text.slice(space, end)) }; break; } catch { /* go on to the next */ }
+      }
+    }
+    at = end + 2;
+  }
+}
 
 /** `inputs` holds every input text with the number of answers the model gave after it. */
 function next(inputs) {
-  const last = inputs.findLast(({ text }) => /\[\[(call|say) /.test(text));
+  const last = inputs.at(-1);
   if (!last) return { say: 'nothing to do' };
   const from = [...last.text.matchAll(/from="(uds:[^"]+)"|<source_thread_id>([^<]+)</g)].at(-1);
-  const order = [...last.text.matchAll(ORDER)][last.answers];
-  if (!order) return { say: 'done' };
-  const fill = (text) => text.replaceAll('$FROM', from?.[1] ?? from?.[2] ?? 'nobody');
-  return order[1] ? { call: order[1], input: JSON.parse(fill(order[2])) } : { say: fill(order[3]) };
+  const order = [...ordersIn(last.text)][last.answers] ?? { say: 'done' };
+  return JSON.parse(JSON.stringify(order).replaceAll(/\$?\$FROM/g, (sign) => (sign === '$FROM' ? (from?.[1] ?? from?.[2] ?? 'nobody').replaceAll('\\', '\\\\') : '$FROM')));
 }
 
 const textOf = (content) => (typeof content === 'string' ? content : (content ?? []).map((part) => part.text ?? '').join('\n'));
@@ -28,7 +45,7 @@ function forClaude({ messages, model }) {
     if (role === 'assistant') { if (inputs.length) inputs.at(-1).answers += 1; } else {
       const text = textOf(content);
       // What comes with a tool result is not a new input, unless it brings orders of its own.
-      if (/\[\[(call|say) /.test(text)) inputs.push({ text, answers: 0 });
+      if (ORDERS.test(text)) inputs.push({ text, answers: 0 });
     }
   }
   const step = next(inputs);
@@ -56,7 +73,7 @@ function forCodex({ input, tools = [], model }) {
       continue;
     }
     const text = item.type === 'message' ? textOf(item.content) : typeof item.output === 'string' ? item.output : textOf(item.output);
-    if (/\[\[(call|say) /.test(text) && item.role !== 'developer') inputs.push({ text, answers: 0 });
+    if (ORDERS.test(text) && item.role !== 'developer') inputs.push({ text, answers: 0 });
   }
   const step = next(inputs);
   const [name, namespace] = (step.call ?? '').split('.').reverse();
