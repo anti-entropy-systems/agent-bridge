@@ -6,8 +6,8 @@ import { lacksElevation, loadConfig, loadToken } from './config.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
-/** Variables that would make the daemon, and every agent it later launches, look like a child of this session or take its name. */
-const INHERITED = /^(CLAUDE|CODEX_THREAD|CODEX_SANDBOX|ANTIGRAVITY|AGENT_BRIDGE_PEER)/i;
+/** Variables that would make the daemon, and every agent it later launches, look like a child of this session, or give them its name. */
+const INHERITED = /^(CLAUDE|CODEX_THREAD|CODEX_SANDBOX|ANTIGRAVITY|AGENT_BRIDGE_PEER$)/i;
 
 export const cleanEnv = (env = process.env) =>
   Object.fromEntries(Object.entries(env).filter(([key]) => !INHERITED.test(key) || key === 'CLAUDE_CONFIG_DIR'));

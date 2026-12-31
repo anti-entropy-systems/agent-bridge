@@ -1,9 +1,9 @@
 // What the bridge does to sessions it started, with the real Claude Code and Codex. The bridge runs in this process, so that
 // the adapters can be called directly. See agents.test.mjs for what else is needed.
 import assert from 'node:assert/strict';
-import { after, before, test } from 'node:test';
+import { after, afterEach, before, test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { answer, at, cleanUp, endLeads, heard, lead, order, PORT, requests, until } from './setup.mjs';
+import { answer, at, cleanUp, endLeads, heard, lead, logs, order, PORT, requests, until } from './setup.mjs';
 
 const { loadConfig, loadToken, logger } = await import('../../src/config.mjs');
 const { BridgeError, Core, NeedsUser } = await import('../../src/core.mjs');
@@ -30,6 +30,7 @@ before(async () => {
   await claude.say('');
   boss = await until('the boss', () => store.live().find((s) => s.name === 'boss' && s.meta.permissionMode));
 });
+afterEach((t) => { if (t.error) console.log(logs()); });
 after(async () => { await endLeads(); await core.stop(); http.close(); http.closeAllConnections(); await cleanUp(); });
 
 const live = (session) => store.session(session.id).status === 'live';

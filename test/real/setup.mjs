@@ -39,8 +39,9 @@ wire_api = "responses"
 if (process.platform === 'linux' && process.env.AGENT_BRIDGE_VISIBLE) writeFileSync(at('bridge', 'config.json'), JSON.stringify({ terminal: ['xterm', '-l', '-lf', LOG, '-e'] }));
 
 const read = (file) => (existsSync(file) ? readFileSync(file, 'utf8') : '');
-const logs = () => [at('bridge', 'daemon.log'), at('bridge', 'codex-window.log'), at('bridge', 'codex', 'server.log'), LOG]
-  .map((file) => [file, read(file)]).filter(([, text]) => text).map(([file, text]) => `--- ${file}\n${text.slice(-3000)}`).join('\n');
+/** What the bridge, Codex and a window have to say, for the output of a failed test. */
+export const logs = () => [at('bridge', 'daemon.log'), at('bridge', 'codex-window.log'), at('bridge', 'codex', 'server.log'), LOG]
+  .map((file) => [file, read(file)]).filter(([, text]) => text).map(([file, text]) => `--- ${file}\n${JSON.stringify(text.slice(-3000)).replaceAll('\\n', '\n')}`).join('\n');
 
 export async function until(what, probe, timeout = 20_000) {
   for (const end = Date.now() + timeout; Date.now() < end; await sleep(100)) { const hit = await probe(); if (hit) return hit; }
