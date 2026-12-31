@@ -99,10 +99,14 @@ test('a Claude window: options, no new engine, and closing it', visible, async (
 });
 
 test('a Codex window: options, a new engine, and closing it', visible, async () => {
+  // The shared server runs already, so only the window has this. Its commands have to see it.
+  process.env.ONLY_IN_THE_WINDOW = 'seen-by-x2';
   const session = await launch('codex', { visible: true, name: 'x2', permissionMode: 'read-only', args: ['-c', 'model_verbosity="low"'] });
   const first = await turn(session, 'ONE-x2');
   assert.match(JSON.stringify(first.input), /read-only/);
   await until('its window', () => store.session(session.id).meta.window);
+  await core.send({ from: boss.id, to: session.id, body: order('exec_command', { cmd: process.platform === 'win32' ? 'echo "is $env:ONLY_IN_THE_WINDOW"' : 'echo "is $ONLY_IN_THE_WINDOW"' }) });
+  await heard('codex', 'is seen-by-x2');
   await adapters.codex.setEngine(session, { model: 'mock-2', effort: 'high' });
   const second = await turn(session, 'TWO-x2');
   assert.deepEqual([second.model, second.reasoning?.effort], ['mock-2', 'high']);

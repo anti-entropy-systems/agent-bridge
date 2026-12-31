@@ -30,7 +30,8 @@ async function share() {
   let policy;
   try {
     if (!sameFile(rpc.codexHome, CODEX_HOME)) throw new Error(`the shared server uses ${rpc.codexHome}`);
-    policy = (await rpc.call('config/read', { cwd })).config.shell_environment_policy;
+    // Codex lists every setting there is, with null for those the user has not made.
+    policy = Object.values((await rpc.call('config/read', { cwd })).config.shell_environment_policy ?? {}).some((value) => value !== null);
   } finally { rpc.close(); }
   if (policy) process.stderr.write('agent-bridge: config.toml sets shell_environment_policy, so commands get the shared server\'s environment, not this terminal\'s\n');
 
@@ -61,13 +62,15 @@ const final = await share().catch((error) => {
   return args;
 });
 
-// This process stays for as long as the window is open, because the relay lives in it.
-if (launcher) {
+// This process stays for as long as the window is open, because the relay lives in it. Only on Windows does Codex's own
+// launcher leave it that way; elsewhere it turns the process into Codex.
+if (launcher && process.platform === 'win32') {
   process.argv = [process.execPath, launcher, ...final];
   await import(pathToFileURL(launcher));
 } else {
-  const codex = spawn(program, final, { stdio: 'inherit' });
+  const codex = launcher ? spawn(process.execPath, [launcher, ...final], { stdio: 'inherit' }) : spawn(program, final, { stdio: 'inherit' });
   for (const signal of ['SIGTERM', 'SIGHUP']) process.on(signal, () => codex.kill(signal));
   process.on('SIGINT', () => {}); // Ctrl+C reaches Codex by itself
-  codex.once('exit', (code, signal) => { process.exitCode = code ?? 1; if (signal) process.exit(); });
+  codex.once('error', (error) => { process.stderr.write(`agent-bridge: could not start Codex (${error.message})\n`); process.exit(1); });
+  codex.once('exit', (code) => process.exit(code ?? 1));
 }
