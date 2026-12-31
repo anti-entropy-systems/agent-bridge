@@ -1,9 +1,13 @@
-import { existsSync, readFileSync, mkdtempSync } from 'node:fs'; import { join } from 'node:path'; import { setTimeout as sleep } from 'node:timers/promises'; import { homedir } from 'node:os';
-import { openTerminal } from '../src/terminal.mjs'; import { cleanEnv } from '../src/client.mjs';
-const T = mkdtempSync(join(homedir(), '.probe-')); const out = join(T, 'sizes');
-const code = `const e=process.env,s=Object.entries(e).map(([k,v])=>[v.length,k]).sort((a,b)=>b[0]-a[0]);require('fs').writeFileSync(${JSON.stringify(out)},JSON.stringify({count:s.length,bytes:s.reduce((n,[l,k])=>n+l+k.length+2,0),longest:s.slice(0,8),stack:require('child_process').execSync('ulimit -s; ulimit -Hs; getconf ARG_MAX',{shell:'/bin/sh'}).toString()}))`;
-const show = (n) => console.log(n, existsSync(out) ? readFileSync(out, 'utf8') : 'nothing');
-await openTerminal({ title: 't', command: process.execPath, args: ['-e', code], cwd: T, env: cleanEnv(), config: { home: T, terminal: ['xterm', '-l', '-lf', join(T, 'log'), '-e'] } });
-await sleep(1500); show('WINDOW');
-const own = Object.entries(process.env).map(([k, v]) => [v.length, k]).sort((a, b) => b[0] - a[0]); console.log('OWN', own.length, own.reduce((n, [l, k]) => n + l + k.length + 2, 0), JSON.stringify(own.slice(0, 8)));
-process.exit();
+import { spawn } from 'node:child_process'; import { existsSync, readFileSync, statSync, readdirSync } from 'node:fs'; import { join } from 'node:path';
+import { at, cleanUp, heard, order, PORT, until } from '../test/real/setup.mjs';
+const { Rpc, ensureServer } = await import('../src/adapters/codex-server.mjs'); const config = { home: at('bridge'), port: PORT }; await ensureServer(config); const rpc = await Rpc.open(config);
+let n = 0;
+for (const mode of ['none', 'env', 'small', 'inherit']) {
+  const out = at(`out-${mode}`); const x = spawn('xterm', ['-e', process.execPath, join(import.meta.dirname, 'shim.mjs'), mode, out], { cwd: at('work'), stdio: 'ignore' });
+  const lines = () => (existsSync(out) ? readFileSync(out, 'utf8').trim().split('\n').map(JSON.parse) : []); const { opened } = await until('open', () => lines().find((l) => l.opened));
+  console.log(mode, 'REQUEST', JSON.stringify(lines()[0]).slice(0, 700));
+  const word = `W${n += 1}W`; await rpc.call('turn/start', { threadId: opened, input: [], toolOutput: { kind: 'delegation', namespace: 'codex_tui', name: 'send_message_to_thread', output: order('exec_command', { cmd: `echo ${word}-ran; env | wc -c` }) } });
+  const line = await heard('codex', word, `"exec_command"`, 'function_call_output', 'call_id'); const outs = JSON.parse(line).body.input.filter((i) => i.type === 'function_call_output'); console.log(mode, '=>', JSON.stringify(outs.at(-1).output).slice(0, 300));
+  x.kill();
+}
+rpc.close(); await cleanUp(); process.exit();
