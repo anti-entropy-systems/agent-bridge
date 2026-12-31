@@ -30,6 +30,7 @@ Object.assign(process.env, {
 for (const dir of ['claude', 'claude-2']) writeFileSync(at(dir, '.claude.json'), '{"hasCompletedOnboarding":true,"theme":"dark"}');
 writeFileSync(at('codex', 'config.toml'), `model = "mock"
 model_provider = "mock"
+approval_policy = "never"
 [model_providers.mock]
 name = "mock"
 base_url = "http://127.0.0.1:${mock.port}/v1"
@@ -106,7 +107,7 @@ export async function cleanUp() {
   if (process.env.AGENT_BRIDGE_KEEP) return console.log(`kept ${base}`);
   // What the server had started takes a moment to end, and until then Windows does not let go of its files.
   for (let left = 40; ; left -= 1) {
-    try { return rmSync(base, { recursive: true, force: true }); } catch (error) { if (!left) throw error; }
+    try { return rmSync(base, { recursive: true, force: true }); } catch (error) { if (!left) return console.log(`left behind, because something still runs in it: ${base} (${error.message})`); }
     await sleep(250);
   }
 }
