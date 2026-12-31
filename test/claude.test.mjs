@@ -203,6 +203,33 @@ test('a message is confirmed by the transcript, not by its arrival in the queue'
   await stop();
 });
 
+test('who waits for a session that is interrupted hears of it, unlike after a turn that ended', { skip: live }, async () => {
+  const claude = await fakeClaude();
+  const { core, store, adapter, addCodex, stop } = await bridge();
+  await claude.hook(adapter, 'SessionStart', { source: 'startup' });
+  const { session } = await addCodex();
+  const id = `claude:${claude.sessionId}`;
+  const work = async (body) => {
+    claude.write({ status: 'busy' });
+    await core.reap();
+    const message = await core.send({ from: session.id, to: id, body });
+    appendFileSync(claude.transcript, `${JSON.stringify({ type: 'user', origin: { kind: 'peer', msg_id: message.id } })}\n`);
+    await until('reading', () => store.message(message.id).state === 'confirmed');
+  };
+  await work('for your information');
+  await claude.hook(adapter, 'Stop', { last_assistant_message: 'done' });
+  claude.write({ status: 'idle' });
+  await core.reap();
+  await sleep(4500);
+  assert.equal(store.lastTo(session.id), undefined);
+  await work('how far?');
+  claude.write({ status: 'idle' });
+  await core.reap();
+  await until('the word', () => store.lastTo(session.id), 9000);
+  assert.match(store.lastTo(session.id).body, /interrupted before it answered/);
+  await stop();
+});
+
 test('a message handed over right before a restart is still confirmed', { skip: live }, async () => {
   const claude = await fakeClaude({ status: 'busy' });
   const store = new Store(':memory:');

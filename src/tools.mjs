@@ -3,7 +3,7 @@ import { say } from './text.mjs';
 
 // These texts are in the context of every session all the time, so each says only what the names do not.
 const AGENTS = ['claude', 'codex', 'antigravity'];
-const TO = 'Id or name of a session or group. "*" is every session: only if your user wants that';
+const TO = 'Id or name of a session or group, or whom a message is from. "*" is every session: only if your user wants that';
 const text = { type: 'string' };
 const REPLY_TO = { type: 'string', description: 'Message id; worked out if left out' };
 

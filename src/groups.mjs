@@ -87,8 +87,8 @@ export class Groups {
 
   /** Hand a message on. Whoever did not get it is reported to its sender one by one, unless nobody did. */
   async deliver(group, message, sender) {
-    this.mustBelong(group, sender);
     if (group.status !== 'live') throw new BridgeError(say('group closed', { id: group.id }));
+    this.mustBelong(group, sender);
     const others = this.members(group).filter((s) => s.lineage !== sender.lineage);
     const here = others.filter((s) => s.status === 'live');
     if (!here.length) throw new BridgeError(say('nobody in group', { id: group.id }));

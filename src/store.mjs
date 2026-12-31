@@ -221,6 +221,11 @@ export class Store {
       WHERE m.sender = ?2 AND m.recipient = ?1 AND m.seq > q.seq AND (a.seq IS NULL OR a.seq >= q.seq)) ORDER BY q.seq DESC LIMIT 50`).all(from, to).map(toMessage);
   }
 
+  /** The messages a session has read after `since`. */
+  readBy(id, since) {
+    return this.sql("SELECT * FROM messages WHERE recipient = ? AND state = 'confirmed' AND NOT native AND updated_at >= ? ORDER BY seq").all(id, since).map(toMessage);
+  }
+
   /** The last message to a session, if there ever was one. */
   lastTo(id) { return toMessage(this.sql('SELECT * FROM messages WHERE recipient = ? ORDER BY seq DESC LIMIT 1').get(id)); }
 

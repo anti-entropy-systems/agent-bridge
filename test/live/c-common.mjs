@@ -108,13 +108,14 @@ export const word = (code) => `Join these two parts with a hyphen: ${code.split(
 export async function lead(tag, args = []) {
   const [{ claudeProgram }, { cleanEnv }, { spawn }] = await Promise.all([import('../../src/adapters/claude-registry.mjs'), import('../../src/client.mjs'), import('node:child_process')]);
   const name = L.nameOf(tag);
+  const from = Date.now();
   const child = spawn(claudeProgram(), ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--model', 'haiku', '--permission-prompts', 'none', '--name', name, ...args], { cwd: HOME_OF_C, env: cleanEnv(), stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
   let ended = 0;
   let text = '';
-  child.stdout.setEncoding('utf8').on('data', (chunk) => { const lines = (text + chunk).split('\n'); text = lines.pop(); ended += lines.filter((l) => l.startsWith('{"type":"result"')).length; });
+  child.stdout.setEncoding('utf8').on('data', (chunk) => { const lines = (text + chunk).split('\n'); text = lines.pop(); ended += lines.filter((l) => l.includes('"type":"result"') && JSON.parse(l).type === 'result').length; });
   const say = async (words, ms = 90_000) => { const before = ended; child.stdin.write(`${JSON.stringify({ type: 'user', message: { role: 'user', content: words } })}\n`); return L.until(() => ended > before, ms); };
   await say('Say OK.');
-  const session = await L.until(() => query('SELECT id FROM sessions WHERE name = ? AND created_at > ? ORDER BY created_at DESC LIMIT 1', name, Date.now() - 120_000)[0], 15_000);
+  const session = await L.until(() => query('SELECT id FROM sessions WHERE name = ? AND created_at > ? ORDER BY created_at DESC LIMIT 1', name, from)[0], 15_000);
   if (session) adopt('claude', session.id);
   return { id: session?.id, name, agent: 'claude', say, end: () => child.stdin.end() };
 }

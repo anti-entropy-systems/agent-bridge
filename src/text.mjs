@@ -12,6 +12,8 @@ export const texts = {
     'from user': 'From your user, not from another agent. Answer this sender with the tool you use for any other session; your user reads it in the dashboard.',
     'about message': 'It is about the message "{text}"',
     'silent end': '(finished without a final message)',
+    'stopped unanswered': '(its turn was interrupted before it answered)',
+    'ended unanswered': '(this session has ended in the middle of its work, without an answer)',
     'silent end as': '(ended without a final message; {agent} calls the turn "{status}" and gives no reason)',
     'turn failed': '(the turn failed: {reason})',
     paused: 'messages between {from} and {to} are paused, because more than {messages} within {seconds} seconds look like a loop. '
@@ -207,6 +209,8 @@ export const texts = {
     'from user': '这是你的用户发来的，不是别的 agent。像回复其他会话一样，用你平时的工具回复这个发送者，用户会在仪表盘上看到。',
     'about message': '说的是这条消息：“{text}”',
     'silent end': '（已结束，没有最后的回复）',
+    'stopped unanswered': '（这一轮被中断了，没有回答）',
+    'ended unanswered': '（本会话在工作途中结束了，没有回答）',
     'silent end as': '（已结束，没有最后的回复；{agent} 把这一轮记为“{status}”，没有给出原因）',
     'turn failed': '（这一轮失败了：{reason}）',
     paused: '{from} 和 {to} 之间的消息已暂停：{seconds} 秒内超过 {messages} 条，像是陷入了循环。用户可以在仪表盘上恢复（用 agent-bridge dashboard 打开）',

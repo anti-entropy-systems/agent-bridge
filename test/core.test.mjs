@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { cleanEnv } from '../src/client.mjs';
-import { BridgeError, Core, NeedsUser, withoutAdvice } from '../src/core.mjs';
+import { BridgeError, Core, NeedsUser, withoutAdvice, labelOf } from '../src/core.mjs';
 import { Store } from '../src/store.mjs';
 import { languageOf, say, speak, texts } from '../src/text.mjs';
 import { checkFields, tools, toolsFor } from '../src/tools.mjs';
@@ -409,6 +409,15 @@ test('last words that were passed on ask for no more words', async () => {
   assert.equal(core.store.lastTo('codex:bbb').body, 'thanks for your help');
 });
 
+test('a session is found by the name another agent sees on its messages', () => {
+  const { core, add } = setup();
+  const { id } = add('codex', 'aaa', { name: 'fix the\n"parser"' });
+  assert.equal(labelOf(core.store.session(id)), 'codex: fix the parser');
+  assert.equal(core.resolve('codex: fix the parser').id, id);
+  assert.equal(core.resolve('codex: fix the parser [57bc9c]').id, id);
+  assert.throws(() => core.resolve('claude: fix the parser'), /no session/i);
+});
+
 test('two sessions take turns in asking and answering', async () => {
   const { core, add } = setup();
   add('codex', 'aaa'); add('codex', 'bbb');
@@ -466,6 +475,32 @@ test('a pair that exchanges too much is paused until it is resumed, but never fo
   core.resume(pair.a, pair.b);
   assert.deepEqual([await ping(), core.store.paused()], ['sent', []]);
   assert.throws(() => core.resume(pair.a, pair.b), /not paused/);
+});
+
+test('who was read by a session that ends in the middle of its work hears of it', async () => {
+  const { core, add } = setup();
+  add('claude', 'aaa'); add('claude', 'ccc'); add('codex', 'bbb');
+  const { id: before } = await core.send({ from: 'claude:ccc', to: 'codex:bbb', body: 'long ago' });
+  core.store.setMessage(before, { state: 'confirmed' }, core.now() - 60_000);
+  core.setActivity('codex:bbb', 'busy');
+  const { id } = await core.send({ from: 'claude:aaa', to: 'codex:bbb', body: 'how far?' });
+  core.messageStatus(id, 'confirmed');
+  core.endSession('codex:bbb', 'gone');
+  await sleep(20);
+  assert.match(core.store.answerTo(id).body, /ended in the middle of its work/);
+  assert.equal(core.store.lastTo('claude:ccc'), undefined);
+});
+
+test('a session that ends while it does nothing owes nobody a word', async () => {
+  const { core, add } = setup();
+  add('claude', 'aaa'); add('codex', 'bbb');
+  core.setActivity('codex:bbb', 'busy');
+  const { id } = await core.send({ from: 'claude:aaa', to: 'codex:bbb', body: 'for your information' });
+  core.messageStatus(id, 'confirmed');
+  core.setActivity('codex:bbb', 'idle');
+  core.endSession('codex:bbb', 'gone');
+  await sleep(20);
+  assert.equal(core.store.lastTo('claude:aaa'), undefined);
 });
 
 test('last words make no loop, and are not lost to a pause', async () => {

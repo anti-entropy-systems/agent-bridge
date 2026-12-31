@@ -13,7 +13,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
-import { BridgeError, explain, GROUP, HUMAN, NeedsUser } from '../core.mjs';
+import { BridgeError, explain, GROUP, HUMAN, labelOf, NeedsUser, oneLine } from '../core.mjs';
 import { say } from '../text.mjs';
 
 const CONVERSATIONS = 'product.v1.ConversationService';
@@ -32,8 +32,6 @@ const list = (dir) => { try { return readdirSync(dir); } catch { return []; } };
 const running = (pid) => { try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'EPERM'; } };
 const pathOf = (uri) => resolve(decodeURIComponent(uri.replace(/^file:\/\/\/?(?=[a-z](?::|%3a))/i, '').replace(/^file:\/\//, '')));
 const samePath = (a, b) => (process.platform === 'win32' ? resolve(a).toLowerCase() === resolve(b).toLowerCase() : resolve(a) === resolve(b));
-const oneLine = (text) => text.replace(/\s+/g, ' ').trim();
-const labelOf = (s) => (s.agent === HUMAN ? s.name : `${s.agent}: ${oneLine(s.name || `${s.cwd ? basename(s.cwd) : 'session'} ${s.nativeId.slice(0, 8)}`)}`);
 const titleOf = (s) => `${MARK} ${labelOf(s)} (address only, do not type here)`;
 
 export default function create({ core, log, config, kv }) {

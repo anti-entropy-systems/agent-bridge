@@ -58,7 +58,7 @@ export const answerTo = async (message, wait = 45) => (await api('GET', `/api/an
 /** Ask as the user and wait for the answer. */
 export const ask = async (to, body, wait = 45) => { const m = await tell(to, body); return m.state === 'failed' ? `NOT SENT: ${m.detail}` : answerTo(m, wait); };
 
-export const MODELS = { claude: { model: 'haiku' }, codex: { model: process.env.CODEX_MODEL ?? 'gpt-6.2-sol', effort: 'medium' }, antigravity: { model: process.env.ANTIGRAVITY_MODEL ?? 'flash' } };
+export const MODELS = { claude: { model: process.env.CLAUDE_MODEL ?? 'haiku' }, codex: { model: process.env.CODEX_MODEL ?? 'gpt-6.2-sol', effort: 'medium' }, antigravity: { model: process.env.ANTIGRAVITY_MODEL ?? 'flash' } };
 export const READY = 'This is an automated test of messaging between sessions. Do not read, create or change files unless a message of your user says so. Do exactly what your user asks, nothing more. Do not reply to messages that begin with NOTE. First say READY, and nothing else; after that, every message that comes in is a new task of its own';
 export async function start(agent, tag, { from = 'user', prompt = READY, cwd = agent === 'codex' ? CODEX_DIR : WORK, visible = false, ...more } = {}) {
   const { session, message } = await api('POST', '/api/dispatch', { from, agent, name: nameOf(tag), prompt, cwd, ...(agent !== 'antigravity' && { visible }), ...MODELS[agent], ...more });

@@ -76,6 +76,21 @@ try {
   row(G, '会话被关闭后实时消失', await until1(gone(end.id), 12_000), '');
   row(G, '窗口被关掉后实时消失', await until1(gone(xw.id), 15_000), '');
 
+  // The mouse button goes down on "reply", news comes, the button is let go.
+  const held = (await tell(cd.id, `For information: HELD-${run}, nothing is needed.`)).id;
+  const spot = await until1(`return document.querySelector('#stream [data-id="${held}"] [data-action="reply"]') && (() => { const e = document.querySelector('#stream [data-id="${held}"] [data-action="reply"]'); e.scrollIntoView({ block: 'nearest' }); const r = e.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+  await js(`document.querySelector('#to').value = ${JSON.stringify(xd.id)}`);
+  if (spot) {
+    await p.on('Input.dispatchMouseEvent', { type: 'mousePressed', ...spot, button: 'left', clickCount: 1 });
+    await tell(ag.id, `For information: HELD2-${run}, nothing is needed.`);
+    await sleep(400);
+    await p.on('Input.dispatchMouseEvent', { type: 'mouseReleased', ...spot, button: 'left', clickCount: 1 });
+    await sleep(200);
+  }
+  const chosen = await js(`return document.querySelector('#to').value`);
+  row(G, '按下“回复”时正好来了新消息：点击不丢，收件人不错', spot && chosen === cd.id, `writes to ${chosen === cd.id ? 'the right one' : chosen}`);
+  await js(`document.querySelector('#reply-clear').click()`);
+
   // An agent asks its user, who answers on the page.
   await tell(cd.id, `Send your user this message, to the dashboard: Which colour, ASK-${run}? Then wait; when the answer comes, reply to it with GOT and the colour.`);
   const asks = await until(() => query('SELECT id FROM messages WHERE sender = ? AND recipient = ? AND body LIKE ? ORDER BY seq', cd.id, 'human:dashboard', `%ASK-${run}%`)[0]?.id, 25_000);

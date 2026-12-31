@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { Rpc } from '../../src/adapters/codex-server.mjs';
-import { ask, calls, close, kill, LANE, log, nameOf, openClaude, openCodex, query, recordOf, row, screen, sessionOf, sleep, startAll, tell, type, until } from './lib.mjs';
+import { ask, calls, close, kill, LANE, log, messagesSince, nameOf, openClaude, openCodex, query, recordOf, row, screen, sessionOf, sleep, startAll, tell, type, until } from './lib.mjs';
 
 const RUN = process.pid;
 const token = readFileSync(join(homedir(), '.agent-bridge/token'), 'utf8').trim();
@@ -79,12 +79,19 @@ const parts = {
       await tell(w.id, `Run this command in the foreground with your shell tool and wait for it: node -e "setTimeout(() => console.log('SLEPT'), ${mark})"`);
       return until(() => calls(w.id).some((c) => c.input.includes(String(mark))) && sessionOf(w.id).activity === 'busy', 30_000);
     };
+    // The order came from the dashboard, where the user would wait for its answer.
+    const toldOff = async (w, how, at) => {
+      const word = await until(() => messagesSince(at).find((m) => m.sender === w.id && m.recipient === 'human:dashboard'), 25_000);
+      row('D 中断', `${w.label} 被${how}后：等回答的人得知它被中断`, /中断|interrupted/.test(word?.body ?? ''), word ? `${word.body.slice(0, 200)} (${((word.created_at - at) / 1000).toFixed(1)} s)` : 'NOT TOLD');
+    };
     const stop = async (w, who, act) => {
       const running = await keepBusy(w);
       const at = Date.now();
       const text = await act();
       const still = await until(() => sessionOf(w.id).activity === 'idle', 12_000);
+      await until(() => cut(w.id, at), 5000); // its record is written a moment later
       row('D 中断', `${who} 中断正忙的 ${w.label}：停下来`, running && still && cut(w.id, at), `${running ? '' : 'WAS NOT BUSY; '}${text?.replaceAll('\n', ' ').slice(0, 200)}; then ${sessionOf(w.id).activity}, record: ${cut(w.id, at) ?? 'nothing cut off'}`);
+      await toldOff(w, `${who}中断`, at);
     };
     await Promise.all([...mine.map(async (w) => {
       const before = recordOf(w.id).length;
@@ -100,6 +107,8 @@ const parts = {
         const refusal = await act();
         row('D 中断', `${who} 中断正忙的 ${w.label}：拒绝并说明原因`, running && sessionOf(w.id).activity === 'busy' && !cut(w.id, at) && /窗口/.test(refusal), `${refusal?.replaceAll('\n', ' ').slice(0, 220)}; still ${sessionOf(w.id).activity}`);
       }
+      type(w.pid, '\x1b');
+      await toldOff(w, '在窗口里按 Esc 中断', at);
       return undefined;
     }), (async () => { // one after the other: the App moves a command that takes long into the background, where a stop does not reach it
       for (const kind of ['a1', 'c2']) { const w = theirs.find((t) => t.kind === kind); if (w) await stop(w, 'Codex', () => xb.order('interrupt', { session: w.id })); }

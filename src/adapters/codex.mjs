@@ -29,6 +29,7 @@ const SWAP = 150;
 /** A thread that left the server may keep its lock a moment longer, and reading the locks takes half a second on macOS. */
 const NAMES = join(CODEX_HOME, 'session_index.jsonl');
 const LETTING_GO = 5000;
+const DAY = 86_400_000;
 /** How long a message may lie in the queue of a plain window that does nothing. */
 const STUCK = 60_000;
 /** How long windows get to come back after the server restarted, and how long a message waits for one that has not yet. */
@@ -375,7 +376,9 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
       fresh.push(thread);
     }
     // After /clear, a window keeps the thread it had before open, out of sight. Editors have several in view.
-    const inTerminal = [...fresh.filter((t) => t.source === 'cli').map((t) => t.id), ...[...plain].filter(([, w]) => w.source === 'cli').map(([id]) => id)];
+    // It lets go of that after a minute, maybe before anything is said in the new one, which nobody can see until then.
+    const letGo = fresh.length ? store.search({ agent: 'codex', limit: 200 }).filter((s) => s.status === 'ended' && s.meta.terminal && Date.now() - s.endedAt < DAY).map((s) => s.nativeId) : [];
+    const inTerminal = [...fresh.filter((t) => t.source === 'cli').map((t) => t.id), ...[...plain].filter(([, w]) => w.source === 'cli').map(([id]) => id), ...letGo];
     const replaced = fresh.length && inTerminal.length > 1 ? leftBehind(inTerminal) : new Map();
     for (const threadId of replaced.keys()) found.delete(threadId);
     for (const thread of fresh) {
@@ -383,8 +386,8 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
       if (replaced.has(thread.id)) { news(); behind.set(thread.id, news); continue; }
       const window = { path: thread.path, source: thread.source, news, activity: 'idle', askers: new Set(), since: Date.now() };
       plain.set(thread.id, window);
-      const before = [...replaced].find(([former, by]) => by === thread.id && plain.has(former) && former < thread.id)?.[0];
-      core.upsertSession({ agent: 'codex', nativeId: thread.id, continues: before, name: thread.name ?? undefined, cwd: thread.cwd, meta: { plain: true, headless: false } });
+      const before = [...replaced].find(([former, by]) => by === thread.id && (plain.has(former) || letGo.includes(former)) && former < thread.id)?.[0];
+      core.upsertSession({ agent: 'codex', nativeId: thread.id, continues: before, name: thread.name ?? undefined, cwd: thread.cwd, meta: { plain: true, headless: false, terminal: thread.source === 'cli' } });
       catchUp(thread.id, window);
     }
     unlisted = nameless;

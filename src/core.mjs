@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { basename } from 'node:path';
 import { Groups } from './groups.mjs';
 import { nameInFolder, usable } from './names.mjs';
 import { ADVICE, say } from './text.mjs';
@@ -27,6 +28,11 @@ export const HUMAN = 'human';
 /** The `agent` of a session that is a group chat. It has no adapter either: groups.mjs hands on what is sent to it. */
 export const GROUP = 'group';
 
+/** Text for a place where only one line fits, and in Claude Code's case one inside a tag. */
+export const oneLine = (text) => text.replace(/[\s"<>&]+/g, ' ').trim();
+/** What a session goes by among those of another agent. */
+export const labelOf = (s) => (s.agent === HUMAN ? s.name : `${s.agent}: ${oneLine(s.name || `${s.cwd ? basename(s.cwd) : 'session'} ${s.nativeId.slice(0, 8)}`)}`);
+
 export const excerpt = (text) => { const line = text.replace(/\s+/g, ' ').trim(); return line.length > 160 ? `${line.slice(0, 160)}…` : line; };
 
 const fromUser = (body, quoted, how = 'from user') => [say(how), ...(quoted ? [say('about message', { text: excerpt(quoted) })] : []), '', body].join('\n');
@@ -43,6 +49,7 @@ export class Core {
     this.syncDelay = syncDelay;
     this.adapters = new Map();
     this.lanes = new Map();
+    this.workingSince = new Map();
     this.groups = new Groups(this);
   }
 
@@ -138,8 +145,18 @@ export class Core {
   endSession(id, reason) {
     const session = this.store.session(id);
     if (!session || session.status !== 'live') return;
+    this.excuse(id, say('ended unanswered'));
     this.store.updateSession(id, { status: 'ended', activity: 'unknown', endedAt: this.now(), endReason: reason });
     if (session.kind === 'session') this.scheduleSync();
+  }
+
+  /** For a session that stops in the middle of its work: whoever wrote to it since it began that, and was read, would wait forever. */
+  excuse(id, body, since = this.workingSince.get(id)) {
+    if (since === undefined) return;
+    const waiting = this.store.readBy(id, since - 5000).filter((m) => this.owesWords(m) && this.store.unanswered(m.from, id).some((q) => q.id === m.id));
+    for (const [to, m] of new Map(waiting.map((one) => [one.from, one]))) {
+      this.send({ from: id, to, body, replyTo: m.id, passedOn: true }).catch((error) => this.log('warn', `could not excuse ${id}`, error));
+    }
   }
 
   setActivity(id, activity) {
@@ -147,10 +164,22 @@ export class Core {
   }
 
   /** The new time of last activity, if this is a change of it. */
-  stirred(known, activity) { return known && activity && activity !== known.activity ? this.now() : undefined; }
+  stirred(known, activity) {
+    if (!known || !activity || activity === known.activity) return undefined;
+    if (['idle', 'unknown'].includes(activity)) this.workingSince.delete(known.id);
+    else if (!this.workingSince.has(known.id)) this.workingSince.set(known.id, this.now());
+    return this.now();
+  }
 
   /** The session the user's own messages come from. */
   user() { return this.upsertSession({ agent: HUMAN, nativeId: 'dashboard', name: say('user name'), activity: 'idle' }); }
+
+  /** Sessions by what they go by among those of another agent, which is all that one may know of them. Claude Code tells namesakes apart by something behind it. */
+  labelled(ref) {
+    const label = ref.replace(/ \[[0-9a-f]{4,}\]$/, '');
+    const agent = [...this.adapters.keys(), GROUP].find((name) => label.startsWith(`${name}: `));
+    return agent ? this.store.search({ agent, limit: 5000 }).filter((s) => labelOf(s) === label) : [];
+  }
 
   /** The session a reference means now: `/clear` moves a window's address to its new session. */
   resolve(ref) {
@@ -158,6 +187,7 @@ export class Core {
     if (ref === 'user') return this.user();
     const exact = this.store.session(ref);
     let hits = exact ? [exact] : this.store.match(ref);
+    if (!hits.length) hits = this.labelled(ref);
     const isLive = (s) => s.status === 'live';
     // A name stays good after /clear, even where the new session has another one.
     if (!hits.some(isLive)) hits = hits.map((s) => this.current(s));

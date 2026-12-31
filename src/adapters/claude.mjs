@@ -8,11 +8,11 @@ import { once } from 'node:events';
 import { closeSync, fstatSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { connect, createServer } from 'node:net';
 import { hostname } from 'node:os';
-import { basename, join } from 'node:path';
+import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { cleanEnv } from '../client.mjs';
-import { BridgeError, HUMAN, NeedsUser, noticeOf } from '../core.mjs';
+import { BridgeError, HUMAN, NeedsUser, labelOf, noticeOf, oneLine } from '../core.mjs';
 import { trustFolder } from './claude-trust.mjs';
 import { MARK, Registry, claudeFolders, claudeProgram, envFor, settingsFile } from './claude-registry.mjs';
 import { endProgram } from '../end-program.mjs';
@@ -62,12 +62,13 @@ const post = (pipe, token, frame) => new Promise((resolve, reject) => {
   socket.once('error', reject).once('close', resolve).resume();
 });
 
-const oneLine = (text) => text.replace(/[\s"<>&]+/g, ' ').trim();
 const wrap = (pipe, name, body) => `<cross-session-message from="uds:${pipe}" from-name="${oneLine(name)}">\n${
   body.replaceAll('</cross-session-message', '<\\/cross-session-message')}\n</cross-session-message>`;
 const unwrap = (content) => /^<cross-session-message[^\n]*>\n([\s\S]*)\n<\/cross-session-message>$/.exec(content)?.[1] ?? content;
 
-const avatarName = (s) => (s.agent === HUMAN ? s.name : `${s.agent}: ${oneLine(s.name || `${s.cwd ? basename(s.cwd) : 'session'} ${s.nativeId.slice(0, 8)}`)}`);
+
+/** By then a hook that belongs to a change of status has come. */
+const HOOK_DELAY = 4000;
 
 export default function create({ core, log, config, kv }) {
   const { store } = core;
@@ -76,6 +77,7 @@ export default function create({ core, log, config, kv }) {
   const owners = new Map(); // pipe of an avatar -> lineage
   const tokens = new Map(); // pipe -> the token Claude exports to its hooks; memory only
   const headless = new Map(); // native id -> child process
+  const ends = new Map(); // session -> when a hook last told the end of a turn
   const answers = new Map(); // id of a request to a headless session -> resolve
   let mirrored = new Map(); // where a session shows although it belongs to another account: folder and pid -> { folder, pid, pipe, text }
   const unread = new Map(kv.entries('unread:').map(([slot, look]) => [slot.slice('unread:'.length), look])); // message id -> where in the recipient's transcript to look for it
@@ -148,7 +150,7 @@ export default function create({ core, log, config, kv }) {
     const entry = {
       pid, sessionId: session.nativeId, cwd: session.cwd ?? undefined, startedAt: session.createdAt,
       peerProtocol: 1, peerFeatures: ['notify_idle'], kind: 'interactive', pidDomain: PID_DOMAIN, messagingSocketPath: avatar.pipe,
-      name: avatarName(session), nameSource: 'user', status: session.activity === 'unknown' ? undefined : session.activity,
+      name: labelOf(session), nameSource: 'user', status: session.activity === 'unknown' ? undefined : session.activity,
     };
     const text = JSON.stringify(entry);
     for (const folder of registry.present()) {
@@ -282,7 +284,7 @@ export default function create({ core, log, config, kv }) {
   /** What Claude makes of a message that "expired" is that nobody approved it, whatever reason is given. So the reason comes as a message. */
   const tell = (avatar, pipe, message) => {
     const to = store.session(avatar.id);
-    return signal(avatar, pipe, { type: 'user', message: { role: 'user', content: wrap(avatar.pipe, to.agent === 'claude' ? to.name ?? to.nativeId.slice(0, 8) : avatarName(to), noticeOf(message, to)) }, priority: 'next' });
+    return signal(avatar, pipe, { type: 'user', message: { role: 'user', content: wrap(avatar.pipe, to.agent === 'claude' ? to.name ?? to.nativeId.slice(0, 8) : labelOf(to), noticeOf(message, to)) }, priority: 'next' });
   };
 
   const report = (avatar, pipe, message) => (message.state === 'held'
@@ -474,6 +476,7 @@ export default function create({ core, log, config, kv }) {
           return recordNativeSend(id, payload) ?? await correctAddress(id, payload);
         case 'Stop': {
           seen();
+          ends.set(id, Date.now());
           noteFork(id, payload.transcript_path);
           const tasks = payload.background_tasks ?? [];
           const endless = tasks.filter((t) => t.type === 'shell' || t.type === 'monitor');
@@ -483,6 +486,7 @@ export default function create({ core, log, config, kv }) {
           break;
         }
         case 'StopFailure':
+          ends.set(id, Date.now());
           finished(id, `${say('turn failed', { reason: payload.error })} ${payload.last_assistant_message ?? ''}`);
           break;
         default:
@@ -502,6 +506,7 @@ export default function create({ core, log, config, kv }) {
       const entry = registry.at(pipe);
       if (!entry?.sessionId) return { alive: true };
       if (entry.sessionId !== session.nativeId) return { alive: false };
+      if (entry.status === 'idle' && session.activity === 'busy') stopped(session.id);
       return { alive: true, activity: entry.status, name: entry.name };
     },
 
@@ -523,7 +528,7 @@ export default function create({ core, log, config, kv }) {
       if (message.body.length > MAX_CHARS) throw new BridgeError(say('too long', { length: message.body.length, max: MAX_CHARS }));
       const from = sender.agent === 'claude'
         ? { pipe: sender.meta.pipe, name: sender.name ?? sender.nativeId.slice(0, 8) }
-        : { pipe: (await avatarFor(sender)).pipe, name: avatarName(sender) };
+        : { pipe: (await avatarFor(sender)).pipe, name: labelOf(sender) };
       const look = transcript && { session: session.id, file: transcript, offset: sizeOf(transcript) };
       try {
         await post(pipe, tokenFor(session), {
@@ -675,6 +680,13 @@ export default function create({ core, log, config, kv }) {
     },
   };
 
+  /** Claude tells its hooks how a turn ends, but not that somebody interrupted it. */
+  function stopped(id) {
+    const since = core.workingSince.get(id);
+    const at = Date.now();
+    setTimeout(() => { if (!(ends.get(id) > at - HOOK_DELAY)) core.excuse(id, say('stopped unanswered'), since); }, HOOK_DELAY).unref();
+  }
+
   const finished = (id, text) => { core.turnEnded(id, { text }).catch((error) => log('error', `${id}: end of turn`, error)); };
 
   /** A session opened with --fork-session starts like any other. Where it comes from is on record from its first prompt on. */
@@ -714,7 +726,7 @@ export default function create({ core, log, config, kv }) {
     if (to.status !== 'live' || to.id === from) return undefined;
     const pipe = to.agent === 'claude' ? to.meta.pipe : (await avatarFor(to)).pipe;
     if (!pipe) return undefined;
-    const name = to.agent === 'claude' ? to.name ?? to.nativeId.slice(0, 8) : avatarName(to);
+    const name = to.agent === 'claude' ? to.name ?? to.nativeId.slice(0, 8) : labelOf(to);
     return { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: say('native address', { ref: input.to, name, address: `uds:${pipe}` }) } };
   }
 

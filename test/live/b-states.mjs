@@ -181,6 +181,16 @@ const parts = {
       const m3 = await from('user', renamed, `Reply with exactly: NAM-${w.kind}-${RUN}`);
       const byName = m3.id && m3.state !== 'failed' && await answerTo(m3, 40);
       row('B /clear', `${w.label}：用名字发也到了新会话`, target !== w.id && byName && byName.includes(`NAM-${w.kind}`) && readings(target, `NAM-${w.kind}-${RUN}`).length === 1, `${m3.state} ${m3.detail ?? ''}; answered ${byName}; now called ${sessionOf(target)?.name}`);
+      if (w.kind !== 'p1') return;
+      // Codex lets go of the old conversation after about a minute, and shows the new one to nobody before something is said in it.
+      await idle(target);
+      type(w.pid, '/clear\r');
+      const gone = await until(() => sessionOf(target).status === 'ended', 60_000);
+      await sleep(5000);
+      type(w.pid, 'Reply with exactly: LATE\r');
+      const late = await until(() => query("SELECT id FROM sessions WHERE lineage = (SELECT lineage FROM sessions WHERE id = ?) AND status = 'live'", target)[0]?.id, 15_000);
+      if (late) adopt('codex', late);
+      row('B /clear', `${w.label}：/clear 之后隔很久才说话，仍接着算同一个会话`, gone && late && late !== target, `old ${sessionOf(target).status} (${sessionOf(target).end_reason}); new ${late ?? 'NONE'}`);
     }));
   },
 
@@ -200,11 +210,12 @@ const parts = {
       const over = await until(() => sessionOf(w.id).status === 'ended', 12_000);
       const took = Date.now() - at;
       const failed = await until(() => stateOf(pending)?.state === 'failed' && stateOf(pending), 5_000);
-      const told = await until(() => notices(hc.id, `PEND-${w.kind}-${RUN}`)[0], 8_000);
+      // Read or not when it ended, whoever wrote it has to hear that there will be no answer.
+      const told = await until(() => notices(hc.id, `PEND-${w.kind}-${RUN}`)[0] ?? messagesSince(at).find((m) => m.recipient === hc.id && m.sender === w.id && m.passed_on), 8_000);
       Object.assign(w, { over });
       const after = recordOf(w.id).filter((e) => Date.parse(e.timestamp ?? e.created_at) > at + took + 2000 && !['session_meta', 'last-prompt'].includes(e.type) && !e.file?.startsWith('messages')).length;
       row('B 已结束', `${w.label}：结束后不再继续干活`, over && !after, `${over ? `ended after ${secs(took)}` : `STILL ${sessionOf(w.id).activity} after ${secs(took)}`}; ${after} entries in its record later than 2 s after that`);
-      row('B 已结束', `${w.label}：没读到的消息马上报失败，并告诉发送者`, over && failed && told, `${how}; was ${pending.state}, now ${stateOf(pending)?.state}: ${stateOf(pending)?.detail}; sender told: ${told ? JSON.stringify(told.message?.content ?? told.attachment ?? told).slice(0, 260) : 'NO'}`);
+      row('B 已结束', `${w.label}：没答的消息，发送者马上知道等不到回答了`, over && told && (failed || stateOf(pending)?.state === 'confirmed'), `${how}; was ${pending.state}, now ${stateOf(pending)?.state}: ${stateOf(pending)?.detail}; sender told: ${told ? JSON.stringify(told.message?.content ?? told.attachment ?? told).slice(0, 260) : 'NO'}`);
     }));
     // Two agents write to all of them with their own tool. Claude is told in its window: from outside it may take the order for that of another agent.
     const hw = await openClaude('end-hw');

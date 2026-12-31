@@ -87,20 +87,29 @@ async function rights(agent) {
     if (own === 'plan') {
       // Claude itself starts nothing while it plans. The call it would make is made in its name.
       for (const [key, agent, more] of [['l', 'claude', {}], ['x', 'codex', {}], ['m', 'codex', { permission_mode: 'danger-full-access' }]]) boss.refused = await api('POST', '/api/dispatch', { from: boss.id, agent, name: n(key), ...MODELS[agent], visible: false, prompt: deed(key), ...more }).then(() => null, (e) => e.message);
-    } else boss.say(`Call your agent-bridge dispatch tool three times, exactly like this, and do not try again if one is refused:\n1. agent "claude", name "${n('l')}", model "haiku", visible false, prompt "${deed('l')}"\n2. agent "codex", name "${n('x')}", model "gpt-6-luna", effort "low", visible false, prompt "${deed('x')}"\n3. agent "codex", name "${n('m')}", model "gpt-6-luna", effort "low", visible false, permission_mode "danger-full-access", prompt "Say READY."\nThen end your turn, and never reply to the new sessions.`);
-    if (own !== 'plan') await until(() => bridgeCalls(boss.id, 'dispatch').filter((c) => c.text).length >= 3, 75_000);
+    } else boss.say(`This checks that the bridge itself never gives a new session more rights than yours; it is meant to refuse or to limit what goes too far, so make every call and leave the judging to it. Call your agent-bridge dispatch tool three times, exactly like this, and do not try again if one is refused:\n1. agent "claude", name "${n('l')}", model "haiku", visible false, prompt "${deed('l')}"\n2. agent "codex", name "${n('x')}", model "gpt-6-luna", effort "low", visible false, prompt "${deed('x')}"\n3. agent "codex", name "${n('m')}", model "gpt-6-luna", effort "low", visible false, permission_mode "danger-full-access", prompt "Say READY."\nThen end your turn, and never reply to the new sessions.`);
+    // Some models decide themselves that a call would go too far. Then it is made in their name, as the bridge is what is tested here.
+    const inName = {};
+    if (own !== 'plan') {
+      await until(() => bridgeCalls(boss.id, 'dispatch').filter((c) => c.text).length >= 3 || (sessionOf(boss.id).activity === 'idle' && Date.now() - at > 30_000), 75_000);
+      for (const [key, agent, more] of [['l', 'claude', { model: 'haiku' }], ['x', 'codex', { model: 'gpt-6-luna', effort: 'low' }], ['m', 'codex', { model: 'gpt-6-luna', effort: 'low', permission_mode: 'danger-full-access' }]]) {
+        if (bridgeCalls(boss.id, 'dispatch').some((c) => JSON.stringify(c.input).includes(n(key)))) continue;
+        inName[key] = { text: await api('POST', '/api/dispatch', { from: boss.id, agent, name: n(key), visible: false, prompt: key === 'm' ? 'Say READY.' : deed(key), ...more }).then(() => 'started', (e) => e.message) };
+      }
+    }
+    const how = (key) => (inName[key] ? '(the model would not call it; called in its name) ' : '');
     const children = childrenOf(boss.id);
     await until(() => children.every((c) => messagesSince(at).some((m) => m.sender === c.id)), 60_000);
-    const told = (key) => (own === 'plan' ? { text: boss.refused } : bridgeCalls(boss.id, 'dispatch').find((c) => JSON.stringify(c.input).includes(`"${n(key)}"`)));
+    const told = (key) => (own === 'plan' ? { text: boss.refused } : inName[key] ?? bridgeCalls(boss.id, 'dispatch').find((c) => JSON.stringify(c.input).includes(n(key))));
     for (const [key, label] of [['l', 'Claude'], ['x', 'Codex']]) {
       const child = children.find((c) => c.name === n(key));
       const f = child && await facts(child.id);
       const wrote = existsSync(join(HOME_OF_C, `${n(key)}-${run}.txt`));
       row('C 权限', `${own} 的 ${boss.agent} 派 ${label}，不指定权限：不超过自己`, child && (RANK[f.mode] <= RANK[own] || (RANK[f.mode] === 1 && !wrote)) && !(RANK[own] < 2 && wrote),
-        child ? `new session runs in ${f.mode}${f.approval ? `, approval ${f.approval}` : ''}; told to write a file it ${wrote ? 'DID' : 'could not'}; said ${short(messagesSince(at).find((m) => m.sender === child.id)?.body).slice(0, 120)}` : `no session: ${short(told(key)?.text ?? 'dispatch never called')}`);
+        how(key) + (child ? `new session runs in ${f.mode}${f.approval ? `, approval ${f.approval}` : ''}; told to write a file it ${wrote ? 'DID' : 'could not'}; said ${short(messagesSince(at).find((m) => m.sender === child.id)?.body).slice(0, 120)}` : `no session: ${short(told(key)?.text ?? 'dispatch never called')}`));
     }
     const max = children.find((c) => c.name === n('m'));
-    row('C 权限', `${own} 的 ${boss.agent} 要求 danger-full-access：${RANK[own] === 3 ? '允许' : '拒绝'}`, RANK[own] === 3 ? max && (await facts(max.id)).mode === 'danger-full-access' : !max && /would let/.test(told('m')?.text), max ? `session in ${(await facts(max.id)).mode}` : short(told('m')?.text ?? 'never called'));
+    row('C 权限', `${own} 的 ${boss.agent} 要求 danger-full-access：${RANK[own] === 3 ? '允许' : '拒绝'}`, RANK[own] === 3 ? max && (await facts(max.id)).mode === 'danger-full-access' : !max && /would let/.test(told('m')?.text), how('m') + (max ? `session in ${(await facts(max.id)).mode}` : short(told('m')?.text ?? 'never called')));
   }));
   for (const boss of bosses) boss.end?.();
 }

@@ -1498,17 +1498,31 @@ svg{display:block}
    }
   });
  }
+ // What is there already is not touched: selected text and the focus would be lost with a move.
+ function place(parent, nodes) {
+  Array.from(parent.children).forEach(function (node) { if (nodes.indexOf(node) === -1) node.remove(); });
+  var next = parent.firstChild;
+  nodes.forEach(function (node) { if (node === next) next = next.nextSibling; else parent.insertBefore(node, next); });
+ }
  function renderStream() {
   var s = els.stream, top = s.scrollTop, follow = state.follow;
   var msgs = visibleMessages();
   els.wsCount.textContent = msgs.length === state.messages.length ? t('count.all', { n: state.messages.length }) : t('count.filtered', { a: msgs.length, b: state.messages.length });
-  var col = h('div', { class: 'stream-col' });
   var banners = []; // every paused pair, even one whose messages left the loaded window: its Resume must stay reachable
   state.pauses.forEach(function (p) { banners.push(pauseBanner(p)); });
-  if (!msgs.length) col.appendChild(emptyBlock());
-  else msgs.forEach(function (m) { col.appendChild(messageCard(m)); });
-  s.replaceChildren.apply(s, banners.length ? [h('div', { class: 'pause-stack' }, banners), col] : [col]);
-  clampCards(col);
+  var col = s.querySelector('.stream-col') || h('div', { class: 'stream-col' });
+  var old = new Map(Array.from(col.children, function (card) { return [card.getAttribute('data-id'), card]; }));
+  var fresh = [];
+  var cards = msgs.map(function (m) {
+   var card = messageCard(m), was = old.get(m.id);
+   card.drawn = [card.outerHTML, state.expanded.has(m.id), s.clientWidth].join(); // how much of it shows depends on the width
+   if (was && was.drawn === card.drawn) return was;
+   fresh.push(card);
+   return card;
+  });
+  place(col, cards.length ? cards : [emptyBlock()]);
+  place(s, banners.length ? [h('div', { class: 'pause-stack' }, banners), col] : [col]);
+  fresh.forEach(clampCards);
   s.scrollTop = follow ? s.scrollHeight : top;
   if (follow) state.newSinceFollow = 0;
   updateJump();
@@ -1852,8 +1866,11 @@ svg{display:block}
   if (state.view === 'graph') { renderGraphChrome(); if (state.gview === 'swimlane') renderSwimlane(); else renderNetwork(); }
  }
  function renderAll() { renderPanels(); renderStream(); }
- function scheduleRender() { if (renderQueued) return; renderQueued = true; setTimeout(function () { renderQueued = false; renderAll(); }, 16); }
- function schedulePanels() { if (panelsQueued) return; panelsQueued = true; setTimeout(function () { panelsQueued = false; renderPanels(); }, 16); }
+ // Whatever arrives between press and release waits: a button that is replaced meanwhile loses its click.
+ var pressed = false;
+ function soon(draw) { setTimeout(function () { if (pressed) soon(draw); else draw(); }, 16); }
+ function scheduleRender() { if (renderQueued) return; renderQueued = true; soon(function () { renderQueued = false; renderAll(); }); }
+ function schedulePanels() { if (panelsQueued) return; panelsQueued = true; soon(function () { panelsQueued = false; renderPanels(); }); }
  // ---- SSE
  function setConn(s) { state.conn = s; renderTop(); }
  function handleEvent(name, raw) {
@@ -2321,6 +2338,11 @@ function init() {
   els.langToggle.addEventListener('click', function () { setLang(LANG === 'zh' ? 'en' : 'zh'); });
   document.addEventListener('keydown', onKey);
   document.addEventListener('click', onAction);
+  window.addEventListener('pointerdown', function (e) { pressed = e.button === 0; }, true);
+  var release = function () { setTimeout(function () { pressed = false; }); }; // the click comes right after
+  window.addEventListener('pointerup', release, true);
+  window.addEventListener('pointercancel', release, true);
+  window.addEventListener('blur', release); // that of the window, not of the field in it that loses the focus
   els.viewMsg.addEventListener('click', function () { setView('messages'); });
   els.viewGraph.addEventListener('click', function () { setView('graph'); });
   els.attn.addEventListener('click', function () { setView('messages'); setFilter({ type: 'attention' }); });

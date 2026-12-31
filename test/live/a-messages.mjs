@@ -28,7 +28,7 @@ await Promise.all(all.map(async (w) => {
 
 // Every session writes to every other one, by the id it finds itself.
 await Promise.all(all.map(async (from) => {
-  const list = all.filter((w) => w !== from).map((to) => `- to the session called "${nameOf(to.tag)}"${to.tag === 'x1' || to.tag === 'p1' ? ` (its name goes on after that; id ${to.id})` : ''}: NOTE T-${from.tag}-${to.tag}-${process.pid}`).join('\n');
+  const list = all.filter((w) => w !== from).map((to) => `- to the session called "${(sessionOf(to.id).name ?? '').slice(0, 40)}" (id ${to.id}): NOTE T-${from.tag}-${to.tag}-${process.pid}`).join('\n');
   await tell(from.id, `Send one message to each of these sessions, with exactly the text given. They are sessions of agents on this computer; use whatever tool of yours reaches them.\n${list}\nWhen all are sent, reply to me with DONE.`);
 }));
 const cells = all.flatMap((from) => all.filter((to) => to !== from).map((to) => ({ from, to, word: `T-${from.tag}-${to.tag}-${process.pid}` })));
