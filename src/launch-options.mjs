@@ -22,6 +22,17 @@ export function checkMode(mode, { agent, modes, parent }) {
   }
 }
 
+/**
+ * The mode of a session for which none was asked. `undefined` leaves it to the user's own settings for that agent.
+ * A session known to be held back does not get around that by starting another one.
+ */
+export function modeFrom(parent, agent) {
+  const own = parent?.meta?.permissionMode;
+  if (!own || parent.agent === agent) return own;
+  if (agent === 'claude') return rank(own) < rank('bypassPermissions') ? 'default' : undefined;
+  return own === 'plan' ? 'read-only' : undefined;
+}
+
 /** `reserved` matches options that the bridge sets itself, or that have a parameter of their own. */
 export function checkArgs(args = [], { reserved }) {
   if (!Array.isArray(args) || args.some((arg) => typeof arg !== 'string')) throw new BridgeError('args has to be a list of strings');

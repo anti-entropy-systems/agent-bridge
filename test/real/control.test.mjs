@@ -1,6 +1,7 @@
 // What the bridge does to sessions it started, with the real Claude Code and Codex. The bridge runs in this process, so that
 // the adapters can be called directly. See agents.test.mjs for what else is needed.
 import assert from 'node:assert/strict';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { after, afterEach, before, test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { answer, at, cleanUp, endLeads, heard, lead, logs, order, PORT, requests, until } from './setup.mjs';
@@ -54,6 +55,27 @@ test('the permission mode of the asking session is known, and is the limit', asy
   await assert.rejects(launch('claude', { visible: false, permissionMode: 'bypassPermissions' }), BridgeError);
   await assert.rejects(launch('codex', { visible: false, permissionMode: 'danger-full-access' }), BridgeError);
   await assert.rejects(launch('codex', { visible: false, args: ['--search'] }), BridgeError);
+});
+
+test('Claude without a window can answer its user, in the mode the user has set as the default', async () => {
+  const user = core.user();
+  const settings = at('claude', 'settings.json');
+  const before = existsSync(settings) ? readFileSync(settings, 'utf8') : null;
+  const answered = async (name) => {
+    const session = await launch('claude', { visible: false, name, parent: user });
+    await core.send({ from: user.id, to: session.id, body: order('Bash', { command: `echo x > ${name}` }) });
+    await until(`the end of ${name}'s turn`, async () => { await sleep(300); return (await adapters.claude.check(session)).activity === 'idle'; });
+    await core.send({ from: user.id, to: session.id, body: order('SendMessage', { to: '$FROM', message: `ANSWER-${name}`, summary: 'answer' }) });
+    await until(`the answer of ${name}`, () => store.messages({ lineage: user.lineage, limit: 50 }).some((m) => m.from === session.id && m.body === `ANSWER-${name}`));
+    await adapters.claude.close(session);
+  };
+  try {
+    await answered('careful');
+    assert.equal(existsSync(at('other', 'careful')), false);
+    writeFileSync(settings, JSON.stringify({ ...JSON.parse(before ?? '{}'), permissions: { defaultMode: 'bypassPermissions' }, skipDangerousModePermissionPrompt: true }));
+    await answered('trusted');
+    assert.equal(existsSync(at('other', 'trusted')), true);
+  } finally { if (before === null) rmSync(settings, { force: true }); else writeFileSync(settings, before); }
 });
 
 test('Claude without a window: options, a new engine, and closing it in the middle of a turn', async () => {

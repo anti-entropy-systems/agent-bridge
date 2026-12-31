@@ -13,7 +13,7 @@ import { BridgeError, HUMAN, NeedsUser } from '../core.mjs';
 import { CODEX_HOME, Rpc, ensureServer, findCodex, isServing, portOf } from './codex-server.mjs';
 import { windowArgs } from './codex-window.mjs';
 import { endProgram } from '../end-program.mjs';
-import { checkArgs, checkMode } from '../launch-options.mjs';
+import { checkArgs, checkMode, modeFrom } from '../launch-options.mjs';
 import { openTerminal } from '../terminal.mjs';
 import { say } from '../text.mjs';
 
@@ -472,8 +472,9 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
       if (isLive(threadId) && loaded.has(threadId)) register({ ...loaded.get(threadId), id: threadId });
     },
 
-    async launch({ cwd: folder, model, effort, name, visible, parent, permissionMode, args }) {
-      checkMode(permissionMode, { agent: 'Codex', modes: MODES, parent });
+    async launch({ cwd: folder, model, effort, name, visible, parent, permissionMode: asked, args }) {
+      checkMode(asked, { agent: 'Codex', modes: MODES, parent });
+      const permissionMode = asked ?? modeFrom(parent, 'codex');
       if (!visible && args?.length) throw new BridgeError(say('codex no args'));
       const extra = checkArgs(args, { reserved: RESERVED });
       const plan = windowArgs(extra, '.', []);

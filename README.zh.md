@@ -100,6 +100,7 @@ agent-bridge dispatch codex "审一下最近一次提交" --wait 600 -- --search
 
 - **Codex**：没经过启动器打开的窗口能看到，但收不到消息。`--add-dir` 和 `--worktree` 打开的就是这种普通窗口。Codex 里的 MCP 工具用的是共享 Codex 服务的环境变量，不是你终端的。
 - **Claude Code**：用 `--safe-mode` 打开的窗口能收发消息，但没有 dispatch 等工具。你自己开的会话，只能在它的窗口里中断或换模型。
+- **Claude Code** 会给所有外来消息加上「来自另一个会话」的说明，你从仪表盘发的也一样：它会照做，但不会当成你对某个待批准操作的同意。
 - **Antigravity**：App 要开着。每个给它发过消息的会话，会在相关项目里留一个已归档的会话当地址，那个会话结束 7 天后自动删除。和 App 的配合只在 Windows 上测试过。
 - 由 bridge 在后台启动的 Claude Code 会话，会随 bridge 重启一起结束；开成窗口的不受影响。
 - Claude Code 的会话登记和 Antigravity 的信箱没有官方文档，升级后可能失效。`agent-bridge status` 会指出哪里不对。
@@ -112,7 +113,7 @@ agent-bridge dispatch codex "审一下最近一次提交" --wait 600 -- --search
 | Codex | `read-only`、`workspace-write`、`danger-full-access` | 只限开窗口的会话 | 可以，从下一个 turn 开始生效 | 可以，没经过启动器打开的窗口除外 |
 | Antigravity | 没有，由 App 的设置决定 | 不行 | 只能在 App 里换 | 停下并归档 |
 
-agent 派出的会话，权限不能比它自己大。你自己可以随便选。
+没有指定时，新会话用你给那个 agent 设的默认权限；Claude 派 Claude、Codex 派 Codex 时沿用派出者的。agent 不能指定比自己更大的权限，受限的会话也不能靠派出别的会话绕开限制。你自己可以随便选。
 
 ## 开发
 

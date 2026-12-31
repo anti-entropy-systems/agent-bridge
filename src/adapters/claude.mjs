@@ -16,7 +16,7 @@ import { BridgeError, HUMAN, NeedsUser } from '../core.mjs';
 import { trustFolder } from './claude-trust.mjs';
 import { MARK, Registry, claudeFolders, claudeProgram, envFor, settingsFile } from './claude-registry.mjs';
 import { endProgram } from '../end-program.mjs';
-import { checkArgs, checkMode } from '../launch-options.mjs';
+import { checkArgs, checkMode, modeFrom } from '../launch-options.mjs';
 import { openTerminal } from '../terminal.mjs';
 import { say } from '../text.mjs';
 
@@ -27,6 +27,8 @@ const MAX_CHARS = 900_000;
 const MODES = ['default', 'manual', 'plan', 'acceptEdits', 'auto', 'dontAsk', 'bypassPermissions'];
 /** Claude takes any other word without complaint, and ignores it. */
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+/** What a dispatched session needs in order to answer: Claude's own tool, and those of the plugin that change nothing. */
+const ANSWERING = ['SendMessage', ...['send_message', 'list_sessions', 'session_graph'].map((tool) => `mcp__plugin_agent-bridge_agent-bridge__${tool}`)];
 const RESERVED = /^(--(session-id|resume|continue|print|input-format|output-format|settings|permission-mode|(allow-)?dangerously-skip-permissions|model|effort|name)|-[rcpn])(=|$)/;
 
 const sizeOf = (file) => { try { return statSync(file).size; } catch { return 0; } };
@@ -525,19 +527,18 @@ export default function create({ core, log, config, kv }) {
       try { cwd = realpathSync.native(where); } catch { throw new BridgeError(say('not a folder', { folder: where })); }
       const nativeId = randomUUID();
       const account = (parent?.agent === 'claude' && parent.meta.folder) || registry.folders[0];
-      // Nobody may be there to approve the first message, and it comes from the session that asked for this one.
+      // Nobody may be there to approve the first message or the answer, and both concern the session that asked for this one.
       const settings = join(config.home, 'claude-dispatch.json');
-      writeFileSync(settings, '{"crossSessionInbound":"accept"}');
-      // The rights of the session that asked. Without its mode, the one that asks for everything.
-      const mode = permissionMode ?? (parent?.agent === 'claude' ? parent.meta.permissionMode : undefined) ?? 'default';
+      writeFileSync(settings, JSON.stringify({ crossSessionInbound: 'accept', permissions: { allow: ANSWERING } }));
+      const mode = permissionMode ?? modeFrom(parent, 'claude');
       const args = [
-        '--session-id', nativeId, '--settings', settings, '--permission-mode', mode,
+        '--session-id', nativeId, '--settings', settings, ...(mode ? ['--permission-mode', mode] : []),
         ...(name ? ['--name', name] : []), ...(model ? ['--model', model] : []), ...(effort ? ['--effort', effort] : []),
         ...(config.claude?.args ?? []), ...(extra ?? []),
       ];
       const command = config.claude?.command ?? claudeProgram();
       const env = envFor(account, cleanEnv());
-      const started = (entry, pid) => ({ nativeId, pid, meta: { pipe: entry.messagingSocketPath, folder: account, permissionMode: mode, transcript: transcriptOf(entry) } });
+      const started = (entry, pid) => ({ nativeId, pid, meta: { pipe: entry.messagingSocketPath, folder: account, ...(mode && { permissionMode: mode }), transcript: transcriptOf(entry) } });
 
       if (visible) {
         // The user wants no trust prompt for folders work is dispatched to. Failing that, the window asks and the task waits.

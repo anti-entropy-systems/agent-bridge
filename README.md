@@ -100,6 +100,7 @@ prints the answer alone, or exits with 2 if none came in time. What follows `--`
 
 - **Codex**: a window opened without the launcher is listed but cannot be messaged. `--add-dir` and `--worktree` open such a plain window. MCP tools in Codex see the environment of the shared Codex server, not of your terminal.
 - **Claude Code**: `--safe-mode` windows send and receive, but have no `dispatch` and other tools. Only the window itself can interrupt a session you opened or change its model.
+- **Claude Code** tells the model that every message from outside comes "from another session", including yours from the dashboard. It acts on them, but does not take them as your approval of something that waits for it.
 - **Antigravity**: the App has to be running. Each session that writes to it keeps an archived conversation in the project concerned, as its address; it is deleted 7 days after that session ends. With the App, the bridge has been tested on Windows only.
 - Claude Code sessions that the bridge started in the background end when the bridge restarts. Those in a window do not.
 - Claude Code's session registry and Antigravity's mailboxes are not documented and may change with an update. `agent-bridge status` says what no longer works.
@@ -112,7 +113,7 @@ prints the answer alone, or exits with 2 if none came in time. What follows `--`
 | Codex | `read-only`, `workspace-write`, `danger-full-access` | only with a window | yes, from its next turn on | yes, except windows opened without the launcher |
 | Antigravity | none, the settings of the App decide | no | only in the App | stops it and archives it |
 
-An agent cannot start a session with more rights than it has itself. You can.
+Without a permission mode, a new session starts with the default you have set for that agent; a Claude Code session started by another one, and likewise in Codex, takes over the mode of its starter. An agent cannot ask for more rights than it has itself, and a restricted session does not get around its limits by starting another one. You can choose any mode.
 
 ## Development
 

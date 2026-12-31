@@ -11,6 +11,7 @@ import { after, test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { BridgeError, Core, NeedsUser } from '../src/core.mjs';
 import { Store } from '../src/store.mjs';
+import { modeFrom } from '../src/launch-options.mjs';
 
 const live = process.env.AGENT_BRIDGE_LIVE === '1';
 const dir = live ? process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude') : mkdtempSync(join(tmpdir(), 'bridge-claude-'));
@@ -412,6 +413,15 @@ test('a session is named after AGENT_BRIDGE_PEER, and its account folder is foun
   const session = store.session(`claude:${claude.sessionId}`);
   assert.deepEqual([session.meta.folder, (await adapter.check(session)).activity], [late, 'idle']);
   await claude.close(); await stop();
+});
+
+test('a session for which no mode was asked follows the user, but is no way around a limit', () => {
+  const from = (agent, permissionMode) => ({ agent, meta: { permissionMode } });
+  for (const [parent, agent, mode] of [
+    [from('human'), 'claude', undefined], [from('antigravity'), 'claude', undefined], [from('claude', 'plan'), 'claude', 'plan'],
+    [from('codex', 'read-only'), 'claude', 'default'], [from('codex', 'danger-full-access'), 'claude', undefined],
+    [from('codex', 'workspace-write'), 'codex', 'workspace-write'], [from('claude', 'plan'), 'codex', 'read-only'], [from('claude', 'bypassPermissions'), 'codex', undefined],
+  ]) assert.equal(modeFrom(parent, agent), mode, `${parent.agent} ${parent.meta.permissionMode} -> ${agent}`);
 });
 
 test('launch refuses what it cannot do before anything starts, and windows keep their engine', { skip: live }, async () => {
