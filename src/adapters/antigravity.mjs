@@ -41,6 +41,7 @@ export default function create({ core, log, config, kv }) {
   const avatars = new Map(); // conversation id -> { lineage, project, title, retired? }
   const opening = new Map(); // lineage|project -> Promise<conversation id>
   const seen = new Map(); // conversation id -> its row as last handled
+  const stopped = new Set(); // conversations interrupted through the bridge whose work is not over yet
   const noted = new Set(); // mail between Antigravity conversations already looked at
   const unread = new Map(); // mail id -> { message, to, pid of the App that has it }
   const strange = new Set();
@@ -147,11 +148,14 @@ export default function create({ core, log, config, kv }) {
   /** `working` covers subagents, so this is the end of the work and not only of a turn. */
   function finished(row, session) {
     if (session.kind === 'subagent') return core.endSession(session.id, 'finished');
+    // One that waits for a command in the background has said so and no more when it is stopped.
+    const cut = stopped.delete(row.id) ? say('stopped unanswered') : '';
     const listeners = core.listeners(session.id);
     if (!listeners.length || kv.get(`turn:${row.id}`) === row.at) return undefined;
     collect();
     for (const id of listeners) if (id.startsWith('antigravity:')) noteMail(id.slice('antigravity:'.length));
-    core.turnEnded(session.id, { text: (asker) => finalText(row.id, asker) }).catch((error) => log('error', `${session.id}: end of turn`, error));
+    const text = (asker) => { const words = finalText(row.id, asker); return words.endsWith(cut) ? words : `${words}\n\n${cut}`; };
+    core.turnEnded(session.id, { text }).catch((error) => log('error', `${session.id}: end of turn`, error));
     return kv.set(`turn:${row.id}`, row.at);
   }
 
@@ -517,7 +521,11 @@ export default function create({ core, log, config, kv }) {
       return { nativeId: id, cwd, meta: { project: projectId } };
     },
 
-    async interrupt(session) { await server('CancelCascadeInvocation', { cascadeId: session.nativeId, killBackgroundTasks: true }); },
+    async interrupt(session) {
+      const [row] = query('conversation_id = ?', session.nativeId);
+      if (row?.working || (row && activityOf(row) === 'busy')) stopped.add(session.nativeId);
+      await server('CancelCascadeInvocation', { cascadeId: session.nativeId, killBackgroundTasks: true });
+    },
 
     /** Stops it with its subagents and puts it in the App's archive, from where the user can take it up again. */
     async close(session) {

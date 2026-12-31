@@ -65,7 +65,8 @@ try {
     row(G, `页面上写给${k.label}，回答实时出现`, shown && heard(k.id, k.word)?.form !== 'USER TEXT', shown ? `from "${line(k.name).slice(0, 40)}"` : `NOT SHOWN; bridge has ${back ? line(back.body) : 'no answer'}; heard ${heard(k.id, k.word)?.form}`);
   }));
   await until(() => kinds.every((k) => sessionOf(k.id).activity === 'idle'), 20_000);
-  await Promise.all(kinds.map((k) => ask(k.id, `Run exactly this shell command in the foreground, wait for it, then reply with SLEPT: node -e "setTimeout(() => {}, 7000)"`, 45)));
+  await Promise.all(kinds.map((k) => ask(k.id, `Run exactly this shell command in the foreground, wait for it, then reply with SLEPT: node -e "setTimeout(() => {}, 7000)"`, 90)));
+  await until(() => kinds.every((k) => sessionOf(k.id).activity === 'idle'), 30_000);
   await sleep(3000);
   const seen = await js('return window.seen');
   for (const k of kinds) row(G, `${k.label}：空闲 → 正忙 → 空闲 实时变化`, /busy.*idle$/.test((seen[k.id] ?? []).join(' ')), (seen[k.id] ?? ['row not visible']).join(' → '));

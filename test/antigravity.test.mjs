@@ -420,12 +420,22 @@ test('sessions of different projects reach each other through avatars, those of 
 });
 
 test('who waits for a conversation that is stopped in the middle of a call hears that, not what it said before', async () => {
-  const { app, core, claude, outsider } = await setup();
+  const { app, core, adapter, claude, outsider } = await setup();
   const { session } = await core.dispatch({ from: outsider.id, agent: 'antigravity', prompt: 'do it', cwd: app.root });
   app.turn(session.nativeId, 'Let me run that.', { tool_calls: [{ name: 'run_command' }] });
   app.set(session.nativeId, { status: IDLE, last_modified_time: stamp() });
   await until('the word', () => claude.got.length);
-  assert.match(claude.got[0].body, /interrupted before it answered/);
+  assert.match(claude.got[0].body, /^\(its turn was interrupted before it answered\)$/);
+
+  // The App moves a long command into the background, and the conversation ends its turn with a word on that.
+  await core.send({ from: outsider.id, to: session.id, body: 'and now?' });
+  app.turn(session.nativeId, 'Waiting for the command.');
+  app.set(session.nativeId, { status: RUNNING, last_modified_time: stamp() });
+  await until('busy', () => core.store.session(session.id).activity === 'busy');
+  await adapter.interrupt(session);
+  app.set(session.nativeId, { status: IDLE, last_modified_time: stamp() });
+  await until('the second word', () => claude.got.length > 1);
+  assert.match(claude.got[1].body, /^Waiting for the command\.\n\n\(its turn was interrupted/);
 });
 
 test('an Antigravity session can dispatch into another project and gets the final text', async () => {
