@@ -11,5 +11,5 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - run: npm install -g @openai/codex
-      - run: node probe/env.mjs
+      - run: sudo apt-get install -y --no-install-recommends xterm xvfb
+      - run: xvfb-run -a npm exec -c 'node probe/env.mjs'
