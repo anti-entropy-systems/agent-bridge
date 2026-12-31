@@ -1,20 +1,23 @@
-// Claude Code sessions find each other through <config>/sessions/<pid>.json and talk in JSON lines over one named pipe each.
-// Anthropic documents only the pipe and its exported token. The registry, the .key files and the control frames were
-// observed on 2.1.358, so health() checks that they still look the same.
+// Claude Code sessions find each other through <config>/sessions/<pid>.json and talk in JSON lines over one local socket each:
+// a named pipe on Windows, a Unix socket elsewhere. Anthropic documents only the socket and its exported token. The registry,
+// the .key files and the control frames were observed on 2.1.358 on Windows, Linux and macOS, so health() checks that they
+// still look the same.
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { once } from 'node:events';
-import { closeSync, existsSync, fstatSync, openSync, readFileSync, readdirSync, readSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { connect, createServer } from 'node:net';
 import { homedir, hostname } from 'node:os';
 import { basename, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { cleanEnv } from '../client.mjs';
 import { BridgeError, NeedsUser } from '../core.mjs';
+import { openTerminal } from '../terminal.mjs';
 import { trustFolder } from './claude-trust.mjs';
 
 const CLAUDE = process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude');
 const SESSIONS = join(CLAUDE, 'sessions');
+const WINDOWS = process.platform === 'win32';
 /** `entrypoint` of the registry entries any bridge writes, so that no bridge takes an avatar for a Claude session. */
 const MARK = 'agent-bridge';
 const TICK = 1000;
@@ -25,8 +28,19 @@ const ENDED = 'it has ended; choose a live one from list_sessions, or dispatch a
 const readJson = (file) => { try { return JSON.parse(readFileSync(file, 'utf8')); } catch { return null; } };
 const sizeOf = (file) => { try { return statSync(file).size; } catch { return 0; } };
 const entryOf = (pid) => readJson(join(SESSIONS, `${pid}.json`));
-const keyFile = (pid, pipe) => join(SESSIONS, `${pid}.${createHash('sha256').update(pipe.toLowerCase()).digest('hex')}.key`);
-const newPipe = () => `\\\\.\\pipe\\LOCAL\\cc-msg-${randomBytes(16).toString('hex')}`;
+const keyFile = (pid, pipe) => join(SESSIONS, `${pid}.${createHash('sha256').update(WINDOWS ? pipe.toLowerCase() : pipe).digest('hex')}.key`);
+
+/** A new address for an avatar. On Unix the folder is what keeps other users out, and a socket's path may not exceed 103 bytes. */
+function newPipe(home) {
+  if (WINDOWS) return `\\\\.\\pipe\\LOCAL\\cc-msg-${randomBytes(16).toString('hex')}`;
+  const name = `${randomBytes(6).toString('hex')}.sock`;
+  let folder = join(home, 'claude');
+  if (Buffer.byteLength(join(folder, name)) > 103) folder = `/tmp/agent-bridge-${process.getuid()}`;
+  mkdirSync(folder, { recursive: true, mode: 0o700 });
+  const { uid, mode } = lstatSync(folder);
+  if (uid !== process.getuid() || mode & 0o077) throw new Error(`${folder} is open to other users, so the bridge does not put its sockets there`);
+  return join(folder, name);
+}
 
 const registry = () => {
   let files = [];
@@ -53,6 +67,9 @@ const oneLine = (text) => text.replace(/[\s"<>&]+/g, ' ').trim();
 const wrap = (pipe, name, body) => `<cross-session-message from="uds:${pipe}" from-name="${oneLine(name)}">\n${
   body.replaceAll('</cross-session-message', '<\\/cross-session-message')}\n</cross-session-message>`;
 const unwrap = (content) => /^<cross-session-message[^\n]*>\n([\s\S]*)\n<\/cross-session-message>$/.exec(content)?.[1] ?? content;
+
+/** Where a pid is valid. Claude sees sessions that do not say so too, and Linux builds it from ids that are better not guessed. */
+const PID_DOMAIN = WINDOWS ? `win32:${hostname().toLowerCase()}` : process.platform === 'darwin' ? 'darwin' : undefined;
 
 const avatarName = (s) => `${s.agent}: ${oneLine(s.name || `${s.cwd ? basename(s.cwd) : 'session'} ${s.nativeId.slice(0, 8)}`)}`;
 
@@ -95,20 +112,21 @@ export default function create({ core, log, config, kv }) {
   // --- avatars ------------------------------------------------------------
 
   async function openAvatar(session) {
-    if (process.platform !== 'win32') throw new Error('Claude avatars are implemented for Windows only');
     const slot = `avatar:${session.lineage}`;
     const avatar = { lineage: session.lineage, id: session.id, token: randomBytes(16).toString('hex'), watchers: [] };
     const listen = async (pipe) => {
+      // A bridge that was killed leaves its sockets behind as files, and a file in the way cannot be listened on.
+      if (!WINDOWS && await isOpen(pipe) === false) rmSync(pipe, { force: true });
       const server = createServer((socket) => receive(avatar, socket));
       server.listen(pipe);
       await once(server, 'listening');
       Object.assign(avatar, { server, pipe });
     };
     // Reusing the address keeps the `from` of older messages answerable after a restart.
-    try { await listen(kv.get(slot)?.pipe ?? newPipe()); } catch { await listen(newPipe()); }
+    try { await listen(kv.get(slot)?.pipe ?? newPipe(config.home)); } catch { await listen(newPipe(config.home)); }
 
     // The registry allows one session per process. This one waits on stdin, so it ends whenever the bridge does.
-    const holder = spawn(join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'sort.exe'), [], { stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true });
+    const holder = spawn(WINDOWS ? join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'sort.exe') : 'cat', [], { stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true });
     try { await once(holder, 'spawn'); } catch (error) { avatar.server.close(); throw error; }
     holder.stdin.on('error', () => {});
     holder.once('exit', () => {
@@ -118,7 +136,7 @@ export default function create({ core, log, config, kv }) {
     });
     avatar.holder = holder;
     kv.set(slot, { pipe: avatar.pipe, pid: holder.pid });
-    writeFileSync(keyFile(holder.pid, avatar.pipe), JSON.stringify({ peerToken: avatar.token, pidDomain: `win32:${hostname().toLowerCase()}` }));
+    writeFileSync(keyFile(holder.pid, avatar.pipe), JSON.stringify({ peerToken: avatar.token, pidDomain: PID_DOMAIN }), { mode: 0o600 });
     showAvatar(avatar, session);
     return avatar;
   }
@@ -131,7 +149,7 @@ export default function create({ core, log, config, kv }) {
     const text = JSON.stringify({
       pid, sessionId: session.nativeId, cwd: session.cwd ?? undefined, startedAt: session.createdAt,
       peerProtocol: 1, peerFeatures: ['notify_idle'], kind: 'interactive', entrypoint: MARK,
-      pidDomain: `win32:${hostname().toLowerCase()}`, messagingSocketPath: avatar.pipe,
+      pidDomain: PID_DOMAIN, messagingSocketPath: avatar.pipe,
       name: avatarName(session), nameSource: 'user', status: session.activity === 'unknown' ? undefined : session.activity,
     });
     if (text === avatar.shown && existsSync(file)) return;
@@ -195,12 +213,13 @@ export default function create({ core, log, config, kv }) {
       for (const line of lines) {
         let frame;
         try { frame = JSON.parse(line); } catch { return socket.destroy(); }
+        if (!trusted && !WINDOWS && frame.type !== 'auth') trusted = true; // Claude relies on the folder's rights here and sends no key
         if (!trusted) {
           const given = Buffer.from(String(frame.token ?? ''));
           const expected = Buffer.from(avatar.token);
           trusted = frame.type === 'auth' && given.length === expected.length && timingSafeEqual(given, expected);
           if (!trusted) return socket.destroy();
-        } else handle(avatar, frame).catch((error) => log('error', `frame for ${avatar.id}`, error));
+        } else if (frame.type !== 'auth') handle(avatar, frame).catch((error) => log('error', `frame for ${avatar.id}`, error));
       }
       return undefined;
     });
@@ -213,7 +232,7 @@ export default function create({ core, log, config, kv }) {
     if (kind === 'notify_when_idle' && pipe) return void avatar.watchers.push({ pipe, msgId: frame.msg_id });
     if (kind === 'peer_idle_notice') return idleWaits.get(frame.orig_msg_id)?.(frame.state);
     if (kind === 'peer_message_status' && frame.status === 'held') return core.messageStatus(frame.orig_msg_id, 'held', frame.reason);
-    if (kind === 'peer_message_status' && frame.status === 'expired') return core.messageStatus(frame.orig_msg_id, 'failed', frame.reason);
+    if (kind === 'peer_message_status' && ['expired', 'dropped'].includes(frame.status)) return core.messageStatus(frame.orig_msg_id, 'failed', frame.reason);
     strange.add(`${kind}${frame.status ? `/${frame.status}` : ''}`);
     return log('warn', `unknown frame: ${JSON.stringify({ ...frame, message: undefined })}`);
   }
@@ -444,7 +463,7 @@ export default function create({ core, log, config, kv }) {
           priority: 'next', from: `uds:${from.pipe}`,
         });
       } catch (error) {
-        if (error.code !== 'ENOENT') throw error;
+        if (!['ENOENT', 'ECONNREFUSED'].includes(error.code)) throw error;
         core.endSession(session.id, 'gone');
         throw new BridgeError(ENDED);
       }
@@ -453,6 +472,8 @@ export default function create({ core, log, config, kv }) {
     },
 
     async syncAvatars(foreign) {
+      if (!existsSync(CLAUDE)) return; // no Claude Code here
+      mkdirSync(SESSIONS, { recursive: true, mode: 0o700 });
       const wanted = new Set(foreign.map((s) => s.lineage));
       await Promise.all([...avatars.keys()].filter((lineage) => !wanted.has(lineage)).map(closeAvatar));
       await Promise.all(foreign.map(avatarFor));
@@ -481,11 +502,8 @@ export default function create({ core, log, config, kv }) {
           const marked = await trustFolder(cwd);
           if (marked) log('info', `marked ${marked} as trusted for a dispatched session`);
         } catch (error) { log('warn', `could not mark ${cwd} as trusted`, error); }
-        const line = ['-w', '0', 'new-tab', '--title', name || 'claude', '-d', cwd, '--', command, ...args].map((a) => a.replaceAll(';', '\\;'));
-        const terminal = spawn('wt.exe', line, { ...options, stdio: 'ignore' });
-        let failure;
-        terminal.once('error', (error) => { failure = error.message; });
-        const entry = await inbox(nativeId, 20_000, () => failure);
+        await openTerminal({ title: name || 'claude', command, args, cwd, config });
+        const entry = await inbox(nativeId, 20_000, () => null);
         if (!entry) {
           throw new NeedsUser('the new Claude window opened but is waiting at a prompt, so it did not get its task. '
             + 'Once the prompt is answered, the session shows up in list_sessions and the task can be sent to it');

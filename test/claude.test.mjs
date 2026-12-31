@@ -1,4 +1,4 @@
-// The Claude side here is a stand-in that speaks the real wire format over real named pipes, in a throwaway config folder.
+// The Claude side here is a stand-in that speaks the real wire format over real sockets, in a throwaway config folder.
 // AGENT_BRIDGE_LIVE=1 adds a check against the installed Claude Code; it uses no tokens.
 import assert from 'node:assert/strict';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
@@ -24,13 +24,18 @@ after(async () => {
   for (const f of cleanups.reverse()) await f();
   if (!live) rmSync(dir, { recursive: true, force: true });
   rmSync(home, { recursive: true, force: true });
+  if (sockets) rmSync(sockets, { recursive: true, force: true });
 });
 
 const until = async (what, probe, timeout = 5000) => {
   for (const end = Date.now() + timeout; Date.now() < end; await sleep(20)) { const hit = await probe(); if (hit) return hit; }
   throw new Error(`timed out waiting for ${what}`);
 };
-const keyOf = (pid, pipe) => join(SESSIONS, `${pid}.${createHash('sha256').update(pipe.toLowerCase()).digest('hex')}.key`);
+const WINDOWS = process.platform === 'win32';
+const keyOf = (pid, pipe) => join(SESSIONS, `${pid}.${createHash('sha256').update(WINDOWS ? pipe.toLowerCase() : pipe).digest('hex')}.key`);
+// Short, because the path of a Unix socket has to be.
+const sockets = WINDOWS ? null : mkdtempSync('/tmp/bridge-');
+const newSocket = () => (WINDOWS ? `\\\\.\\pipe\\LOCAL\\cc-msg-${randomBytes(16).toString('hex')}` : join(sockets, `${randomBytes(4).toString('hex')}.sock`));
 const entries = () => readdirSync(SESSIONS).filter((f) => f.endsWith('.json')).map((f) => JSON.parse(readFileSync(join(SESSIONS, f), 'utf8')));
 const avatars = () => entries().filter((e) => e.entrypoint === 'agent-bridge');
 
@@ -42,7 +47,7 @@ const send = (pipe, token, ...frames) => new Promise((resolve, reject) => {
 let nextPid = 5_000_001;
 async function fakeClaude({ name = 'worker', status = 'idle', cwd = 'C:\\work' } = {}) {
   const pid = nextPid++;
-  const pipe = `\\\\.\\pipe\\LOCAL\\cc-msg-${randomBytes(16).toString('hex')}`;
+  const pipe = newSocket();
   const token = randomBytes(16).toString('hex');
   const frames = [];
   const server = createServer((socket) => {

@@ -1,8 +1,8 @@
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 export const HOME = process.env.AGENT_BRIDGE_HOME ?? join(homedir(), '.agent-bridge');
 
@@ -11,8 +11,20 @@ const readJson = (file) => {
   catch (error) { if (error.code === 'ENOENT') return {}; throw new Error(`${file}: ${error.message}`); }
 };
 
+/**
+ * Root with a user's home, as `sudo` can leave it, would start a daemon whose files and sessions that user cannot reach.
+ * Root with a home of its own has a bridge of its own.
+ */
+function openHome() {
+  if (process.getuid?.() === 0) {
+    const { uid } = statSync(existsSync(HOME) ? HOME : dirname(HOME));
+    if (uid !== 0) throw new Error(`${HOME} belongs to another user (uid ${uid}), and this process runs as root. Run the agent without sudo, or with root's own home (sudo -H)`);
+  }
+  mkdirSync(HOME, { recursive: true, mode: 0o700 });
+}
+
 export function loadConfig() {
-  mkdirSync(HOME, { recursive: true });
+  openHome();
   const file = readJson(join(HOME, 'config.json'));
   const adapters = process.env.AGENT_BRIDGE_ADAPTERS?.split(',').filter(Boolean) ?? file.adapters;
   return { ...file, adapters, port: Number(process.env.AGENT_BRIDGE_PORT ?? file.port ?? 47788), home: HOME };
@@ -36,7 +48,7 @@ export function lacksElevation(config) {
 }
 
 export function logger(name) {
-  mkdirSync(HOME, { recursive: true });
+  try { openHome(); } catch (error) { return (level, text) => process.stderr.write(`agent-bridge ${level}: ${text} (${error.message})\n`); }
   const file = join(HOME, `${name}.log`);
   return (level, text, error) => {
     const suffix = error ? `: ${error.stack ?? error}` : '';

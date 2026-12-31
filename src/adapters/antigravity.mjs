@@ -33,7 +33,7 @@ const readJson = (file) => { try { return JSON.parse(readFileSync(file, 'utf8'))
 const list = (dir) => { try { return readdirSync(dir); } catch { return []; } };
 const running = (pid) => { try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'EPERM'; } };
 const pathOf = (uri) => resolve(decodeURIComponent(uri.replace(/^file:\/\/\/?(?=[a-z](?::|%3a))/i, '').replace(/^file:\/\//, '')));
-const samePath = (a, b) => resolve(a).toLowerCase() === resolve(b).toLowerCase();
+const samePath = (a, b) => (process.platform === 'win32' ? resolve(a).toLowerCase() === resolve(b).toLowerCase() : resolve(a) === resolve(b));
 const oneLine = (text) => text.replace(/\s+/g, ' ').trim();
 const labelOf = (s) => `${s.agent}: ${oneLine(s.name || `${s.cwd ? basename(s.cwd) : 'session'} ${s.nativeId.slice(0, 8)}`)}`;
 const titleOf = (s) => `${MARK} ${labelOf(s)} (address only, do not type here)`;

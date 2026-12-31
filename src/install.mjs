@@ -5,42 +5,48 @@ import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rm
 import { homedir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { findCodex } from './adapters/codex-server.mjs';
+import { LAUNCHER_MARK as MARK, findCodex, locateCodex } from './adapters/codex-server.mjs';
 import { cleanEnv } from './client.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url)).replace(/[\\/]$/, '');
 const SOURCE = 'anti-entropy-systems/agent-bridge';
 const MARKET = 'agent-bridge';
 const PLUGIN = `agent-bridge@${MARKET}`;
-const MARK = 'agent-bridge launcher';
+const WINDOWS = process.platform === 'win32';
 const FOR_ANTIGRAVITY = ['plugin.json', 'mcp_config.json', 'package.json', 'skills', 'bin', 'src'];
 
 /** Run an agent's own command line. A session's variables would make it act as that session's child. */
 function runAgent(agent, args) {
-  const [file, before] = agent === 'codex' ? [process.execPath, [findCodex().launcher]] : [agent, []];
+  const { launcher, program } = agent === 'codex' ? findCodex() : { program: agent };
+  const [file, before] = launcher ? [process.execPath, [launcher]] : [program, []];
   try { return execFileSync(file, [...before, ...args], { env: cleanEnv(), encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 120_000, windowsHide: true }); }
   catch (error) { throw new Error(`"${agent} ${args.join(' ')}" failed: ${(error.stderr || error.stdout || error.message).trim()}`); }
 }
 
-const same = (a, b) => resolve(a).toLowerCase() === resolve(b).toLowerCase();
+const same = (a, b) => (WINDOWS ? resolve(a).toLowerCase() === resolve(b).toLowerCase() : resolve(a) === resolve(b));
 
 function launchers() {
   const script = join(ROOT, 'bin', 'codex.mjs');
+  const shell = { codex: `#!/bin/sh\n# ${MARK}\nexec node "${script.replaceAll('\\', '/')}" "$@"\n` };
+  if (!WINDOWS) return shell;
   return {
+    ...shell,
     'codex.cmd': `@rem ${MARK}\r\n@node "${script}" %*\r\n`,
     'codex.ps1': `# ${MARK}\r\nif ($MyInvocation.ExpectingInput) { $input | & node "${script}" $args } else { & node "${script}" $args }\r\nexit $LASTEXITCODE\r\n`,
-    codex: `#!/bin/sh\n# ${MARK}\nexec node "${script.replaceAll('\\', '/')}" "$@"\n`,
   };
 }
 
 /** The launcher files and what is there now. Throws if they could not work, or would replace something else. */
 function launcherFiles(home, path) {
-  const folders = path.split(delimiter).filter(Boolean);
-  const codex = folders.findIndex((dir) => existsSync(join(dir, 'node_modules', '@openai', 'codex')));
-  if (codex < 0) return [];
   const own = join(home, '.local', 'bin');
+  const folders = path.split(delimiter).filter(Boolean);
+  const elsewhere = locateCodex(folders.filter((dir) => !same(dir, own)).join(delimiter));
+  if (!elsewhere) return [];
   const at = folders.findIndex((dir) => same(dir, own));
-  if (at < 0 || at > codex) throw new Error(`${own} has to be on PATH before ${folders[codex]}, so that "codex" opens windows the bridge can reach`);
+  if (at < 0 || at > folders.indexOf(elsewhere.dir)) {
+    throw new Error(`${own} has to be on PATH before ${elsewhere.dir}, so that "codex" opens windows the bridge can reach${
+      WINDOWS ? '' : '. Add this to your shell\'s startup file, open a new terminal and try again: export PATH="$HOME/.local/bin:$PATH"'}`);
+  }
   return Object.entries(launchers()).map(([name, text]) => {
     const file = join(own, name);
     const present = existsSync(file);
@@ -86,7 +92,7 @@ export function install({ source = SOURCE, home = homedir(), path = process.env.
     if (!existsSync(source)) run('codex', ['plugin', 'marketplace', 'upgrade', MARKET]);
     run('codex', ['plugin', 'add', PLUGIN]);
     mkdirSync(join(home, '.local', 'bin'), { recursive: true });
-    for (const { file, text } of files) writeFileSync(file, text);
+    for (const { file, text } of files) writeFileSync(file, text, { mode: 0o755 });
     done.push(`Codex: ${PLUGIN}, and "codex" in ${join(home, '.local', 'bin')}`);
   }
   if (existsSync(join(home, '.gemini', 'config'))) {

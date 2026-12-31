@@ -2,14 +2,14 @@
 // thread's context as another session's, wakes an idle thread and joins a busy one. Windows opened by bin/codex.mjs share the
 // server that codex-server.mjs keeps; a plain `codex` window runs alone, and Codex lets nobody else write to its thread.
 // Observed on codex-cli 0.180.0.
-import { spawn } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { closeSync, existsSync, openSync, readSync, readdirSync, realpathSync } from 'node:fs';
+import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { cleanEnv } from '../client.mjs';
 import { BridgeError, NeedsUser } from '../core.mjs';
+import { openTerminal } from '../terminal.mjs';
 import { CODEX_HOME, Rpc, ensureServer, findCodex, isServing, portOf } from './codex-server.mjs';
 
 const WINDOW = fileURLToPath(new URL('../../bin/codex.mjs', import.meta.url));
@@ -36,16 +36,36 @@ export function envelope(source, text) {
   return `<codex_delegation>\n  <source_thread_id>${source}</source_thread_id>\n  <input>${inert(text)}</input>\n</codex_delegation>`;
 }
 
-/** Threads some process holds open. Reading a held lock file fails, and does not disturb its holder. */
-function heldThreads() {
+/** Whether a lock file is held, in the way each system lets others see that without disturbing its holder. */
+const heldOn = {
+  /** Reading a held file fails. */
+  async win32() {
+    return (path) => {
+      let file;
+      try { file = openSync(path, 'r'); readSync(file, Buffer.alloc(1)); return false; }
+      catch (error) { return error.code === 'EBUSY'; }
+      finally { if (file !== undefined) closeSync(file); }
+    };
+  },
+  async linux() {
+    const inodes = new Set(readFileSync('/proc/locks', 'utf8').split('\n').map((line) => /FLOCK .* \w+:\w+:(\d+) /.exec(line)?.[1]));
+    return (path) => { try { return inodes.has(String(statSync(path).ino)); } catch { return false; } };
+  },
+  /** Codex keeps the file open for exactly as long as it holds the lock. */
+  async darwin() {
+    const open = await new Promise((resolve) => { execFile('/usr/sbin/lsof', ['-Fn', '+d', LOCKS], { timeout: 5000 }, (_, out) => resolve(out ?? '')); });
+    const names = new Set(open.split('\n').filter((line) => line.startsWith('n')).map((line) => basename(line)));
+    return (path) => names.has(basename(path));
+  },
+};
+
+/** Threads some process holds open. */
+async function heldThreads() {
   let files = [];
-  try { files = readdirSync(LOCKS); } catch { /* Codex has never run here */ }
-  return files.filter((f) => /^[\da-f-]{36}\.lock$/.test(f)).filter((f) => {
-    let file;
-    try { file = openSync(join(LOCKS, f), 'r'); readSync(file, Buffer.alloc(1)); return false; }
-    catch (error) { return error.code === 'EBUSY'; }
-    finally { if (file !== undefined) closeSync(file); }
-  }).map((f) => f.slice(0, -5));
+  try { files = readdirSync(LOCKS).filter((f) => /^[\da-f-]{36}\.lock$/.test(f)); } catch { /* Codex has never run here */ }
+  if (!files.length) return [];
+  const held = await (heldOn[process.platform] ?? heldOn.linux)();
+  return files.filter((f) => held(join(LOCKS, f))).map((f) => f.slice(0, -5));
 }
 
 export default function create({ core, log, config, kv }) {
@@ -227,7 +247,7 @@ export default function create({ core, log, config, kv }) {
 
   /** Plain windows. Codex tells nobody whether they are busy, so they are listed as unreachable and nothing more. */
   async function findPlain() {
-    const held = heldThreads().filter((threadId) => !loaded.has(threadId));
+    const held = (await heldThreads()).filter((threadId) => !loaded.has(threadId));
     const found = new Set();
     let nameless = 0;
     for (const threadId of held) {
@@ -345,15 +365,16 @@ export default function create({ core, log, config, kv }) {
 
   async function openWindow({ cwd, model, effort, name }) {
     const launch = randomUUID();
-    const { promise, resolve, reject } = Promise.withResolvers();
+    const { promise, resolve } = Promise.withResolvers();
     const tag = `agent_bridge_${launch}`;
     awaited.set(tag, resolve);
-    const line = [
-      '-w', '0', 'new-tab', '--title', name || 'codex', '-d', cwd, '--', process.execPath, WINDOW, '--bridge-launch', launch,
-      ...(model ? ['-m', model] : []), ...(effort ? ['-c', `model_reasoning_effort='${effort}'`] : []),
-    ].map((arg) => arg.replaceAll(';', '\\;'));
-    spawn('wt.exe', line, { cwd, env: cleanEnv(), stdio: 'ignore', windowsHide: true }).once('error', reject);
-    try { return await Promise.race([promise, sleep(45_000, null, { ref: false })]); } finally { awaited.delete(tag); }
+    const args = [
+      WINDOW, '--bridge-launch', launch, ...(model ? ['-m', model] : []), ...(effort ? ['-c', `model_reasoning_effort='${effort}'`] : []),
+    ];
+    try {
+      await openTerminal({ title: name || 'codex', command: process.execPath, args, cwd, config });
+      return await Promise.race([promise, sleep(45_000, null, { ref: false })]);
+    } finally { awaited.delete(tag); }
   }
 
   return {

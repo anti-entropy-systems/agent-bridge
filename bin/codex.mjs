@@ -2,6 +2,7 @@
 // Use in place of `codex`: node codex.mjs <codex arguments>
 // New, resumed and forked windows open on the shared Codex server, where other sessions can reach them. Everything else,
 // and every window when that server is not to be had, goes to Codex unchanged.
+import { spawn } from 'node:child_process';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { CODEX_HOME, Rpc, ensureServer, findCodex, serverToken } from '../src/adapters/codex-server.mjs';
@@ -15,7 +16,7 @@ const LAUNCH = '--bridge-launch';
 
 const args = process.argv.slice(2);
 const launch = args[0] === LAUNCH ? args.splice(0, 2)[1] : null;
-const { launcher } = findCodex();
+const { launcher, program } = findCodex();
 
 async function share() {
   const cwd = process.cwd();
@@ -55,6 +56,13 @@ const final = await share().catch((error) => {
   return args;
 });
 
-// Codex's own launcher takes over in this process, which also keeps the relay alive for as long as the window is open.
-process.argv = [process.execPath, launcher, ...final];
-await import(pathToFileURL(launcher));
+// This process stays for as long as the window is open, because the relay lives in it.
+if (launcher) {
+  process.argv = [process.execPath, launcher, ...final];
+  await import(pathToFileURL(launcher));
+} else {
+  const codex = spawn(program, final, { stdio: 'inherit' });
+  for (const signal of ['SIGTERM', 'SIGHUP']) process.on(signal, () => codex.kill(signal));
+  process.on('SIGINT', () => {}); // Ctrl+C reaches Codex by itself
+  codex.once('exit', (code, signal) => { process.exitCode = code ?? 1; if (signal) process.exit(); });
+}

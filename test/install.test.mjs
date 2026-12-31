@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { after, test } from 'node:test';
 import { install, uninstall } from '../src/install.mjs';
 
 const root = join(import.meta.dirname, '..');
+const WINDOWS = process.platform === 'win32';
 const made = [];
 after(() => made.forEach((dir) => rmSync(dir, { recursive: true, force: true })));
 
@@ -16,7 +17,9 @@ function machine({ agents = ['.claude', '.codex', '.gemini/config'], order = ['o
   for (const dir of agents) mkdirSync(join(home, dir), { recursive: true });
   const dirs = { own: join(home, '.local', 'bin'), npm: join(home, 'npm') };
   mkdirSync(dirs.own, { recursive: true });
-  mkdirSync(join(dirs.npm, 'node_modules', '@openai', 'codex'), { recursive: true });
+  const codex = join(dirs.npm, 'node_modules', '@openai', 'codex', 'bin');
+  mkdirSync(codex, { recursive: true });
+  writeFileSync(join(codex, 'codex.js'), '');
   const ran = [];
   const run = (agent, args) => { const line = [agent, ...args].join(' '); ran.push(line); if (fails(line, ran)) throw new Error('no'); };
   return { home, path: order.map((name) => dirs[name]).join(delimiter), dirs, run, ran, plugin: join(home, '.gemini/config/plugins/agent-bridge') };
@@ -35,7 +38,7 @@ test('every agent gets the plugin its own way, repeatedly, and uninstall takes i
     'codex plugin add agent-bridge@agent-bridge',
   ]);
   assert.ok(existsSync(join(at.plugin, 'bin', 'mcp.mjs')) && existsSync(join(at.plugin, 'skills', 'agent-bridge', 'SKILL.md')));
-  assert.equal(readdirSync(at.dirs.own).length, 3);
+  assert.deepEqual(readdirSync(at.dirs.own), WINDOWS ? ['codex', 'codex.cmd', 'codex.ps1'] : ['codex']);
   at.ran.length = 0;
   uninstall(at);
   assert.deepEqual(at.ran, [
@@ -67,8 +70,8 @@ test('a linked plugin folder is unlinked, never emptied', () => {
 
 test('something else in the way is left alone', () => {
   const at = machine();
-  writeFileSync(join(at.dirs.own, 'codex.cmd'), '@echo mine');
-  assert.throws(() => install(at), /codex\.cmd exists and is not this bridge's/);
+  writeFileSync(join(at.dirs.own, 'codex'), '#!/bin/sh\necho mine');
+  assert.throws(() => install(at), /codex exists and is not this bridge's/);
   assert.deepEqual(at.ran, []);
   const other = machine({ agents: ['.gemini/config'] });
   mkdirSync(other.plugin, { recursive: true });
@@ -96,13 +99,23 @@ test('every manifest carries the same version', () => {
   assert.equal(new Set(versions).size, 1, versions.join());
 });
 
-test('the launchers pass arguments through unchanged', { skip: process.platform !== 'win32' }, () => {
+test('a Codex that is a program of its own counts, a launcher of ours does not', () => {
+  const at = machine({ agents: ['.codex'], order: ['own', 'npm'] });
+  rmSync(join(at.dirs.npm, 'node_modules'), { recursive: true });
+  assert.deepEqual(install(at), []);
+  const program = join(at.dirs.npm, WINDOWS ? 'codex.exe' : 'codex');
+  copyFileSync(process.execPath, program);
+  chmodSync(program, 0o755);
+  for (let i = 0; i < 2; i += 1) assert.equal(install(at).length, 1);
+});
+
+test('the launchers pass arguments through unchanged', () => {
   const at = machine();
   install(at);
   const probe = join(at.home, 'probe.mjs');
   writeFileSync(probe, 'console.log(JSON.stringify(process.argv.slice(2)))');
   const args = ['exec', 'two words', 'a=b', '--flag'];
-  for (const [name, run] of [
+  for (const [name, run] of !WINDOWS ? [['codex', (file) => execFileSync(file, args)]] : [
     ['codex.cmd', (file) => execFileSync('cmd.exe', ['/d', '/c', file, ...args])],
     ['codex.ps1', (file) => execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', file, ...args])],
   ]) {
