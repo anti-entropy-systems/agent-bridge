@@ -271,6 +271,27 @@ test('a dispatched session reports its last words only once it is really done', 
   await stop();
 });
 
+test('last words are no answer to a message still in the queue', { skip: live }, async () => {
+  const claude = await fakeClaude({ status: 'busy' });
+  const { core, adapter, codex, addCodex, stop } = await bridge();
+  await claude.hook(adapter, 'SessionStart', { source: 'startup' });
+  const { session } = await addCodex();
+  const id = `claude:${claude.sessionId}`;
+  core.store.link(session.id, id, 'dispatched', 1);
+  const read = (message) => appendFileSync(claude.transcript, `${JSON.stringify({ type: 'user', origin: { kind: 'peer', msg_id: message.id } })}\n`);
+  const first = await core.send({ from: session.id, to: id, body: 'one' });
+  read(first);
+  const second = await core.send({ from: session.id, to: id, body: 'two' });
+  await claude.hook(adapter, 'Stop', { last_assistant_message: 'to one' });
+  await until('the first answer', () => codex.got.length);
+  assert.equal(core.store.answerTo(second.id), undefined);
+  read(second);
+  await claude.hook(adapter, 'Stop', { last_assistant_message: 'to two' });
+  await until('the second answer', () => codex.got.length === 2);
+  assert.deepEqual([first, second].map((m) => core.store.answerTo(m.id).body), ['to one', 'to two']);
+  await stop();
+});
+
 test('idle notices work in both directions', { skip: live }, async () => {
   const claude = await fakeClaude();
   const { core, store, adapter, addCodex, stop } = await bridge();

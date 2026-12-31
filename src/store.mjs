@@ -198,8 +198,8 @@ export class Store {
   /** The first message that came back from the window `id` went to, to the window it came from. */
   answerTo(id) {
     return toMessage(this.sql(`SELECT m.* FROM messages q JOIN sessions asker ON asker.id = q.sender JOIN sessions asked ON asked.id = q.recipient,
-      messages m JOIN sessions s ON s.id = m.sender JOIN sessions r ON r.id = m.recipient
-      WHERE q.id = ? AND m.seq > q.seq AND s.lineage = asked.lineage AND r.lineage = asker.lineage ORDER BY m.seq LIMIT 1`).get(id));
+      messages m JOIN sessions s ON s.id = m.sender JOIN sessions r ON r.id = m.recipient LEFT JOIN messages a ON a.id = m.reply_to
+      WHERE q.id = ? AND m.seq > q.seq AND (a.seq IS NULL OR a.seq >= q.seq) AND s.lineage = asked.lineage AND r.lineage = asker.lineage ORDER BY m.seq LIMIT 1`).get(id));
   }
 
   /** The messages of one window (a lineage), or of all, after the one with the id `after`; without it the latest. Oldest first. */
@@ -210,15 +210,16 @@ export class Store {
     return after ? rows : rows.reverse();
   }
 
-  /** The latest message `from` one session `to` another that the other has not written back after. */
+  /** The messages `from` one session `to` another without an answer, latest first. An answer to one covers those before it, not those after it. */
   unanswered(from, to) {
-    return toMessage(this.sql(`SELECT * FROM messages WHERE sender = ?1 AND recipient = ?2
-      AND seq > (SELECT coalesce(max(seq), 0) FROM messages WHERE sender = ?2 AND recipient = ?1) ORDER BY seq DESC LIMIT 1`).get(from, to));
+    return this.sql(`SELECT * FROM messages q WHERE q.sender = ?1 AND q.recipient = ?2 AND NOT EXISTS (
+      SELECT 1 FROM messages m LEFT JOIN messages a ON a.id = m.reply_to
+      WHERE m.sender = ?2 AND m.recipient = ?1 AND m.seq > q.seq AND (a.seq IS NULL OR a.seq >= q.seq)) ORDER BY q.seq DESC LIMIT 50`).all(from, to).map(toMessage);
   }
 
   /** Whether `child` has written to `parent` since `parent` last wrote to `child`. */
   hasReplied(child, parent) {
-    return !this.unanswered(parent, child) && Boolean(this.sql('SELECT 1 FROM messages WHERE sender = ? AND recipient = ? LIMIT 1').get(child, parent));
+    return !this.unanswered(parent, child).length && Boolean(this.sql('SELECT 1 FROM messages WHERE sender = ? AND recipient = ? LIMIT 1').get(child, parent));
   }
 
   // --- launches: what became of each dispatch -------------------------------------

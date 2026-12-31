@@ -287,11 +287,18 @@ export class Core {
     return sender;
   }
 
+  /** What `to` can be answering: `asked` is the last message `from` the other that it has read. `unread` says whether more is waiting. */
+  open(from, to) {
+    const unread = new Set(this.adapters.get(this.store.session(to)?.agent)?.unread?.(this.store.session(to)));
+    const open = this.store.unanswered(from, to);
+    return { asked: open.find((m) => !unread.has(m.id)), unread: open.some((m) => unread.has(m.id)) };
+  }
+
   async post(sender, recipient, body, { replyTo, batch, clientId }) {
     const id = randomUUID();
     this.store.insertMessage({
       id, from: sender.id, to: recipient.id, body, batch, clientId, state: 'sending', createdAt: this.now(),
-      replyTo: replyTo ?? (sender.agent === HUMAN ? null : this.store.unanswered(recipient.id, sender.id)?.id),
+      replyTo: replyTo ?? (sender.agent === HUMAN ? null : this.open(recipient.id, sender.id).asked?.id),
     });
     const refusal = this.loops(sender, recipient);
     if (refusal) this.store.setMessage(id, { state: 'failed', detail: explain(refusal) }, this.now());
@@ -302,7 +309,7 @@ export class Core {
   /** Note a message two sessions of one agent exchanged natively. The bridge does not deliver it. */
   recordMessage({ id, from, to, body }) {
     if (this.store.message(id) || !this.store.session(from) || !this.store.session(to)) return;
-    this.store.insertMessage({ id, from, to, body, state: 'sent', native: true, replyTo: this.store.unanswered(to, from)?.id, createdAt: this.now() });
+    this.store.insertMessage({ id, from, to, body, state: 'sent', native: true, replyTo: this.open(to, from).asked?.id, createdAt: this.now() });
   }
 
   /** Two agents answering each other never stop by themselves. The error for a message that must not go out, if any. */
@@ -399,8 +406,10 @@ export class Core {
     const parent = this.store.parentOf(id, 'dispatched');
     if (!parent) return;
     const boss = this.current(this.store.session(parent));
-    if (boss.status !== 'live' || this.store.hasReplied(id, boss.id)) return;
-    await this.send({ from: id, to: boss.id, body: text?.trim() || say('silent end') });
+    // What it has not read yet gets its own turn, and these words are no answer to it.
+    const { asked, unread } = this.open(boss.id, id);
+    if (boss.status !== 'live' || (!asked && (unread || this.store.hasReplied(id, boss.id)))) return;
+    await this.send({ from: id, to: boss.id, body: text?.trim() || say('silent end'), replyTo: asked?.id });
   }
 
   // --- control ------------------------------------------------------------

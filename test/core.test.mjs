@@ -199,6 +199,29 @@ test('a dispatched session reports back once per task, and only if it stayed sil
   assert.deepEqual(claude.delivered.map((d) => d.body), ['done', 'my reply']);
 });
 
+test('what a session says before it has read a message is no answer to that message', async () => {
+  const { core, add, claude, codex } = setup();
+  add('claude', 'aaa');
+  const { message: first } = await core.dispatch({ from: 'claude:aaa', agent: 'codex', prompt: 'one' });
+  const second = await core.send({ from: 'claude:aaa', to: 'codex:child1', body: 'two' });
+  codex.unread = () => [second.id];
+  await core.turnEnded('codex:child1', { text: 'to one' });
+  await core.turnEnded('codex:child1', { text: 'to one, again' });
+  assert.deepEqual(claude.delivered.map((d) => d.body), ['to one']);
+  assert.equal((await core.answer(first.id)).answer.body, 'to one');
+  assert.equal((await core.answer(second.id)).answer, null);
+
+  codex.unread = () => [];
+  await core.turnEnded('codex:child1', { text: 'to two' });
+  assert.equal((await core.answer(second.id)).answer.body, 'to two');
+  assert.equal(core.store.hasReplied('codex:child1', 'claude:aaa'), true);
+
+  const third = await core.send({ from: 'claude:aaa', to: 'codex:child1', body: 'three' });
+  codex.unread = () => [third.id];
+  await core.turnEnded('codex:child1', { text: 'still about two' });
+  assert.equal(claude.delivered.length, 2);
+});
+
 test('graph and search find related sessions', async () => {
   const { core, add } = setup();
   add('claude', 'aaa', { name: 'lead', cwd: 'K:\\proj' });

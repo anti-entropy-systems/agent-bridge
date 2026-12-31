@@ -475,7 +475,7 @@ export default function create({ core, log, config, kv }) {
           break;
         }
         case 'StopFailure':
-          finished(id, `(the turn failed: ${payload.error}) ${payload.last_assistant_message ?? ''}`);
+          finished(id, `${say('turn failed', { reason: payload.error })} ${payload.last_assistant_message ?? ''}`);
           break;
         default:
       }
@@ -495,6 +495,17 @@ export default function create({ core, log, config, kv }) {
       if (!entry?.sessionId) return { alive: true };
       if (entry.sessionId !== session.nativeId) return { alive: false };
       return { alive: true, activity: entry.status, name: entry.name };
+    },
+
+    /** Ids of the messages this session has been handed but not read. */
+    unread(session) {
+      const mine = [...unread].filter(([, look]) => look.session === session.id);
+      return mine.filter(([id, look]) => {
+        if (!inTranscript(id, look)) return true;
+        unread.delete(id);
+        core.messageStatus(id, 'confirmed');
+        return false;
+      }).map(([id]) => id);
     },
 
     async deliver(session, message, sender) {

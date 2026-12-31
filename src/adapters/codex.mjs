@@ -212,7 +212,13 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
   async function turnEnded(threadId) {
     if (!store.parentOf(idOf(threadId), 'dispatched')) return;
     const { data: [turn] } = await rpc.call('thread/turns/list', { threadId, limit: 1, sortDirection: 'desc', itemsView: 'full' });
-    const text = turn?.error ? `(the turn failed: ${turn.error.message})` : turn?.items.findLast((item) => item.type === 'agentMessage')?.text;
+    if (unread.has(threadId)) await settle(threadId);
+    let text = turn?.error ? say('turn failed', { reason: turn.error.message }) : turn?.items.findLast((item) => item.type === 'agentMessage')?.text;
+    if (!text?.trim()) {
+      const did = turn?.items.map((item) => [item.type, item.tool, item.status].filter(Boolean).join(':')).join(', ');
+      log('info', `turn of ${threadId} without a final message: ${turn?.status ?? 'no turn'} [${did ?? ''}]`);
+      if (turn && turn.status !== 'completed') text = say('silent end as', { agent: 'Codex', status: turn.status });
+    }
     await core.turnEnded(idOf(threadId), { text });
   }
 
@@ -448,6 +454,8 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
       if (seen) return { alive: true, activity: seen.activity, name: seen.name ?? undefined };
       return { alive: session.meta.headless || Date.now() < returning ? null : false };
     },
+
+    unread: (session) => (unread.get(session.nativeId) ?? []).map(({ id }) => id),
 
     async deliver(session, message, sender) {
       const name = sender.name || (sender.cwd ? basename(sender.cwd) : null);

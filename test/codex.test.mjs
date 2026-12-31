@@ -296,6 +296,14 @@ test('a dispatched session starts in a trusted folder and its last words come ba
   await until(() => got.length, 'final text');
   assert.deepEqual(got, [{ from: child.id, body: 'all done' }]);
 
+  await core.send({ from: 'claude:boss', to: child.id, body: 'more' });
+  server.status(child.nativeId, 'active');
+  await until(() => session(child.nativeId).activity === 'busy', 'busy again');
+  server.threads.get(child.nativeId).turns.push({ status: 'interrupted', items: [] });
+  server.status(child.nativeId, 'idle');
+  await until(() => got.length === 2, 'how it ended');
+  assert.match(got[1].body, /Codex calls the turn "interrupted"/);
+
   server.projects = { [cwd]: { trust_level: 'untrusted' } };
   await core.dispatch({ from: 'claude:boss', agent: 'codex', prompt: 'again', cwd, visible: false });
   assert.equal(server.calls.filter((c) => c.method === 'config/value/write').length, 1, 'a folder the user has decided about is left alone');

@@ -150,8 +150,7 @@ export default function create({ core, log, config, kv }) {
   function finished(row, session) {
     if (session.kind === 'subagent') return core.endSession(session.id, 'finished');
     const boss = store.parentOf(session.id, 'dispatched');
-    // With mail still unread, this is the end of an earlier turn and no answer to it.
-    if (!boss || kv.get(`turn:${row.id}`) === row.at || [...unread.values()].some((u) => u.to === row.id)) return undefined;
+    if (!boss || kv.get(`turn:${row.id}`) === row.at) return undefined;
     collect();
     if (boss.startsWith('antigravity:')) noteMail(boss.slice('antigravity:'.length));
     core.turnEnded(session.id, { text: finalText(row.id) }).catch((error) => log('error', `${session.id}: end of turn`, error));
@@ -422,6 +421,11 @@ export default function create({ core, log, config, kv }) {
           dropAvatar(id);
         }
       }
+    },
+
+    unread(session) {
+      checkUnread();
+      return [...unread.values()].filter((u) => u.to === session.nativeId).map((u) => u.message);
     },
 
     async deliver(session, message, sender) {
