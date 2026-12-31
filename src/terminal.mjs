@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { accessSync, constants, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
 import { BridgeError } from './core.mjs';
 
 /** How the usual terminals of Linux take a title and a command. The first one found is used. */
@@ -22,6 +23,8 @@ const LINUX = [
 ];
 /** Belongs to the terminal a process runs in, not to the process. */
 const OF_A_TERMINAL = /^(TERM|TERM_.*|COLORTERM|COLUMNS|LINES|SHLVL|PWD|OLDPWD|_|WINDOWID|TTY|VTE_VERSION|TMUX.*|STY|KITTY_.*|ITERM_.*|LC_TERMINAL.*)$/;
+
+const RUNNER = fileURLToPath(new URL('../bin/window.mjs', import.meta.url));
 
 const quote = (text) => `'${text.replaceAll("'", `'\\''`)}'`;
 const onPath = (name, path) => path.split(delimiter).some((dir) => {
@@ -53,12 +56,13 @@ export function opener({ title, file, choice, platform = process.platform, env =
 /** Resolves once the terminal has been asked to open; the command may take a little longer to run. */
 export async function openTerminal({ title, command, args, cwd, env, config }) {
   if (process.platform === 'win32') {
-    const line = ['-w', '0', 'new-tab', '--title', title, '-d', cwd, '--', command, ...args].map((arg) => arg.replaceAll(';', '\\;'));
+    const runs = [process.execPath, RUNNER, Buffer.from(JSON.stringify({ command, args })).toString('base64url')];
+    const line = ['-w', '0', 'new-tab', `--title=${title}`, '-d', cwd, '--', ...runs].map((arg) => arg.replaceAll(';', '\\;'));
     const options = { cwd, env, stdio: 'ignore', windowsHide: true };
     try { return await run('wt.exe', line, options); }
     catch (error) { if (error.code !== 'ENOENT') throw error; }
     // Without Windows Terminal, a console window. cmd.exe has no way to escape a quote.
-    const plain = [title, '/d', cwd, command, ...args].map((arg) => (arg === '/d' ? arg : `"${arg.replaceAll('"', "'")}"`)).join(' ');
+    const plain = [title, '/d', cwd, ...runs].map((arg) => (arg === '/d' ? arg : `"${arg.replaceAll('"', "'")}"`)).join(' ');
     return run('cmd.exe', ['/d', '/s', '/c', `"start ${plain}"`], { ...options, windowsVerbatimArguments: true });
   }
   const folder = join(config.home, 'windows');

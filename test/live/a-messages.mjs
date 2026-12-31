@@ -36,9 +36,9 @@ await until(async () => cells.every((c) => (c.hit ??= heard(c.to.id, c.word))), 
 const messages = messagesSince(at);
 for (const { from, to, word, hit } of cells) {
   const m = messages.find((x) => x.sender === from.id && x.recipient === to.id && x.body.includes(word));
-  const sent = calls(from.id).filter((c) => c.input.includes(word) && !c.input.includes(`T-${from.tag}-${all.find((w) => w !== from && w !== to).tag}-`)).at(-1);
-  const named = hit && (hit.text.includes(from.id) || hit.text.includes(from.id.slice(from.id.indexOf(':') + 1)) || hit.text.includes(nameOf(from.tag)) || hit.sender);
-  row('A 收发', `${from.label} → ${to.label}`, hit && hit.form !== 'USER TEXT' && named && m?.state === 'confirmed',
+  const sent = calls(from.id).find((c) => c.input.includes(word));
+  const named = hit && (hit.text.includes(from.id) || hit.text.includes(from.id.slice(from.id.indexOf(':') + 1)) || hit.text.includes(nameOf(from.tag)) || hit.text.includes(from.id.slice(0, from.id.indexOf('-')).split(':')[1]) || hit.sender);
+  row('A 收发', `${from.label} → ${to.label}`, hit && hit.form !== 'USER TEXT' && named && (m?.state === 'confirmed' || (m?.native && m.state === 'sent')), // what two sessions of one agent say to each other, the bridge only sees go by
     hit ? `${sent?.tool ?? '?'} ⇒ ${hit.form}${hit.origin ? ` origin=${hit.origin}` : ''}; ${named ? 'sender named' : `SENDER NOT NAMED: ${hit.text.slice(0, 200)}`}; bridge: ${m ? `${m.state}${m.native ? ' native' : ''}` : 'NOT RECORDED'}` : `NOT IN ITS RECORD; tool ${sent?.tool ?? 'none called'}; bridge: ${m ? `${m.state} ${m.detail ?? ''}` : 'nothing'}`);
 }
 if (!process.env.KEEP) { for (const w of windows) kill(w.pid); log(await Promise.all([c2, x2, a1, a2].map((s) => close(s.id)))); }

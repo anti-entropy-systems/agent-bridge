@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
-## [1.0.0-alpha.14] - 2026-12-31
+## [1.0.0-alpha.15] - 2026-12-31
 
 ### Added
 - The dashboard is back: `agent-bridge dashboard` shows messages, sessions and the session graph live, and you can write to agents and answer them there. What you write is marked as coming from you.
@@ -36,6 +36,17 @@ All notable changes to this project are documented here. The format follows [Kee
 - The texts the bridge keeps in the context of every agent are shorter.
 - Codex windows opened without the launcher, and those of editors, get messages too, show whether they are busy, answer, and have the tools of the bridge.
 - An update no longer stops halfway when one of the agents could not be served, and open Codex windows are not in its way.
+- Messages to Codex are no longer reported as unread when the shared server is slow to start a turn. Agents sent them again because of it.
+- When several sessions ask an agent something during one turn, each gets the answer to its own question.
+- A Claude Code session that asks before it changes files no longer starts Codex with full access.
+- Closing a Codex window stops the turn it was in. The shared server used to go on with it.
+- `/clear` in a Codex window without the launcher continues the session, and new names of such windows are noticed.
+- Codex reports a model it does not have at once, and a turn that failed as failed.
+- Interrupting an Antigravity session stops its background commands too. Archived ones refuse messages instead of answering out of sight.
+- Claude Code is told why its message was not delivered, and who in a group was not there.
+- Quotes, empty arguments, a backslash at the end and `%VARIABLES%` in `args` reach windows on Windows unchanged.
+- `-c`, `--enable` and `--disable` work in Codex windows on the shared server.
+- The session graph no longer runs through you to every other session. Sessions found by name come before those that only mention it.
 - In a window you opened yourself, an agent often just says its answer. If you asked on the dashboard, that answer now appears there.
 - A Codex window that closes with unread messages no longer counts as ended before they are reported as failed.
 - What a session says before it has read a message no longer counts as the answer to that message.

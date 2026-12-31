@@ -153,21 +153,36 @@ export default function create({ core, log, config, kv }) {
     if (!listeners.length || kv.get(`turn:${row.id}`) === row.at) return undefined;
     collect();
     for (const id of listeners) if (id.startsWith('antigravity:')) noteMail(id.slice('antigravity:'.length));
-    core.turnEnded(session.id, { text: finalText(row.id) }).catch((error) => log('error', `${session.id}: end of turn`, error));
+    core.turnEnded(session.id, { text: (asker) => finalText(row.id, asker) }).catch((error) => log('error', `${session.id}: end of turn`, error));
     return kv.set(`turn:${row.id}`, row.at);
   }
 
-  function finalText(id) {
-    let text = '';
+  /** What the last run of a conversation said to one session: the last words before the message of another came in, or else the last of all. */
+  function finalText(id, asker) {
+    const mailboxes = asker.agent === 'antigravity' ? [asker.nativeId] : [];
+    for (const [avatar, { lineage }] of avatars) if (lineage === asker.lineage) mailboxes.push(avatar);
     let lines = [];
     try { lines = readFileSync(system(id, 'logs', 'transcript_full.jsonl'), 'utf8').split('\n').filter(Boolean); }
     catch (error) { log('warn', `${id}: no transcript`, error); }
+    let mine = false;
+    let answer = '';
+    let last = '';
     for (const line of lines) {
       const step = JSON.parse(line);
-      if (step.type === 'USER_INPUT' || step.type === 'SYSTEM_MESSAGE') text = '';
-      else if (step.type === 'PLANNER_RESPONSE' && step.content) text = step.content;
+      if (step.type === 'USER_INPUT') mine = false;
+      else if (step.type === 'SYSTEM_MESSAGE') {
+        const sender = / sender=(\S+) /.exec(step.content)?.[1];
+        // Its own timers and background commands write to it as well.
+        if (sender?.startsWith(`${id}/`)) continue;
+        mine = mailboxes.includes(sender);
+        last = '';
+        if (mine) answer = '';
+      } else if (step.type === 'PLANNER_RESPONSE' && step.content) {
+        last = step.content;
+        if (mine && !step.tool_calls?.length) answer = step.content;
+      }
     }
-    return text;
+    return answer || last;
   }
 
   /** Conversations of one project message each other without the bridge; note it so that the graph and `hasReplied` know. */
@@ -287,11 +302,16 @@ export default function create({ core, log, config, kv }) {
   function checkUnread() {
     for (const [mail, { message, to, pid }] of unread) {
       const read = isRead(to, mail);
-      if (!read && running(pid)) continue;
+      const closed = !read && isArchived(to);
+      if (!read && !closed && running(pid)) continue;
       unread.delete(mail);
       kv.delete(`unread:${mail}`);
       if (read) core.messageStatus(message, 'confirmed');
-      else core.messageStatus(message, 'failed', new NeedsUser(say('app left')));
+      else if (closed) {
+        // Taken back, or it would be read when the user opens that conversation again some day.
+        if (hub) server('DeleteAgentMessage', { messageId: mail, recipient: to }).catch((error) => log('warn', `could not take back ${mail}`, error));
+        core.messageStatus(message, 'failed', new BridgeError(say('not read', { reason: say('conversation archived') })));
+      } else core.messageStatus(message, 'failed', new NeedsUser(say('app left')));
     }
   }
 
@@ -432,6 +452,8 @@ export default function create({ core, log, config, kv }) {
       const id = session.nativeId;
       const target = await conversation(id);
       if (!target) throw new BridgeError(say('conversation deleted'));
+      // It would run all the same, out of sight, and nobody would hear what it says.
+      if (target.annotations?.archived || isArchived(id)) throw new BridgeError(say('conversation archived'));
       const { pid } = hub ?? {};
       const project = target.metadata.projectId;
       let from = sender.nativeId;
@@ -445,6 +467,7 @@ export default function create({ core, log, config, kv }) {
           content = say('text of session', { from, text: message.body });
         }
       }
+      content = content.replace(/<(?=\/?SYSTEM_MESSAGE\b)/gi, '&lt;'); // what the App puts around it
       const before = new Set(mailNames(id));
       await server('SendAgentMessage', {
         senderId: from, recipient: id, content, displayTitle: `${MARK} ${labelOf(sender)}`,
@@ -480,7 +503,7 @@ export default function create({ core, log, config, kv }) {
       return { nativeId: id, cwd, meta: { project: projectId } };
     },
 
-    async interrupt(session) { await server('CancelCascadeInvocation', { cascadeId: session.nativeId }); },
+    async interrupt(session) { await server('CancelCascadeInvocation', { cascadeId: session.nativeId, killBackgroundTasks: true }); },
 
     /** Stops it with its subagents and puts it in the App's archive, from where the user can take it up again. */
     async close(session) {

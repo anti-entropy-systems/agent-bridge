@@ -12,6 +12,8 @@ export class NeedsUser extends BridgeError {}
 const forUser = (error) => !(error instanceof BridgeError) || error instanceof NeedsUser;
 
 /** What an agent is told about an error. */
+/** What a sender is told about a message that did not simply arrive. */
+export const noticeOf = ({ state, detail, body }, to) => `[agent-bridge] ${say(`told ${state}`, { to: to.id, detail, text: body.slice(0, 200) })}`;
 export const explain = (error) => (forUser(error) ? say('advice', { error: error.message.replace(/[.。\s]*$/, '') }) : error.message);
 
 /** The same for the user, who needs no advice to tell the user. */
@@ -153,6 +155,7 @@ export class Core {
   /** The session a reference means now: `/clear` moves a window's address to its new session. */
   resolve(ref) {
     if (typeof ref !== 'string' || !ref) throw new BridgeError(say('no match', { ref }));
+    if (ref === 'user') return this.user();
     const exact = this.store.session(ref);
     let hits = exact ? [exact] : this.store.match(ref);
     if (hits.some((s) => s.status === 'live')) hits = hits.filter((s) => s.status === 'live');
@@ -175,7 +178,6 @@ export class Core {
 
   /** Like resolve, but it also takes "user", and "me" for a caller. */
   whom(ref, caller) {
-    if (ref === 'user') return this.user();
     if (ref !== 'me') return this.resolve(ref);
     if (!caller) throw new BridgeError(say('no address'));
     return this.store.session(caller);
@@ -276,7 +278,10 @@ export class Core {
     const { promise, resolve } = Promise.withResolvers();
     const look = () => {
       const answer = this.store.answerTo(id);
-      const ended = this.current(this.store.session(asked.to)).status !== 'live';
+      const session = this.current(this.store.session(asked.to));
+      // One that had ended before and took the message all the same is about to be opened by it.
+      const opening = session.endedAt < asked.createdAt && ['sending', 'sent'].includes(this.store.message(id).state);
+      const ended = session.status !== 'live' && !opening;
       if (answer) resolve({ answer, ended });
       // Its last words may still be on their way.
       else if (ended) setTimeout(() => resolve({ answer: this.store.answerTo(id) ?? null, ended }), 1000);
@@ -296,8 +301,9 @@ export class Core {
   /** What `to` can be answering: `asked` is the last message `from` the other that it has read. `unread` says whether more is waiting. */
   open(from, to) {
     const unread = new Set(this.adapters.get(this.store.session(to)?.agent)?.unread?.(this.store.session(to)));
-    const open = this.store.unanswered(from, to);
-    return { asked: open.find((m) => !unread.has(m.id)), unread: open.some((m) => unread.has(m.id)) };
+    const open = this.store.unanswered(from, to).filter((m) => m.state !== 'failed');
+    const waits = (m) => unread.has(m.id) || ['sending', 'held'].includes(m.state);
+    return { asked: open.find((m) => !waits(m)), unread: open.some(waits) };
   }
 
   async post(sender, recipient, body, { replyTo, batch, clientId }) {
@@ -419,7 +425,7 @@ export class Core {
     return [...new Set([this.store.parentOf(id, 'dispatched'), this.store.unanswered(user, id).length && user])].filter(Boolean);
   }
 
-  /** A turn finished. Its final text goes to whoever waits for an answer and got none. */
+  /** A turn finished. Its final text goes to whoever waits for an answer and got none. `text` may be a function: several may have asked in one turn. */
   async turnEnded(id, { text, to = this.listeners(id) } = {}) {
     this.setActivity(id, 'idle');
     for (const asker of to) {
@@ -427,7 +433,8 @@ export class Core {
       // What it has not read yet gets its own turn, and these words are no answer to it.
       const { asked, unread } = this.open(boss.id, id);
       if (boss.status !== 'live' || (!asked && (unread || this.store.hasReplied(id, boss.id)))) continue;
-      await this.send({ from: id, to: boss.id, body: text?.trim() || say('silent end'), replyTo: asked?.id });
+      const said = typeof text === 'function' ? text(boss) : text;
+      await this.send({ from: id, to: boss.id, body: said?.trim() || say('silent end'), replyTo: asked?.id });
     }
   }
 
@@ -480,6 +487,8 @@ export class Core {
     for (let hop = 0; hop < depth && frontier.length; hop += 1) {
       const next = [];
       for (const id of frontier) {
+        // The user is linked to nearly everything, which says nothing about how two sessions relate.
+        if (hop && nodes.get(id)?.agent === HUMAN) continue;
         for (const edge of [...this.store.edges(id), ...this.groups.edges(id), ...this.store.conversations(id)]) {
           edges.set(`${edge.parent}|${edge.child}|${edge.kind}`, edge);
           for (const other of [edge.parent, edge.child]) {

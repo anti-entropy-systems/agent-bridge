@@ -149,8 +149,11 @@ export class Store {
         SELECT 1 FROM messages m WHERE (m.sender = sessions.id OR m.recipient = sessions.id) AND m.body LIKE ? ESCAPE '\\'))`);
       args.push(q, q, q, q, q);
     }
+    // Sessions that only wrote about it come after those that are called so.
+    const called = query ? "(alias LIKE ? ESCAPE '\\' OR name LIKE ? ESCAPE '\\' OR id LIKE ? ESCAPE '\\') DESC," : '';
+    if (query) args.push(...Array(3).fill(like(query)));
     return this.sql(`SELECT * FROM sessions WHERE ${where.join(' AND ')}
-      ORDER BY status = 'live' DESC, seen_at DESC LIMIT ?`).all(...args, limit).map(toSession);
+      ORDER BY status = 'live' DESC, ${called} seen_at DESC LIMIT ?`).all(...args, limit).map(toSession);
   }
 
   link(parent, child, kind, at) {

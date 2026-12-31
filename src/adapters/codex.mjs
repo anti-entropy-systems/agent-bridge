@@ -7,14 +7,15 @@ import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { cleanEnv } from '../client.mjs';
-import { BridgeError, GROUP, HUMAN, NeedsUser } from '../core.mjs';
+import { BridgeError, GROUP, HUMAN, NeedsUser, noticeOf } from '../core.mjs';
 import { follow } from './codex-record.mjs';
-import { CODEX_HOME, Rpc, ensureServer, findCodex, isServing, portOf } from './codex-server.mjs';
+import { CODEX_HOME, Rpc, ensureServer, findCodex, isCurrent, isServing, portOf } from './codex-server.mjs';
 import { windowArgs } from './codex-window.mjs';
-import { endProgram } from '../end-program.mjs';
+import { endProgram, isRunning } from '../end-program.mjs';
 import { checkArgs, checkMode, modeFrom } from '../launch-options.mjs';
 import { openTerminal } from '../terminal.mjs';
 import { say } from '../text.mjs';
@@ -25,7 +26,10 @@ const TICK = 1000;
 /** /clear opens the new thread and closes the old one within a few milliseconds; nothing else says that they belong together. */
 const SWAP = 150;
 /** A thread that left the server may keep its lock a moment longer, and reading the locks takes half a second on macOS. */
+const NAMES = join(CODEX_HOME, 'session_index.jsonl');
 const LETTING_GO = 5000;
+/** How long a message may lie in the queue of a plain window that does nothing. */
+const STUCK = 60_000;
 /** How long windows get to come back after the server restarted, and how long a message waits for one that has not yet. */
 const RETURN = 60_000;
 const PATIENCE = 20_000;
@@ -38,12 +42,28 @@ const RESERVED = /^(--(cd|model|sandbox|ask-for-approval|full-auto|yolo|dangerou
 const AGENT_NAMES = { claude: 'Claude Code', codex: 'Codex', antigravity: 'Antigravity' };
 
 const key = (path) => (process.platform === 'win32' ? path.toLowerCase() : path);
-const activityOf = (status) => (status?.type === 'active' ? 'busy' : status?.type === 'idle' ? 'idle' : 'unknown');
+/** After a turn that failed, with an unknown model for example, a thread is in `systemError` and takes the next message as usual. */
+const activityOf = (status) => (status?.type === 'active' ? 'busy' : ['idle', 'systemError'].includes(status?.type) ? 'idle' : 'unknown');
+
+/** How Codex names a session in a message. */
+const sourceOf = (session) => (session.agent === 'codex' ? session.nativeId : session.id);
 
 /** The form Codex's own send_message_to_thread leaves in a thread. */
 export function envelope(source, text) {
   const inert = (s) => s.replace(/<(?=\/?(codex_delegation|source_thread_id|input)>)/g, '&lt;');
   return `<codex_delegation>\n  <source_thread_id>${source}</source_thread_id>\n  <input>${inert(text)}</input>\n</codex_delegation>`;
+}
+
+const comesFrom = (item, source) => item.type === 'functionCallOutput' && item.kind === 'delegation'
+  && (!source || JSON.stringify(item).includes(`<source_thread_id>${source}</source_thread_id>`));
+const lastWords = (items) => items.findLast((item) => item.type === 'agentMessage' && item.text?.trim())?.text;
+
+/** What a turn says to one session. When the message of another came in before the turn was over, that is what it said last before that one. */
+export function wordsFor(items, source) {
+  const asked = items.findLastIndex((item) => comesFrom(item, source));
+  const next = items.findIndex((item, i) => i > asked && comesFrom(item));
+  const answers = asked < 0 || next < 0 ? [] : items.slice(asked, next).filter((item) => item.phase === 'final_answer');
+  return lastWords(answers) ?? lastWords(items);
 }
 
 /** What a thread may do in its current turn. Its window can change that at any time, and tells only the thread's own file. */
@@ -83,6 +103,27 @@ const heldOn = {
   },
 };
 
+/** Of threads that are open in terminals, those whose process has opened another one since: thread id -> that other one. Codex's log tells. */
+function leftBehind(threadIds) {
+  const last = new Map();
+  const replaced = new Map();
+  let db;
+  try {
+    const [file] = readdirSync(CODEX_HOME).filter((f) => /^logs_\d+\.sqlite$/.test(f)).sort((a, b) => parseInt(b.slice(5), 10) - parseInt(a.slice(5), 10));
+    db = new DatabaseSync(join(CODEX_HOME, file), { readOnly: true });
+    const holder = db.prepare('SELECT process_uuid AS id FROM logs WHERE thread_id = ? ORDER BY ts DESC, ts_nanos DESC, id DESC LIMIT 1');
+    const opened = db.prepare('SELECT min(id) AS at FROM logs WHERE thread_id = ? AND process_uuid = ?');
+    const known = threadIds.map((threadId) => ({ threadId, process: holder.get(threadId)?.id })).filter((t) => t.process);
+    for (const t of known.map((k) => ({ ...k, ...opened.get(k.threadId, k.process) })).sort((a, b) => a.at - b.at)) {
+      const former = last.get(t.process);
+      if (former) replaced.set(former, t.threadId);
+      last.set(t.process, t.threadId);
+    }
+  } catch { return new Map(); } // then both stay listed
+  finally { db?.close(); }
+  return replaced;
+}
+
 /** Threads some process holds open. */
 async function heldThreads() {
   let files = [];
@@ -101,6 +142,8 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
   const left = new Map();
   /** Threads that plain windows hold: thread id -> { path, news, activity, askers }. */
   const plain = new Map();
+  /** Threads that plain windows hold but no longer show: thread id -> what is new in them. */
+  const behind = new Map();
   /** What is in the queue of a plain window: client id, which is that of the message -> { threadId, item, notice }. */
   const queued = new Map(kv.entries('queued:').map(([slot, entry]) => [slot.slice('queued:'.length), entry]));
   let searching = null;
@@ -113,7 +156,7 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
   const windows = new Map();
   /** Windows the bridge opened: tag -> resolve. */
   const awaited = new Map();
-  /** Messages handed over but not seen in the thread yet: thread id -> [{ id, output }]. */
+  /** Messages handed over but not seen in the thread yet: thread id -> [{ id, output, turn, at }]. */
   const unread = new Map();
   let rpc = null;
   let connecting = null;
@@ -182,7 +225,7 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
     process.kill(server.id);
   }
 
-  const outdated = () => { try { return rpc && rpc.version !== findCodex().version; } catch { return false; } };
+  const outdated = () => { try { return rpc && (rpc.version !== findCodex().version || !isCurrent(config)); } catch { return false; } };
 
   // --- sessions -----------------------------------------------------------
 
@@ -214,16 +257,18 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
   }
 
   async function turnEnded(threadId) {
-    if (!core.listeners(idOf(threadId)).length) return;
+    if (!core.listeners(idOf(threadId)).length) return undefined;
     const { data: [turn] } = await rpc.call('thread/turns/list', { threadId, limit: 1, sortDirection: 'desc', itemsView: 'full' });
     if (unread.has(threadId)) await settle(threadId);
-    let text = turn?.error ? say('turn failed', { reason: turn.error.message }) : turn?.items.findLast((item) => item.type === 'agentMessage')?.text;
-    if (!text?.trim()) {
+    if (turn?.error) return core.turnEnded(idOf(threadId), { text: say('turn failed', { reason: turn.error.message }) });
+    let text = (asker) => wordsFor(turn.items, sourceOf(asker));
+    if (!turn || !lastWords(turn.items)) {
+      text = undefined;
       const did = turn?.items.map((item) => [item.type, item.tool, item.status].filter(Boolean).join(':')).join(', ');
       log('info', `turn of ${threadId} without a final message: ${turn?.status ?? 'no turn'} [${did ?? ''}]`);
       if (turn && turn.status !== 'completed') text = say('silent end as', { agent: 'Codex', status: turn.status });
     }
-    await core.turnEnded(idOf(threadId), { text });
+    return core.turnEnded(idOf(threadId), { text });
   }
 
   const look = async (threadId) => {
@@ -245,13 +290,22 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
     awaited.get(thread.threadSource)?.(thread);
     if (thread.parentThreadId || thread.forkedFromId || awaited.has(thread.threadSource)) return register(thread);
     const arrival = { thread, at: Date.now(), replaces: [] };
-    arrival.timer = setTimeout(() => {
+    arrival.timer = setTimeout(function arrive() {
+      // The launcher of its window says which one that is, but may be slower than this.
+      if (!windows.has(thread.id) && arrival.replaces.length !== 1 && Date.now() - arrival.at < 8 * SWAP) { arrival.timer = setTimeout(arrive, SWAP); return; }
       arriving.delete(thread.id);
       // Two windows closing at that very moment leave no way to tell which one this is.
       const [previous, another] = arrival.replaces;
-      register(thread, another ? undefined : previous);
+      register(thread, formerIn(thread.id) ?? (another ? undefined : previous));
     }, SWAP);
     arriving.set(thread.id, arrival);
+  }
+
+  /** The session that was in a window before this thread. Its launcher tells which window that is, sooner or later than Codex closes the other. */
+  function formerIn(threadId) {
+    const pid = windows.get(threadId)?.pid;
+    return pid && store.search({ agent: 'codex', limit: 200 })
+      .find((s) => s.meta.window === pid && s.nativeId !== threadId && (s.status === 'live' || Date.now() - s.endedAt < LETTING_GO))?.nativeId;
   }
 
   function closed(threadId) {
@@ -289,9 +343,12 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
     const locked = await heldNow();
     for (const [threadId, at] of left) if (Date.now() - at > LETTING_GO) left.delete(threadId);
     const held = locked.filter((threadId) => !loaded.has(threadId) && !left.has(threadId));
+    // One that a window left behind counts again once something is said in it there.
+    for (const [threadId, news] of behind) if (!held.includes(threadId) || news().some((e) => e.type === 'started')) behind.delete(threadId);
     const found = new Set();
+    const fresh = [];
     let nameless = 0;
-    for (const threadId of held) {
+    for (const threadId of held.filter((id) => !behind.has(id))) {
       if (plain.has(threadId)) { found.add(threadId); continue; }
       // Only a thread not asked about before is worth starting the server for.
       if (!rpc && asked.has(threadId)) { nameless += 1; continue; }
@@ -302,10 +359,20 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
       catch { nameless += 1; continue; } // nothing said in it yet, so nothing about it is on disk
       if (thread.status.type !== 'notLoaded' || isHidden(thread) || thread.parentThreadId) continue;
       found.add(threadId);
-      const window = { path: thread.path, news: follow(thread.path), activity: 'idle', askers: new Set() };
-      plain.set(threadId, window);
-      core.upsertSession({ agent: 'codex', nativeId: threadId, name: thread.name ?? undefined, cwd: thread.cwd, meta: { plain: true, headless: false } });
-      catchUp(threadId, window);
+      fresh.push(thread);
+    }
+    // After /clear, a window keeps the thread it had before open, out of sight. Editors have several in view.
+    const inTerminal = [...fresh.filter((t) => t.source === 'cli').map((t) => t.id), ...[...plain].filter(([, w]) => w.source === 'cli').map(([id]) => id)];
+    const replaced = fresh.length && inTerminal.length > 1 ? leftBehind(inTerminal) : new Map();
+    for (const threadId of replaced.keys()) found.delete(threadId);
+    for (const thread of fresh) {
+      const news = follow(thread.path);
+      if (replaced.has(thread.id)) { news(); behind.set(thread.id, news); continue; }
+      const window = { path: thread.path, source: thread.source, news, activity: 'idle', askers: new Set(), since: Date.now() };
+      plain.set(thread.id, window);
+      const before = [...replaced].find(([former, by]) => by === thread.id && plain.has(former) && former < thread.id)?.[0];
+      core.upsertSession({ agent: 'codex', nativeId: thread.id, continues: before, name: thread.name ?? undefined, cwd: thread.cwd, meta: { plain: true, headless: false } });
+      catchUp(thread.id, window);
     }
     unlisted = nameless;
     searched = true;
@@ -315,6 +382,7 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
       // Before the session ends: nobody shall see one that is over and a message to it that is still on its way.
       for (const [id, entry] of [...queued]) if (entry.threadId === threadId) await withdraw(id, entry).catch((error) => log('warn', `could not take back ${id}`, error));
       plain.delete(threadId);
+      if (replaced.has(threadId)) behind.set(threadId, window.news);
       kv.delete(`tools:${threadId}`);
       if (!loaded.has(threadId)) core.endSession(idOf(threadId), 'closed');
     }
@@ -347,8 +415,13 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
       core.turnEnded(idOf(threadId), { to, text: stopped ? say('silent end as', { agent: 'Codex', status: stopped }) : text })
         .catch((error) => log('warn', `turn of ${threadId}`, error));
     }
-    if (window.shown !== window.activity) core.setActivity(idOf(threadId), window.activity);
+    if (window.shown !== window.activity) { core.setActivity(idOf(threadId), window.activity); window.since = Date.now(); }
     window.shown = window.activity;
+    // After Esc, Codex leaves its queue alone until somebody types something.
+    if (window.activity === 'busy' || Date.now() - window.since < STUCK) return;
+    for (const [id, entry] of queued) {
+      if (entry.threadId === threadId && !entry.notice && store.message(id)?.state === 'sent' && Date.now() - store.message(id).createdAt > STUCK) core.messageStatus(id, 'held', say('codex stuck'));
+    }
   }
 
   async function enqueue(threadId, text, { id = randomUUID(), notice = false } = {}) {
@@ -368,12 +441,47 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
     if (!notice) core.messageStatus(id, 'failed', new BridgeError(say('not read', { reason: say('it ended') })));
   }
 
+  /** The server lists a turn before it has begun, and until then there is nothing to interrupt. */
+  async function stopTurn(threadId) {
+    for (let left = 40; ; left -= 1) {
+      const { data: [turn] } = await rpc.call('thread/turns/list', { threadId, limit: 1, sortDirection: 'desc' });
+      if (turn?.status !== 'inProgress') return;
+      try { await rpc.call('turn/interrupt', { threadId, turnId: turn.id }); return; }
+      catch (error) { if (!left || !/no active turn/.test(error.message)) throw error; }
+      await sleep(250);
+    }
+  }
+
+  /** The server would go on with a turn whose window is gone. Codex on its own stops then. */
+  async function endClosed() {
+    for (const session of store.live().filter((s) => s.agent === 'codex' && s.kind === 'session' && s.meta.window && loaded.has(s.nativeId))) {
+      if (isRunning(session.meta.window)) continue;
+      await stopTurn(session.nativeId);
+      if (unread.has(session.nativeId)) await settle(session.nativeId);
+      core.endSession(session.id, 'closed');
+    }
+  }
+
+  /** Codex writes down the names of threads, also those its plain windows give them. */
+  let named = 0;
+  function rename() {
+    if (!plain.size) return;
+    let size;
+    try { ({ size } = statSync(NAMES)); } catch { return; }
+    if (size === named) return;
+    named = size;
+    const names = new Map();
+    for (const line of readFileSync(NAMES, 'utf8').split('\n')) { try { const { id, thread_name: name } = JSON.parse(line); names.set(id, name); } catch { /* half written */ } }
+    for (const threadId of plain.keys()) if (names.get(threadId) && isLive(threadId)) core.upsertSession({ agent: 'codex', nativeId: threadId, name: names.get(threadId) });
+  }
+
   async function tick() {
     ticks += 1;
     if (!rpc && (dozers().length || await isServing(config))) await connect();
     if (rpc) for (const threadId of unread.keys()) await settle(threadId).catch((error) => { unread.delete(threadId); throw error; });
     for (const [threadId, window] of plain) catchUp(threadId, window);
-    if (ticks % 5 === 1) await findPlain();
+    if (rpc) await endClosed();
+    if (ticks % 5 === 1) { await findPlain(); rename(); }
     if (!rpc || ticks % 10) return;
     for (const session of dozers()) {
       const seen = loaded.get(session.nativeId);
@@ -421,32 +529,45 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
       }
     }
     const output = envelope(source, text);
-    await handOver('turn/start', {
+    const { turn } = await handOver('turn/start', {
       threadId: session.nativeId, input: [],
       toolOutput: { kind: 'delegation', namespace: 'codex_tui', name: 'send_message_to_thread', output },
     });
-    return output;
+    return { output, turn: turn.id };
   }
 
-  /** See which handed-over messages have reached the thread's context. One that is not there once its turn is over never will be. */
+  /**
+   * See which handed-over messages have reached the thread's context. Each belongs to a turn, a new one or the one under way.
+   * One that is not there once that turn is over never will be. That the thread is idle says nothing by itself: with much to
+   * do, the server takes many seconds until it starts the turn.
+   */
   async function settle(threadId) {
     const waiting = unread.get(threadId);
     const seen = loaded.get(threadId);
-    const over = !seen || (seen.activity === 'idle' && Date.now() - seen.since > 2 * TICK);
-    const { data } = await rpc.call('thread/items/list', { threadId, limit: over ? 100 : 30, sortDirection: 'desc' });
+    const quiet = !seen || (seen.activity === 'idle' && Date.now() - seen.since > 2 * TICK);
+    // Asked for first: a message that comes in between would otherwise look as if its turn had ended without it.
+    const turns = seen && quiet ? (await rpc.call('thread/turns/list', { threadId, limit: 20, sortDirection: 'desc' })).data : [];
+    const { data } = await rpc.call('thread/items/list', { threadId, limit: quiet ? 100 : 30, sortDirection: 'desc' });
+    const isOver = ({ turn, at }) => {
+      if (!seen) return Date.now() - at > 2 * TICK;
+      const its = turns.find(({ id }) => id === turn);
+      // Ids of turns grow with time: one that is missing is either too old for the list, or not in it yet.
+      return its ? its.status !== 'inProgress' : turns.length > 0 && turn < turns.at(-1).id;
+    };
     const left = waiting.filter((message) => {
       const item = data.map((entry) => entry.item).find((i) => JSON.stringify(i).includes(JSON.stringify(message.output)));
       if (item) {
         const native = item.type === 'functionCallOutput' && item.kind === 'delegation';
         fault = native ? null : say('codex kind', { type: item.type });
         core.messageStatus(message.id, 'confirmed');
-      } else if (over && Date.now() - message.at > 2 * TICK) {
-        core.messageStatus(message.id, 'failed', new BridgeError(seen
-          ? 'its turn was interrupted before Codex read the message. Send it again if it still matters' : 'it ended before Codex read the message'));
+      } else if (isOver(message)) {
+        core.messageStatus(message.id, 'failed', new BridgeError(say('not read', { reason: say(seen ? 'interrupted before' : 'it ended') })));
       } else return true;
       return false;
     });
-    if (left.length) unread.set(threadId, left);
+    // More may have been handed over in the meantime.
+    const since = unread.get(threadId).slice(waiting.length);
+    if (left.length + since.length) unread.set(threadId, [...left, ...since]);
     else unread.delete(threadId);
   }
 
@@ -463,6 +584,16 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
     log('info', `marked ${cwd} as trusted for a dispatched session`);
   }
 
+  /** Codex takes any name of a model, and fails with it later. Other providers than its own do not tell what they have. */
+  async function checkModel(model, usual) {
+    if (!model) return;
+    const { model_provider: provider } = usual ?? (await rpc.call('config/read', {})).config;
+    if (provider && provider !== 'openai') return;
+    const { data } = await rpc.call('model/list', {});
+    if (!data.length || data.some((m) => m.id === model || m.model === model)) return;
+    throw new BridgeError(say('codex no model', { model, models: data.filter((m) => !m.hidden).map((m) => m.id).join(', ') }));
+  }
+
   async function openWindow({ cwd, model, effort, name, permissionMode, args: extra }) {
     const launch = randomUUID();
     const { promise, resolve } = Promise.withResolvers();
@@ -474,7 +605,7 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
     ];
     try {
       await openTerminal({ title: name || 'codex', command: process.execPath, args, cwd, env: cleanEnv(), config });
-      return await Promise.race([promise, sleep(45_000, null, { ref: false })]);
+      return await Promise.race([promise, sleep(90_000, null, { ref: false })]);
     } finally { awaited.delete(tag); }
   }
 
@@ -530,20 +661,23 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
     async deliver(session, message, sender) {
       const name = sender.name || (sender.cwd ? basename(sender.cwd) : null);
       const from = say(`from ${sender.agent === 'codex' ? 'codex' : 'other'}${name ? ' named' : ''}`, { agent: AGENT_NAMES[sender.agent], name });
-      const source = sender.agent === 'codex' ? sender.nativeId : sender.id;
+      const source = sourceOf(sender);
       const text = sender.agent === HUMAN || sender.agent === GROUP ? message.body : say('text of session', { from, text: message.body });
       if (plain.has(session.nativeId)) {
-        await enqueue(session.nativeId, envelope(source, `${text}\n\n${say(sender.agent === GROUP ? 'codex answer group' : 'codex answer', { to: sender.id })}`), message);
+        // An answer needs no answer, and to be told how to give one is read as having to.
+        const how = message.replyTo && sender.agent !== GROUP && kv.get(`tools:${session.nativeId}`) ? []
+          : [say(sender.agent === GROUP ? 'codex answer group' : 'codex answer', { to: sender.id })];
+        await enqueue(session.nativeId, envelope(source, [text, ...how].join('\n\n')), message);
         return { state: 'sent' };
       }
-      const output = await hand(session, source, text);
-      unread.set(session.nativeId, [...(unread.get(session.nativeId) ?? []), { id: message.id, output, at: Date.now() }]);
+      const given = await hand(session, source, text);
+      unread.set(session.nativeId, [...(unread.get(session.nativeId) ?? []), { ...given, id: message.id, at: Date.now() }]);
       return { state: 'sent' };
     },
 
     async notify(session, { message, recipient }) {
-      const source = recipient.agent === 'codex' ? recipient.nativeId : recipient.id;
-      const text = `[agent-bridge] Your message to ${recipient.id} is ${message.state}: ${message.detail ?? 'no reason given'}\nIt began: ${message.body.slice(0, 200)}`;
+      const source = sourceOf(recipient);
+      const text = noticeOf(message, recipient);
       if (plain.has(session.nativeId)) await enqueue(session.nativeId, envelope(source, text), { notice: true });
       else await hand(session, source, text);
     },
@@ -559,7 +693,6 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
 
     async launch({ cwd: folder, model, effort, name, visible, parent, permissionMode: asked, args }) {
       checkMode(asked, { agent: 'Codex', modes: MODES, parent });
-      const permissionMode = asked ?? modeFrom(parent, 'codex');
       if (!visible && args?.length) throw new BridgeError(say('codex no args'));
       const extra = checkArgs(args, { reserved: RESERVED });
       const plan = windowArgs(extra, '.', []);
@@ -568,12 +701,17 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
       try { cwd = realpathSync.native(folder); } catch { throw new BridgeError(say('not a folder', { folder })); }
       await connect();
       await trustFolder(cwd);
+      const { config: usual } = await rpc.call('config/read', { cwd });
+      await checkModel(model, usual);
+      const permissionMode = asked ?? modeFrom(parent, 'codex', usual.sandbox_mode);
       let thread;
       if (visible) {
         thread = await openWindow({ cwd, model, effort, name, permissionMode, args: extra });
         if (!thread) throw new NeedsUser(say('codex no session'));
       } else {
-        ({ thread } = await rpc.call('thread/start', { cwd, model, sandbox: permissionMode, config: effort && { model_reasoning_effort: effort }, threadSource: 'agent_bridge' }));
+        // One that comes too late has nobody any more who knows of it.
+        const late = (result) => rpc.call('thread/delete', { threadId: result.thread.id }).catch((error) => log('warn', `could not remove ${result.thread.id}`, error));
+        ({ thread } = await rpc.call('thread/start', { cwd, model, sandbox: permissionMode, config: effort && { model_reasoning_effort: effort }, threadSource: 'agent_bridge' }, { timeout: 100_000, late }));
         note(thread); // its first message must not have to wait for the notice of it
       }
       if (name) await rpc.call('thread/name/set', { threadId: thread.id, name });
@@ -582,8 +720,7 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
 
     async interrupt(session) {
       if (!loaded.has(session.nativeId)) throw new NeedsUser(say('codex interrupt', { id: session.id }));
-      const { data: [turn] } = await rpc.call('thread/turns/list', { threadId: session.nativeId, limit: 1, sortDirection: 'desc' });
-      if (turn?.status === 'inProgress') await rpc.call('turn/interrupt', { threadId: session.nativeId, turnId: turn.id });
+      await stopTurn(session.nativeId);
     },
 
     async close(session) {
@@ -608,6 +745,7 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
         if (!session.meta.headless) throw new NeedsUser(say('codex not connected', { id: session.id }));
         await wake(session);
       }
+      await checkModel(model);
       try { await rpc.call('thread/settings/update', { threadId: session.nativeId, model, effort }); }
       catch (error) { throw error.code === -32600 ? new BridgeError(say('refused', { agent: 'Codex', reason: error.message })) : error; }
     },

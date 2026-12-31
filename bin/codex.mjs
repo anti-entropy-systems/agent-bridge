@@ -5,7 +5,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { Rpc, ensureServer, findCodex, serverToken } from '../src/adapters/codex-server.mjs';
-import { startRelay, useEnvironment, windowArgs } from '../src/adapters/codex-window.mjs';
+import { settingsIn, startRelay, useEnvironment, windowArgs } from '../src/adapters/codex-window.mjs';
 import { call } from '../src/client.mjs';
 import { lacksElevation, loadConfig, logger } from '../src/config.mjs';
 
@@ -35,11 +35,13 @@ async function share() {
   if (policy) process.stderr.write('agent-bridge: config.toml sets shell_environment_policy, so commands get the shared server\'s environment, not this terminal\'s\n');
 
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(CODEX_THREAD_ID|AGENT_BRIDGE_CODEX_TOKEN)$/i.test(key)));
+  const settings = settingsIn(args);
   let tag = launch && `agent_bridge_${launch}`;
   const relay = await startRelay({
     target: () => ensureServer(config),
     log: logger('codex-window'),
     edit(request) {
+      if (!request.params.ephemeral) request.params.config = { ...request.params.config, ...settings };
       if (!policy) useEnvironment(request, env);
       if (tag && request.method === 'thread/start' && !request.params.ephemeral) { request.params.threadSource = tag; tag = null; }
     },

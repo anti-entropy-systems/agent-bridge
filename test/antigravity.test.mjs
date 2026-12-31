@@ -460,5 +460,8 @@ test('closing stops and archives; what only the App can do is said, not ignored'
   await assert.rejects(adapter.setEngine(session, { model: 'flash' }), NeedsUser);
   await adapter.close(session);
   assert.deepEqual([app.calls.some((c) => c.method === 'ForceStopCascadeTree'), app.conversations.get(session.nativeId).annotations.archived], [true, true]);
+  const late = await core.send({ from: core.user().id, to: session.id, body: 'still there?' });
+  assert.deepEqual([late.state, app.calls.some((c) => c.method === 'SendAgentMessage')], ['failed', false], 'a message does not wake it out of sight');
+  assert.match(late.detail, /archived/);
   await stop();
 });

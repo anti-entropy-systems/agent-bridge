@@ -177,12 +177,12 @@ export const tools = [
       if (threadId === '*') return everyone(core, caller, body);
       const message = await send(core, caller, { to: threadId, body, replyTo });
       const result = JSON.stringify({ threadId });
-      return ['sent', 'confirmed'].includes(message.state) ? result : `${result}\n${outcome(message)}`;
+      return ['sent', 'confirmed'].includes(message.state) && !message.detail ? result : `${result}\n${outcome(message)}`;
     },
   },
   {
     name: 'group',
-    description: 'Group chats: message one like a session, and all others in it get it. '
+    description: 'Group chats. To speak in one, message "group:<name>" like a session: all others in it get it. '
       + 'You are in what you create. add/remove without members: you join/leave. history: what was said.',
     inputSchema: {
       type: 'object', required: ['action', 'group'],

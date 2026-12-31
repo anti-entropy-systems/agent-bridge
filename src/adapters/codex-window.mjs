@@ -176,6 +176,61 @@ export function windowArgs(args, cwd, remote) {
   return { args: kept };
 }
 
+/** A value as TOML writes it. What is no TOML is taken as text, as Codex does. */
+export function tomlValue(text) {
+  const token = /\s*(?:("(?:[^"\\]|\\.)*")|'([^']*)'|(true|false)\b|([+-]?\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d+)?)(?![\w.:-])|([A-Za-z0-9_.-]+)|([[\]{},=]))/y;
+  const next = () => {
+    const [all, basic, literal, bool, number, bare, sign] = token.exec(text) ?? [];
+    if (all === undefined) throw new Error('not TOML');
+    if (basic !== undefined) return { value: JSON.parse(basic) };
+    if (literal !== undefined) return { value: literal };
+    if (bool) return { value: bool === 'true' };
+    if (number) return { value: Number(number.replaceAll('_', '')), bare: number };
+    return bare ? { bare } : { sign };
+  };
+  const value = (t = next()) => {
+    if ('value' in t) return t.value;
+    if (t.sign === '[') {
+      const list = [];
+      for (let item = next(); item.sign !== ']';) { list.push(value(item)); item = next(); if (item.sign === ',') item = next(); else if (item.sign !== ']') throw new Error('not TOML'); }
+      return list;
+    }
+    if (t.sign === '{') {
+      const table = {};
+      for (let key = next(); key.sign !== '}';) {
+        if (next().sign !== '=') throw new Error('not TOML');
+        table[key.bare ?? key.value] = value();
+        key = next(); if (key.sign === ',') key = next(); else if (key.sign !== '}') throw new Error('not TOML');
+      }
+      return table;
+    }
+    throw new Error('not TOML');
+  };
+  try {
+    const result = value();
+    if (text.slice(token.lastIndex).trim()) throw new Error('not TOML');
+    return result;
+  } catch { return text.trim(); }
+}
+
+/** What a window sends along itself, and may change later, or what concerns only the window. */
+const ITS_OWN = /^(model|model_reasoning_effort|model_reasoning_summary|sandbox_mode|approval_policy|tui|notify)(\.|$)/;
+
+/** The settings given on a command line with -c, --enable and --disable. A window on a shared server keeps them to itself. */
+export function settingsIn(args) {
+  const settings = {};
+  for (let i = 0; i < args.length && args[i] !== '--'; i += 1) {
+    const [, option, inline] = /^(-c|--config|--enable|--disable)(?:=(.*))?$/s.exec(args[i]) ?? /^(-c)(.+)$/s.exec(args[i]) ?? [];
+    if (!option) continue;
+    const given = inline ?? args[i += 1] ?? '';
+    if (option.endsWith('able')) { settings[`features.${given}`] = option === '--enable'; continue; }
+    const at = given.indexOf('=');
+    const key = given.slice(0, at).trim();
+    if (at > 0 && !ITS_OWN.test(key)) settings[key] = tomlValue(given.slice(at + 1));
+  }
+  return settings;
+}
+
 /** Give a thread the environment of the terminal its window is in, as if Codex itself ran there. */
 export function useEnvironment({ params }, env, platform = process.platform) {
   const config = params.config ?? {};

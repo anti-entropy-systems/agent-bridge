@@ -15,10 +15,11 @@ public static class Con {
   public static void Type(int pid, string text) {
     IntPtr h = Open(pid, "CONIN$");
     foreach (char c in text) {
+      // Right after other keys, Codex takes Enter for part of something pasted.
+      if (c == '\r') System.Threading.Thread.Sleep(500);
       ushort key = c == '\r' ? (ushort)13 : c == '\x1b' ? (ushort)27 : c == '\x03' ? (ushort)67 : (ushort)0; uint state = c == '\x03' ? 8u : 0u; int w;
       foreach (int down in new[] { 1, 0 }) WriteConsoleInputW(h, new[] { new Rec { Type = 1, Down = down, Repeat = 1, Key = key, Char = c, State = state } }, 1, out w);
       System.Threading.Thread.Sleep(c == '\r' || c == '\x1b' ? 400 : 4);
-      if (c != '\r') continue;
     }
   }
   public static string Read(int pid) {

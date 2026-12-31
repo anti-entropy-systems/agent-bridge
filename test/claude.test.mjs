@@ -206,7 +206,14 @@ test('held and refused messages change state and are told to the right side', { 
   codex.result = new Error('codex is broken');
   await claude.reply(avatar, 'to nobody', 'native-1');
   const notice = await until('the notice', () => claude.frames[0]);
-  assert.deepEqual([notice.action, notice.status, notice.orig_msg_id, notice.reason], ['peer_message_status', 'expired', 'native-1', 'codex is broken. You cannot fix this yourself: tell your user what happened and what is needed from them.']);
+  // Not as "expired": Claude would make of that that nobody approved it.
+  assert.equal(notice.type, 'user');
+  assert.match(notice.message.content, /NOT delivered: codex is broken\. You cannot fix this yourself: tell your user what happened and what is needed from them\.\nIt began: to nobody/);
+
+  const again = await core.send({ from: session.id, to: `claude:${claude.sessionId}`, body: 'y' }).catch((error) => error);
+  await send(avatar.messagingSocketPath, peerToken, { type: 'control', action: 'peer_message_status', status: 'dropped', reason: 'duplicate.', orig_msg_id: again.id, from: `uds:${claude.pipe}`, msgV: 1 });
+  await until('failed', () => store.message(again.id).state === 'failed');
+  assert.match(store.message(again.id).detail, /^Claude Code did not take it in: duplicate\. .*in other words$/);
   await stop();
 });
 
@@ -442,11 +449,12 @@ test('a session is named after AGENT_BRIDGE_PEER, and its account folder is foun
 
 test('a session for which no mode was asked follows the user, but is no way around a limit', () => {
   const from = (agent, permissionMode) => ({ agent, meta: { permissionMode } });
-  for (const [parent, agent, mode] of [
+  for (const [parent, agent, mode, usual] of [
     [from('human'), 'claude', undefined], [from('antigravity'), 'claude', undefined], [from('claude', 'plan'), 'claude', 'plan'],
     [from('codex', 'read-only'), 'claude', 'default'], [from('codex', 'danger-full-access'), 'claude', undefined],
     [from('codex', 'workspace-write'), 'codex', 'workspace-write'], [from('claude', 'plan'), 'codex', 'read-only'], [from('claude', 'bypassPermissions'), 'codex', undefined],
-  ]) assert.equal(modeFrom(parent, agent), mode, `${parent.agent} ${parent.meta.permissionMode} -> ${agent}`);
+    [from('claude', 'default'), 'codex', 'read-only'], [from('claude', 'acceptEdits'), 'codex', 'workspace-write'], [from('claude', 'acceptEdits'), 'codex', undefined, 'read-only'], [from('claude', 'default'), 'codex', 'read-only', 'danger-full-access'],
+  ]) assert.equal(modeFrom(parent, agent, usual), mode, `${parent.agent} ${parent.meta.permissionMode} -> ${agent}`);
 });
 
 test('launch refuses what it cannot do before anything starts, and windows keep their engine', { skip: live }, async () => {

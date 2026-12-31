@@ -12,7 +12,7 @@ import { basename, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { cleanEnv } from '../client.mjs';
-import { BridgeError, HUMAN, NeedsUser } from '../core.mjs';
+import { BridgeError, HUMAN, NeedsUser, noticeOf } from '../core.mjs';
 import { trustFolder } from './claude-trust.mjs';
 import { MARK, Registry, claudeFolders, claudeProgram, envFor, settingsFile } from './claude-registry.mjs';
 import { endProgram } from '../end-program.mjs';
@@ -257,32 +257,37 @@ export default function create({ core, log, config, kv }) {
     if (kind === 'notify_when_idle' && pipe) return void avatar.watchers.push({ pipe, msgId: frame.msg_id });
     if (kind === 'peer_idle_notice') return idleWaits.get(frame.orig_msg_id)?.(frame.state);
     if (kind === 'peer_message_status' && frame.status === 'held') return core.messageStatus(frame.orig_msg_id, 'held', frame.reason);
-    if (kind === 'peer_message_status' && ['expired', 'dropped'].includes(frame.status)) return core.messageStatus(frame.orig_msg_id, 'failed', frame.reason);
+    if (kind === 'peer_message_status' && frame.status === 'expired') return core.messageStatus(frame.orig_msg_id, 'failed', frame.reason);
+    if (kind === 'peer_message_status' && frame.status === 'dropped') return core.messageStatus(frame.orig_msg_id, 'failed', new BridgeError(say('claude dropped', { reason: frame.reason ?? '' })));
     strange.add(`${kind}${frame.status ? `/${frame.status}` : ''}`);
     return log('warn', `unknown frame: ${JSON.stringify({ ...frame, message: undefined })}`);
   }
 
   async function incoming(avatar, pipe, frame) {
-    const refuse = (reason) => signal(avatar, pipe, {
-      type: 'control', action: 'peer_message_status', status: 'expired', orig_msg_id: frame.msg_id, reason,
-    });
+    const body = unwrap(frame.message.content);
     try {
       const sender = sessionAt(pipe);
       if (!sender) throw new Error(`no Claude session owns ${pipe}`);
-      const message = await core.send({ from: sender.id, to: avatar.id, body: unwrap(frame.message.content) });
+      const message = await core.send({ from: sender.id, to: avatar.id, body });
       origins.set(message.id, frame.msg_id);
       if (origins.size > 500) origins.delete(origins.keys().next().value);
-      if (['held', 'failed'].includes(message.state)) await report(avatar, pipe, message);
+      // In a group it may have reached some and not others.
+      if (['held', 'failed'].includes(message.state) || message.detail) await report(avatar, pipe, message);
     } catch (error) {
       log('warn', `message to ${avatar.id} refused`, error);
-      await refuse(error.message);
+      await tell(avatar, pipe, { state: 'failed', detail: error.message, body });
     }
   }
 
-  const report = (avatar, pipe, message) => signal(avatar, pipe, {
-    type: 'control', action: 'peer_message_status', status: message.state === 'failed' ? 'expired' : 'held',
-    orig_msg_id: origins.get(message.id), reason: message.detail,
-  });
+  /** What Claude makes of a message that "expired" is that nobody approved it, whatever reason is given. So the reason comes as a message. */
+  const tell = (avatar, pipe, message) => {
+    const to = store.session(avatar.id);
+    return signal(avatar, pipe, { type: 'user', message: { role: 'user', content: wrap(avatar.pipe, to.agent === 'claude' ? to.name ?? to.nativeId.slice(0, 8) : avatarName(to), noticeOf(message, to)) }, priority: 'next' });
+  };
+
+  const report = (avatar, pipe, message) => (message.state === 'held'
+    ? signal(avatar, pipe, { type: 'control', action: 'peer_message_status', status: 'held', orig_msg_id: origins.get(message.id), reason: message.detail })
+    : tell(avatar, pipe, message));
 
   // --- upkeep ---------------------------------------------------------------
 
@@ -467,6 +472,7 @@ export default function create({ core, log, config, kv }) {
           break;
         case 'Stop': {
           seen();
+          noteFork(id, payload.transcript_path);
           const tasks = payload.background_tasks ?? [];
           const endless = tasks.filter((t) => t.type === 'shell' || t.type === 'monitor');
           if (tasks.length > endless.length) { core.setActivity(id, 'idle'); break; }
@@ -631,13 +637,11 @@ export default function create({ core, log, config, kv }) {
     },
 
     async notify(session, { message, recipient }) {
-      if (recipient.agent === 'claude') return;
+      if (message.native) return; // Claude tells about these itself
+      if (recipient.agent === 'claude') return void await tell({ id: recipient.id, pipe: recipient.meta.pipe }, session.meta.pipe, message);
       const avatar = await avatarFor(recipient);
-      if (origins.has(message.id)) return void await report(avatar, session.meta.pipe, message);
-      const text = `[agent-bridge] Your message to ${recipient.id} is ${message.state}: ${message.detail ?? 'no reason given'}\nIt began: ${message.body.slice(0, 200)}`;
-      await signal(avatar, session.meta.pipe, {
-        type: 'user', message: { role: 'user', content: wrap(avatar.pipe, avatarName(recipient), text) }, priority: 'next',
-      });
+      if (origins.has(message.id)) await report(avatar, session.meta.pipe, message);
+      else await tell(avatar, session.meta.pipe, message);
     },
 
     /** Ask a Claude session, as `watcher`, to say when it is next idle. Costs it no turn. Resolves with 'idle' or how it ended. */
@@ -671,12 +675,29 @@ export default function create({ core, log, config, kv }) {
 
   const finished = (id, text) => { core.turnEnded(id, { text }).catch((error) => log('error', `${id}: end of turn`, error)); };
 
+  /** A session opened with --fork-session starts like any other. Where it comes from is on record from its first prompt on. */
+  const origined = new Set();
+  function noteFork(id, transcript) {
+    if (!transcript || origined.has(id)) return;
+    origined.add(id);
+    let file;
+    try {
+      file = openSync(transcript, 'r');
+      const head = Buffer.alloc(262_144);
+      const line = head.toString('utf8', 0, readSync(file, head)).split('\n').find((l) => l.startsWith('{"type":"derived-from"'));
+      const origin = line && JSON.parse(line).sessions?.find((s) => s.via === 'fork');
+      if (origin && store.session(`claude:${origin.id}`)) core.upsertSession({ agent: 'claude', nativeId: id.slice('claude:'.length), parent: { id: `claude:${origin.id}`, kind: 'forked' } });
+    } catch (error) { log('warn', `${id}: could not tell where it comes from`, error); }
+    finally { if (file !== undefined) closeSync(file); }
+  }
+
   /** Claude-to-Claude messages bypass the bridge; note them so that the graph and `hasReplied` know. */
   function recordNativeSend(from, { tool_input: input, tool_response: response }) {
     const text = typeof response === 'string' ? response : JSON.stringify(response ?? '');
     const id = /msg_id\\*":\\*"([0-9a-f-]{36})/.exec(text)?.[1];
     if (!id || typeof input?.to !== 'string') return;
-    const hits = registry.entries().filter((e) => e.sessionId && (input.to === `uds:${e.messagingSocketPath}` || input.to === e.name));
+    const name = input.to.replace(/ \[[0-9a-f]{4,}\]$/, ''); // how Claude tells namesakes apart
+    const hits = registry.entries().filter((e) => e.sessionId && (input.to === `uds:${e.messagingSocketPath}` || name === e.name));
     if (hits.length !== 1) return;
     const to = adopt(hits[0]);
     if (to.id !== from) core.recordMessage({ id, from, to: to.id, body: input.message });

@@ -118,9 +118,14 @@ function serverArgs(config) {
   ];
 }
 
+const argsFile = (config) => join(dirOf(config), 'server-args.json');
+/** Whether the running server was started the way this version of the bridge does it. */
+export const isCurrent = (config) => { try { return readFileSync(argsFile(config), 'utf8') === JSON.stringify(serverArgs(config)); } catch { return false; } };
+
 function startServer(config) {
   if (lacksElevation(config)) throw new Error('the shared Codex server has to be started from a terminal with administrator rights');
   const program = programFor(findCodex(), config);
+  writeFileSync(argsFile(config), JSON.stringify(serverArgs(config)));
   const options = { cwd: dirOf(config), env: cleanEnv(), stdio: 'ignore', windowsHide: true };
   if (!WINDOWS) {
     const log = openSync(join(dirOf(config), 'server.log'), 'w', 0o600);
@@ -189,10 +194,11 @@ export class Rpc {
     else this.socket.send(JSON.stringify({ id: message.id, error: { code: -32601, message: 'nobody is watching this session' } }));
   }
 
-  call(method, params = {}, timeout = 30_000) {
+  /** `late` gets a result that comes after all, once the call has been given up. */
+  call(method, params = {}, { timeout = 30_000, late } = {}) {
     const id = this.last += 1;
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => { this.waiting.delete(id); reject(new Error(`Codex did not answer ${method}`)); }, timeout);
+      const timer = setTimeout(() => { if (late) this.waiting.set(id, { resolve: late, reject() {} }); else this.waiting.delete(id); reject(new Error(`Codex did not answer ${method}`)); }, timeout);
       const settle = (done) => (value) => { clearTimeout(timer); done(value); };
       this.waiting.set(id, { resolve: settle(resolve), reject: settle(reject) });
       this.socket.send(JSON.stringify({ id, method, params }));

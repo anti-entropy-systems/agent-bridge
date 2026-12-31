@@ -100,9 +100,9 @@ prints the answer alone, or exits with 2 if none came in time. What follows `--`
 
 ## Limits
 
-- **Codex**: a window opened without the launcher (also by an editor, or with `--add-dir` or `--worktree`) gets its messages through Codex's own queue: when its current turn is over, within about ten seconds, marked as from another session but in the place of a prompt. It is listed once something has been said in it. The bridge cannot interrupt or close it, or change its model. MCP tools in Codex see the environment of the shared Codex server, not of your terminal.
+- **Codex**: a window opened without the launcher (also by an editor, or with `--add-dir` or `--worktree`) gets its messages through Codex's own queue: when its current turn is over, within about ten seconds, marked as from another session but in the place of a prompt. It is listed once something has been said in it. The bridge cannot interrupt or close it, or change its model. After Esc in such a window, Codex keeps its queue until something is typed there; the sender is told after a minute. MCP tools in Codex see the environment of the shared Codex server, not of your terminal.
 - **Claude Code**: `--safe-mode` windows send and receive, but have no `dispatch` and other tools. Only the window itself can interrupt a session you opened or change its model.
-- **Claude Code** tells the model that every message from outside comes "from another session", including yours from the dashboard. It acts on them, but does not take them as your approval of something that waits for it.
+- **Claude Code** tells the model that every message from outside comes "from another session", including yours from the dashboard. It acts on them (small models sometimes refuse), but does not take them as your approval of something that waits for it.
 - **Antigravity**: the App has to be running. Each session that writes to it keeps an archived conversation in the project concerned, as its address; it is deleted 7 days after that session ends. With the App, the bridge has been tested on Windows only.
 - Claude Code sessions that the bridge started in the background end when the bridge restarts. Those in a window do not.
 - Claude Code's session registry and Antigravity's mailboxes are not documented and may change with an update. `agent-bridge status` says what no longer works.
@@ -115,7 +115,7 @@ prints the answer alone, or exits with 2 if none came in time. What follows `--`
 | Codex | `read-only`, `workspace-write`, `danger-full-access` | only with a window | yes, from its next turn on | yes, except windows opened without the launcher |
 | Antigravity | none, the settings of the App decide | no | only in the App | stops it and archives it |
 
-Without a permission mode, a new session starts with the default you have set for that agent; a Claude Code session started by another one, and likewise in Codex, takes over the mode of its starter. An agent cannot ask for more rights than it has itself, and a restricted session does not get around its limits by starting another one. You can choose any mode.
+Without a permission mode, a new session starts with the default you have set for that agent; a Claude Code session started by another one, and likewise in Codex, takes over the mode of its starter. Codex started by a Claude Code session that asks before it changes files may only read, and by one in `acceptEdits` only write in its folder. An agent cannot ask for more rights than it has itself, and a restricted session does not get around its limits by starting another one. You can choose any mode.
 
 ## Development
 

@@ -39,3 +39,13 @@ test('Linux uses the first terminal there is, and says what to do without one or
   assert.deepEqual(at({ PATH: dir, DISPLAY: ':0', TERMINAL: 'xterm' }), ['xterm', ['-T', 't', '-e', 'F']]);
   assert.deepEqual(at({ PATH: dir, DISPLAY: ':0' }, 'st'), ['st', ['-e', 'F']]);
 });
+
+test('the runner on Windows hands on what a terminal would spoil', () => {
+  const runner = join(import.meta.dirname, '..', 'bin', 'window.mjs');
+  const args = ['two words', 'say "hi"', '', 'C:\\ends with\\', '%PATH%', '; new-tab', '中文'];
+  const probe = join(dir, 'probe.mjs');
+  writeFileSync(probe, 'console.log(JSON.stringify(process.argv.slice(2)))');
+  const line = (command, list) => Buffer.from(JSON.stringify({ command, args: list })).toString('base64url');
+  assert.match(line(process.execPath, args), /^[\w-]+$/);
+  assert.deepEqual(JSON.parse(execFileSync(process.execPath, [runner, line(process.execPath, [probe, ...args])])), args);
+});

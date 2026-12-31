@@ -23,14 +23,16 @@ export function checkMode(mode, { agent, modes, parent }) {
 }
 
 /**
- * The mode of a session for which none was asked. `undefined` leaves it to the user's own settings for that agent.
- * A session known to be held back does not get around that by starting another one.
+ * The mode of a session for which none was asked. `undefined` leaves it to the user's own settings for that agent, of which
+ * `usual` is the mode if they have set one. A session known to be held back does not get around that by starting another one.
  */
-export function modeFrom(parent, agent) {
+export function modeFrom(parent, agent, usual) {
   const own = parent?.meta?.permissionMode;
   if (!own || parent.agent === agent) return own;
   if (agent === 'claude') return rank(own) < rank('bypassPermissions') ? 'default' : undefined;
-  return own === 'plan' ? 'read-only' : undefined;
+  // Codex has nothing between looking and changing files, so one that asks before it changes them may only look.
+  const most = ['read-only', 'read-only', 'workspace-write'][Math.max(rank(own), 0)];
+  return most && (!usual || rank(usual) > rank(most)) ? most : undefined;
 }
 
 /** `reserved` matches options that the bridge sets itself, or that have a parameter of their own. */
