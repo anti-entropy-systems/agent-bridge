@@ -9,7 +9,7 @@ import { basename, dirname, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { cleanEnv } from '../client.mjs';
-import { BridgeError, NeedsUser } from '../core.mjs';
+import { BridgeError, HUMAN, NeedsUser } from '../core.mjs';
 import { CODEX_HOME, Rpc, ensureServer, findCodex, isServing, portOf } from './codex-server.mjs';
 
 const WINDOW = fileURLToPath(new URL('../../bin/codex.mjs', import.meta.url));
@@ -399,7 +399,7 @@ export default function create({ core, log, config, kv }) {
       const who = sender.agent === 'codex' ? 'another Codex session' : `a ${AGENT_NAMES[sender.agent]} session`;
       const label = sender.name || (sender.cwd ? basename(sender.cwd) : null);
       const output = await hand(session, sender.agent === 'codex' ? sender.nativeId : sender.id,
-        `From ${who}${label ? ` (${label})` : ''}, not from your user:\n\n${message.body}`);
+        sender.agent === HUMAN ? message.body : `From ${who}${label ? ` (${label})` : ''}, not from your user:\n\n${message.body}`);
       unread.set(session.nativeId, [...(unread.get(session.nativeId) ?? []), { id: message.id, output, at: Date.now() }]);
       return { state: 'sent' };
     },

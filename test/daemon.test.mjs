@@ -51,7 +51,7 @@ test('the MCP server lists tools and keeps working across a daemon restart', asy
   try {
     assert.equal((await ask('initialize', { protocolVersion: '2025-06-18' })).serverInfo.name, 'agent-bridge');
     const { tools } = await ask('tools/list');
-    assert.deepEqual(tools.map((t) => t.name), ['list_sessions', 'session_graph', 'dispatch', 'interrupt']);
+    assert.deepEqual(tools.map((t) => t.name), ['list_sessions', 'session_graph', 'dispatch', 'interrupt', 'close_session', 'set_model']);
     const list = () => ask('tools/call', { name: 'list_sessions', arguments: {} });
     assert.match((await list()).content[0].text, /No live session/);
     await run(process.execPath, [cli, 'stop'], { env });
@@ -60,6 +60,21 @@ test('the MCP server lists tools and keeps working across a daemon restart', asy
     assert.equal(refused.isError, true);
     assert.match(refused.content[0].text, /not registered/);
   } finally { mcp.kill(); }
+});
+
+test('the dashboard command prints an address that lets a browser in', async () => {
+  const { stdout } = await run(process.execPath, [cli, 'dashboard', '--print'], { env });
+  const entered = await fetch(stdout.split('\n')[0], { redirect: 'manual' });
+  assert.equal(entered.status, 303);
+  const page = await fetch(new URL('/', entered.url), { headers: { cookie: entered.headers.get('set-cookie').split(';')[0] } });
+  assert.match(await page.text(), /<title>Agent Bridge<\/title>/);
+});
+
+test('commands that speak for the user are refused to an agent', async () => {
+  const person = Object.fromEntries(Object.entries(env).filter(([name]) => !/^(CLAUDECODE|CODEX_THREAD_ID|ANTIGRAVITY_)/.test(name)));
+  const send = (environment) => run(process.execPath, [cli, 'send', 'nobody', 'hello', 'there'], { env: environment });
+  await assert.rejects(send({ ...person, CLAUDECODE: '1' }), /CLAUDECODE is set, so an agent seems to be running it/);
+  await assert.rejects(send(person), /no session matches "nobody"/);
 });
 
 test('a hook never fails the agent, even when the bridge rejects it', async () => {

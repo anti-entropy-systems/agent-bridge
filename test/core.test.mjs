@@ -1,12 +1,16 @@
 import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { BridgeError, Core, NeedsUser } from '../src/core.mjs';
 import { Store } from '../src/store.mjs';
 import { tools, toolsFor } from '../src/tools.mjs';
 
-function setup({ store = new Store(':memory:') } = {}) {
-  const core = new Core({ store, syncDelay: 0 });
+function setup({ store = new Store(':memory:'), ...options } = {}) {
+  const core = new Core({ store, syncDelay: 0, ...options });
   const fakes = {};
   for (const agent of ['claude', 'codex']) {
     const fake = {
@@ -26,7 +30,7 @@ function setup({ store = new Store(':memory:') } = {}) {
     core.register(fake);
     fakes[agent] = fake;
   }
-  const add = (agent, nativeId, extra = {}) => core.upsertSession({ agent, nativeId, ...extra });
+  const add = (agent, nativeId, extra = {}) => core.upsertSession({ agent, nativeId, cwd: 'K:/x', ...extra });
   return { core, store, add, ...fakes };
 }
 
@@ -228,4 +232,121 @@ test('dispatch is an error when the new session did not get its task', async () 
   codex.result = new Error('pipe gone');
   const dispatch = tools.find((t) => t.name === 'dispatch');
   await assert.rejects(dispatch.run(core, { agent: 'codex', prompt: 'x' }, 'claude:aaa'), /Started codex:child1, but without its task\. NOT delivered: pipe gone\. .*tell your user/);
+});
+
+test('a message from the user says so, and an answer to the user needs no agent to take it', async () => {
+  const { core, add, codex } = setup();
+  add('codex', 'bbb');
+  const { id: user } = core.user();
+  const sent = await core.send({ from: user, to: 'codex:bbb', body: 'go on' });
+  assert.match(codex.delivered[0].body, /^From your user, .*\n\ngo on$/);
+  assert.equal(sent.body, 'go on');
+  const answer = await core.send({ from: 'codex:bbb', to: user, body: 'done' });
+  assert.deepEqual([answer.state, answer.replyTo], ['confirmed', sent.id]);
+  await core.send({ from: user, to: 'codex:bbb', body: 'thanks', replyTo: answer.id });
+  assert.match(codex.delivered[1].body, /about the message "done"\n\nthanks$/);
+  await core.reap();
+  assert.equal(core.store.session(user).status, 'live');
+  await assert.rejects(core.interrupt(user), /is your user/);
+});
+
+test('an answer is linked to the message it answers', async () => {
+  const { core, add } = setup();
+  add('claude', 'aaa'); add('codex', 'bbb');
+  const question = await core.send({ from: 'claude:aaa', to: 'codex:bbb', body: '?' });
+  assert.equal(question.replyTo, null);
+  assert.equal((await core.send({ from: 'codex:bbb', to: 'claude:aaa', body: '!' })).replyTo, question.id);
+  assert.equal((await core.send({ from: 'codex:bbb', to: 'claude:aaa', body: 'one more thing' })).replyTo, null);
+  await assert.rejects(core.send({ from: 'codex:bbb', to: 'claude:aaa', body: 'x', replyTo: 'nope' }), /no message nope/);
+});
+
+test('a message to everyone goes to each live session that can be reached, and one failure stops none', async () => {
+  const { core, add, claude, codex } = setup();
+  add('claude', 'aaa'); add('claude', 'ccc'); add('codex', 'bbb'); add('codex', 'plain', { meta: { unreachable: true } }); core.user();
+  codex.result = new Error('pipe gone');
+  const run = (caller) => tools.find((t) => t.name === 'send_message').run(core, { to: '*', message: 'hi' }, caller);
+  const text = await run('claude:aaa');
+  assert.match(text, /^Handed to 1 of 2 sessions\.\ncodex:bbb \(unnamed\): NOT delivered: pipe gone/);
+  assert.deepEqual(claude.delivered.map((d) => d.to), ['claude:ccc']);
+  const batches = new Set(core.store.recentMessages(10, 0).map((m) => m.batch));
+  assert.equal(batches.size, 1);
+  const alone = setup(); alone.add('claude', 'aaa');
+  await assert.rejects(alone.core.broadcast({ from: 'claude:aaa', body: 'hi' }), /no other live session/);
+});
+
+test('a pair that exchanges too much is paused until it is resumed, but never for the user', async () => {
+  let at = 1_000_000;
+  const { core, add, codex } = setup({ now: () => at, loopGuard: { messages: 3, seconds: 10 } });
+  add('claude', 'aaa'); add('codex', 'bbb'); add('codex', 'other');
+  const say = async (from, to) => { at += 1000; return (await core.send({ from, to, body: 'x' })).state; };
+  const ping = () => say('claude:aaa', 'codex:bbb');
+  const pong = () => say('codex:bbb', 'claude:aaa');
+  assert.deepEqual([await ping(), await pong(), await ping()], ['sent', 'sent', 'sent']);
+  at += 20_000;
+  assert.deepEqual([await ping(), await pong(), await ping(), await pong()], ['sent', 'sent', 'sent', 'failed']);
+  assert.match(core.store.recentMessages(1, at)[0].detail, /look like a loop.*agent-bridge dashboard.*tell your user/);
+  at += 60_000;
+  assert.equal(await ping(), 'failed', 'time alone does not resume it');
+  assert.equal(await say('claude:aaa', 'codex:other'), 'sent');
+  add('codex', 'after-clear', { continues: 'bbb' });
+  assert.equal(await say('claude:aaa', 'codex:after-clear'), 'failed', '/clear does not resume it');
+  const { id: user } = core.user();
+  for (let i = 0; i < 9; i += 1) assert.equal(await say(user, 'codex:bbb'), 'sent');
+  assert.equal(codex.delivered.filter((d) => d.from === 'claude:aaa').length, 5);
+  const [pair] = core.store.paused();
+  core.resume(pair.a, pair.b);
+  assert.deepEqual([await ping(), core.store.paused()], ['sent', []]);
+  assert.throws(() => core.resume(pair.a, pair.b), /not paused/);
+});
+
+test('agents may close what was dispatched, the user anything', async () => {
+  const { core, add, codex } = setup();
+  add('claude', 'aaa'); add('codex', 'mine');
+  await core.dispatch({ from: 'claude:aaa', agent: 'codex', prompt: 'x' });
+  const close = (session, by) => tools.find((t) => t.name === 'close_session').run(core, { session }, by);
+  await assert.rejects(close('codex:child1', 'claude:aaa'), /cannot close a codex session/);
+  assert.equal(core.store.session('codex:child1').status, 'live');
+  const closed = [];
+  codex.close = async (s) => { closed.push(s.id); };
+  await assert.rejects(close('codex:mine', 'claude:aaa'), /only your user may close it/);
+  await assert.rejects(close('codex:child1', 'codex:child1'), /cannot close itself/);
+  assert.equal(await close('codex:child1', 'claude:aaa'), 'Closed codex:child1.');
+  await close('codex:mine', core.user().id);
+  assert.deepEqual(closed, ['codex:child1', 'codex:mine']);
+  assert.equal(core.store.session('codex:child1').endReason, 'closed');
+  await assert.rejects(close('codex:child1', 'claude:aaa'), /has ended/);
+});
+
+test('model, effort and permission mode reach the adapter', async () => {
+  const { core, add, codex } = setup();
+  add('claude', 'aaa'); add('codex', 'bbb');
+  const run = (name, args) => tools.find((t) => t.name === name).run(core, args, 'claude:aaa');
+  await assert.rejects(run('set_model', { session: 'codex:bbb', model: 'm' }), /cannot change the model or effort of a codex session/);
+  codex.setEngine = async (session, engine) => { codex.engine = { id: session.id, ...engine }; };
+  await assert.rejects(run('set_model', { session: 'codex:bbb' }), /give a model, an effort/);
+  assert.equal(await run('set_model', { session: 'codex:bbb', effort: 'high' }), 'Changed codex:bbb: high.');
+  assert.deepEqual(codex.engine, { id: 'codex:bbb', model: undefined, effort: 'high' });
+  await run('dispatch', { agent: 'codex', prompt: 'x', permission_mode: 'plan' });
+  assert.equal(codex.launched[0].permissionMode, 'plan');
+});
+
+test('a database from before the dashboard is brought up to date', () => {
+  const folder = mkdtempSync(join(tmpdir(), 'bridge-store-'));
+  try {
+    const file = join(folder, 'bridge.db');
+    const old = new DatabaseSync(file);
+    old.exec(`CREATE TABLE sessions (id TEXT PRIMARY KEY, agent TEXT NOT NULL, native_id TEXT NOT NULL, lineage TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'session',
+      name TEXT, cwd TEXT, pid INTEGER, status TEXT NOT NULL DEFAULT 'live', activity TEXT NOT NULL DEFAULT 'unknown', created_at INTEGER NOT NULL,
+      seen_at INTEGER NOT NULL, ended_at INTEGER, end_reason TEXT, meta TEXT NOT NULL DEFAULT '{}');
+      CREATE TABLE messages (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL, sender TEXT NOT NULL, recipient TEXT NOT NULL, body TEXT NOT NULL,
+      state TEXT NOT NULL, detail TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+      INSERT INTO messages (id, sender, recipient, body, state, created_at, updated_at) VALUES ('m1', 'claude:a', 'codex:b', 'hi', 'sent', 1, 1);`);
+    old.close();
+    for (let i = 0; i < 2; i += 1) {
+      const store = new Store(file);
+      const { body, replyTo, native } = store.message('m1');
+      assert.deepEqual([body, replyTo, native], ['hi', null, false]);
+      store.close();
+    }
+  } finally { rmSync(folder, { recursive: true, force: true }); }
 });

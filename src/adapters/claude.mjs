@@ -10,7 +10,7 @@ import { homedir, hostname } from 'node:os';
 import { basename, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { cleanEnv } from '../client.mjs';
-import { BridgeError, NeedsUser } from '../core.mjs';
+import { BridgeError, HUMAN, NeedsUser } from '../core.mjs';
 import { trustFolder } from './claude-trust.mjs';
 
 const CLAUDE = process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude');
@@ -54,7 +54,7 @@ const wrap = (pipe, name, body) => `<cross-session-message from="uds:${pipe}" fr
   body.replaceAll('</cross-session-message', '<\\/cross-session-message')}\n</cross-session-message>`;
 const unwrap = (content) => /^<cross-session-message[^\n]*>\n([\s\S]*)\n<\/cross-session-message>$/.exec(content)?.[1] ?? content;
 
-const avatarName = (s) => `${s.agent}: ${oneLine(s.name || `${s.cwd ? basename(s.cwd) : 'session'} ${s.nativeId.slice(0, 8)}`)}`;
+const avatarName = (s) => (s.agent === HUMAN ? s.name : `${s.agent}: ${oneLine(s.name || `${s.cwd ? basename(s.cwd) : 'session'} ${s.nativeId.slice(0, 8)}`)}`);
 
 export default function create({ core, log, config, kv }) {
   const { store } = core;

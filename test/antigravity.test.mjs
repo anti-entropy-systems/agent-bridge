@@ -199,6 +199,20 @@ test('a message comes from an avatar in the recipient\'s project, and is confirm
   assert.equal(store.session(idOf(avatar.id)), undefined);
 });
 
+test('a message from the user at the dashboard says so, and its answer goes back there', async () => {
+  const { app, core, store } = await setup();
+  const id = app.add();
+  await until('registration', () => store.session(idOf(id)));
+  const { id: user } = core.user();
+  await core.send({ from: user, to: idOf(id), body: 'how far?' });
+  const [mail] = app.mail(id);
+  assert.match(mail.content, /^From your user, .*\n\nhow far\?$/);
+  assert.match(app.conversations.get(mail.sender).annotations.title, /your user \(dashboard\)/);
+  app.post(mail.sender, id, 'done');
+  const answer = await until('the answer', () => store.recentMessages(5, 0).find((m) => m.to === user));
+  assert.deepEqual([answer.body, answer.state], ['done', 'confirmed']);
+});
+
 test('an idle conversation that ignores its mail is started without a user message', async () => {
   const { app, core, store, outsider } = await setup();
   const id = app.add();

@@ -13,7 +13,7 @@ const SOURCE = 'anti-entropy-systems/agent-bridge';
 const MARKET = 'agent-bridge';
 const PLUGIN = `agent-bridge@${MARKET}`;
 const MARK = 'agent-bridge launcher';
-const FOR_ANTIGRAVITY = ['plugin.json', 'mcp_config.json', 'package.json', 'skills', 'bin', 'src'];
+const FOR_ANTIGRAVITY = ['plugin.json', 'mcp_config.json', 'package.json', 'skills', 'bin', 'src', 'web'];
 
 /** Run an agent's own command line. A session's variables would make it act as that session's child. */
 function runAgent(agent, args) {

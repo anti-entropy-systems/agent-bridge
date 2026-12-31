@@ -22,35 +22,55 @@ CREATE TABLE IF NOT EXISTS messages (
 );
 CREATE INDEX IF NOT EXISTS messages_recipient ON messages(recipient, state);
 CREATE INDEX IF NOT EXISTS messages_sender ON messages(sender);
+CREATE TABLE IF NOT EXISTS pairs (
+  a TEXT NOT NULL, b TEXT NOT NULL, paused_at INTEGER, reset_seq INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (a, b)
+);
 CREATE TABLE IF NOT EXISTS kv (
   agent TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (agent, key)
 );
 `;
 
+/** Columns that came after the first release, for databases made before. */
+const ADDED = {
+  sessions: { active_at: 'INTEGER' },
+  messages: { reply_to: 'TEXT', batch: 'TEXT', native: 'INTEGER NOT NULL DEFAULT 0', needs_user: 'INTEGER NOT NULL DEFAULT 0' },
+};
+
 const COLUMNS = {
-  name: 'name', cwd: 'cwd', pid: 'pid', status: 'status', activity: 'activity', lineage: 'lineage',
+  activeAt: 'active_at', name: 'name', cwd: 'cwd', pid: 'pid', status: 'status', activity: 'activity', lineage: 'lineage',
   seenAt: 'seen_at', endedAt: 'ended_at', endReason: 'end_reason', meta: 'meta',
 };
 
 const toSession = (r) => r && {
   id: r.id, agent: r.agent, nativeId: r.native_id, lineage: r.lineage, kind: r.kind,
   name: r.name, cwd: r.cwd, pid: r.pid, status: r.status, activity: r.activity,
-  createdAt: r.created_at, seenAt: r.seen_at, endedAt: r.ended_at, endReason: r.end_reason,
+  createdAt: r.created_at, seenAt: r.seen_at, activeAt: r.active_at, endedAt: r.ended_at, endReason: r.end_reason,
   meta: JSON.parse(r.meta),
 };
 
 const toMessage = (r) => r && {
   id: r.id, from: r.sender, to: r.recipient, body: r.body, state: r.state, detail: r.detail,
+  replyTo: r.reply_to, batch: r.batch, native: Boolean(r.native), needsUser: Boolean(r.needs_user),
   createdAt: r.created_at, updatedAt: r.updated_at,
 };
+
+/** The two ends of a pair, in the one order they are stored in. */
+const sorted = (a, b) => (a < b ? [a, b] : [b, a]);
 
 const like = (text) => `%${text.replace(/[\\%_]/g, '\\$&')}%`;
 
 export class Store {
+  /** Called with ('session' | 'message', id), ('edge', edge) or ('pair', pair) after each change. */
+  onChange = () => {};
+
   constructor(file) {
     this.db = new DatabaseSync(file);
     this.db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 3000;');
     this.db.exec(SCHEMA);
+    for (const [table, columns] of Object.entries(ADDED)) {
+      const there = new Set(this.db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name));
+      for (const [name, type] of Object.entries(columns)) if (!there.has(name)) this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${type}`);
+    }
     this.statements = new Map();
   }
 
@@ -68,6 +88,7 @@ export class Store {
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
       s.id, s.agent, s.nativeId, s.lineage, s.kind, s.name ?? null, s.cwd ?? null, s.pid ?? null,
       s.activity, s.createdAt, s.createdAt, JSON.stringify(s.meta ?? {}));
+    this.onChange('session', s.id);
   }
 
   updateSession(id, fields) {
@@ -76,6 +97,7 @@ export class Store {
     const set = entries.map(([k]) => `${COLUMNS[k]} = ?`).join(', ');
     this.sql(`UPDATE sessions SET ${set} WHERE id = ?`)
       .run(...entries.map(([k, v]) => (k === 'meta' ? JSON.stringify(v) : v)), id);
+    this.onChange('session', id);
   }
 
   lineage(lineage) {
@@ -114,7 +136,8 @@ export class Store {
   }
 
   link(parent, child, kind, at) {
-    this.sql('INSERT OR IGNORE INTO edges (parent, child, kind, at) VALUES (?, ?, ?, ?)').run(parent, child, kind, at);
+    const { changes } = this.sql('INSERT OR IGNORE INTO edges (parent, child, kind, at) VALUES (?, ?, ?, ?)').run(parent, child, kind, at);
+    if (changes) this.onChange('edge', { parent, child, kind, at });
   }
 
   edges(id) {
@@ -134,23 +157,73 @@ export class Store {
   message(id) { return toMessage(this.sql('SELECT * FROM messages WHERE id = ?').get(id)); }
 
   insertMessage(m) {
-    this.sql('INSERT INTO messages (id, sender, recipient, body, state, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .run(m.id, m.from, m.to, m.body, m.state, m.createdAt, m.createdAt);
+    this.sql(`INSERT INTO messages (id, sender, recipient, body, state, reply_to, batch, native, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(m.id, m.from, m.to, m.body, m.state, m.replyTo ?? null, m.batch ?? null, m.native ? 1 : 0, m.createdAt, m.createdAt);
+    for (const id of [m.from, m.to]) this.updateSession(id, { activeAt: m.createdAt });
+    this.onChange('message', m.id);
   }
 
-  setMessage(id, { state, detail = null, to }, at) {
-    this.sql('UPDATE messages SET state = ?, detail = ?, recipient = coalesce(?, recipient), updated_at = ? WHERE id = ?')
-      .run(state, detail, to ?? null, at, id);
+  setMessage(id, { state, detail = null, to, needsUser = false }, at) {
+    this.sql('UPDATE messages SET state = ?, detail = ?, needs_user = ?, recipient = coalesce(?, recipient), updated_at = ? WHERE id = ?')
+      .run(state, detail, needsUser ? 1 : 0, to ?? null, at, id);
+    this.onChange('message', id);
   }
 
   messagesIn(state) {
     return this.sql('SELECT * FROM messages WHERE state = ? ORDER BY seq').all(state).map(toMessage);
   }
 
+  /** The latest message `from` one session `to` another that the other has not written back after. */
+  unanswered(from, to) {
+    return toMessage(this.sql(`SELECT * FROM messages WHERE sender = ?1 AND recipient = ?2
+      AND seq > (SELECT coalesce(max(seq), 0) FROM messages WHERE sender = ?2 AND recipient = ?1) ORDER BY seq DESC LIMIT 1`).get(from, to));
+  }
+
   /** Whether `child` has written to `parent` since `parent` last wrote to `child`. */
   hasReplied(child, parent) {
-    const last = (from, to) => this.sql('SELECT coalesce(max(seq), 0) AS seq FROM messages WHERE sender = ? AND recipient = ?').get(from, to).seq;
-    return last(child, parent) > last(parent, child);
+    return !this.unanswered(parent, child) && Boolean(this.sql('SELECT 1 FROM messages WHERE sender = ? AND recipient = ? LIMIT 1').get(child, parent));
+  }
+
+  // --- pairs of windows (lineages) that write to each other ---------------------
+
+  pair(one, other) {
+    const [a, b] = sorted(one, other);
+    const row = this.sql('SELECT * FROM pairs WHERE a = ? AND b = ?').get(a, b);
+    return { a, b, pausedAt: row?.paused_at ?? null, resetSeq: row?.reset_seq ?? 0 };
+  }
+
+  paused() { return this.sql('SELECT * FROM pairs WHERE paused_at IS NOT NULL ORDER BY paused_at').all().map((r) => ({ a: r.a, b: r.b, pausedAt: r.paused_at })); }
+
+  /** How many messages the bridge took between the two after `since`, not counting any from before the pair was last resumed. */
+  exchanged({ a, b, resetSeq }, since) {
+    return this.sql(`SELECT count(*) AS n FROM messages m JOIN sessions s ON s.id = m.sender JOIN sessions r ON r.id = m.recipient
+      WHERE m.seq > ?1 AND m.created_at > ?2 AND m.state <> 'failed' AND NOT m.native AND ((s.lineage = ?3 AND r.lineage = ?4) OR (s.lineage = ?4 AND r.lineage = ?3))`)
+      .get(resetSeq, since, a, b).n;
+  }
+
+  pause({ a, b }, at) {
+    this.sql('INSERT INTO pairs (a, b, paused_at) VALUES (?, ?, ?) ON CONFLICT (a, b) DO UPDATE SET paused_at = excluded.paused_at').run(a, b, at);
+    this.onChange('pair', { a, b, pausedAt: at });
+  }
+
+  resume({ a, b }) {
+    this.sql('UPDATE pairs SET paused_at = NULL, reset_seq = (SELECT coalesce(max(seq), 0) FROM messages) WHERE a = ? AND b = ?').run(a, b);
+    this.onChange('pair', { a, b, pausedAt: null });
+  }
+
+  // --- what the dashboard opens with --------------------------------------------
+
+  /** The latest messages, and older ones since `since` that still wait for the user. */
+  recentMessages(limit, since) {
+    return this.sql(`SELECT * FROM messages WHERE seq > (SELECT coalesce(max(seq), 0) FROM messages) - ?1
+      OR (created_at > ?2 AND (state = 'held' OR (state = 'failed' AND needs_user))) ORDER BY seq`).all(limit, since).map(toMessage);
+  }
+
+  /** Live sessions and subagents, and sessions that did something after `since`, latest first. */
+  recentSessions(limit, since) {
+    return this.sql(`SELECT * FROM sessions WHERE status = 'live' OR (kind = 'session' AND coalesce(active_at, created_at) > ?)
+      ORDER BY status = 'live' DESC, coalesce(active_at, created_at) DESC LIMIT ?`).all(since, limit).map(toSession);
   }
 
   kv(agent) {

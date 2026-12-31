@@ -15,7 +15,11 @@ export function loadConfig() {
   mkdirSync(HOME, { recursive: true });
   const file = readJson(join(HOME, 'config.json'));
   const adapters = process.env.AGENT_BRIDGE_ADAPTERS?.split(',').filter(Boolean) ?? file.adapters;
-  return { ...file, adapters, port: Number(process.env.AGENT_BRIDGE_PORT ?? file.port ?? 47788), home: HOME };
+  const loopGuard = {
+    messages: Number(process.env.AGENT_BRIDGE_THREAD_MAX_MSGS ?? file.loopGuard?.messages ?? 12),
+    seconds: Number(process.env.AGENT_BRIDGE_THREAD_WINDOW_SEC ?? file.loopGuard?.seconds ?? 120),
+  };
+  return { ...file, adapters, loopGuard, port: Number(process.env.AGENT_BRIDGE_PORT ?? file.port ?? 47788), home: HOME };
 }
 
 export function loadToken() {

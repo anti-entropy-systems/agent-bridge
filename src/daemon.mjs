@@ -4,7 +4,8 @@ import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { lacksElevation, loadConfig, loadToken, logger } from './config.mjs';
-import { BridgeError, Core, explain } from './core.mjs';
+import { BridgeError, Core, explain, withoutAdvice } from './core.mjs';
+import { createDashboard } from './dashboard.mjs';
 import { Store } from './store.mjs';
 import { tools } from './tools.mjs';
 
@@ -24,6 +25,7 @@ const reply = (res, status, body) => {
 };
 
 export function createHttp({ core, token, log, version, onStop }) {
+  const dashboard = createDashboard({ core, token, version });
   const expected = Buffer.from(`Bearer ${token}`);
   const authorized = (req) => {
     const given = Buffer.from(req.headers.authorization ?? '');
@@ -32,13 +34,20 @@ export function createHttp({ core, token, log, version, onStop }) {
 
   return createServer(async (req, res) => {
     const path = new URL(req.url, 'http://localhost').pathname;
+    const { localPort: port } = req.socket;
     let forAgent = false;
     try {
+      // Another name would mean a web site that points its own name at this computer.
+      if (![`127.0.0.1:${port}`, `localhost:${port}`].includes(req.headers.host)) return reply(res, 421, { error: 'wrong host' });
       for (const adapter of core.adapters.values()) {
         const route = adapter.routes?.[`${req.method} ${path}`];
         if (route) return await route(req, res);
       }
-      if (!authorized(req)) return reply(res, 401, { error: 'unauthorized' });
+      if (req.method === 'GET' && path === '/') return dashboard.open(req, res);
+      const action = dashboard.routes[`${req.method} ${path}`];
+      if (!authorized(req) && !(action && dashboard.fromPage(req))) return reply(res, 401, { error: 'unauthorized' });
+      if (action) return req.method === 'GET' ? action(req, res) : reply(res, 200, await action(await readBody(req)));
+      if (req.method === 'POST' && path === '/dashboard') return reply(res, 200, { url: dashboard.address(port) });
       if (req.method === 'GET' && path === '/health') {
         const agents = {};
         for (const a of core.adapters.values()) {
@@ -55,17 +64,18 @@ export function createHttp({ core, token, log, version, onStop }) {
         return reply(res, 200, { output: (await core.adapter(agent).onHook(hook)) ?? null });
       }
       if (req.method === 'POST' && path === '/tool') {
-        const { agent, name, args = {}, env = {}, meta = {} } = await readBody(req);
+        const { agent, asUser, name, args = {}, env = {}, meta = {} } = await readBody(req);
         forAgent = Boolean(agent);
         const tool = tools.find((t) => t.name === name);
         if (!tool) throw new BridgeError(`unknown tool "${name}"`);
-        const caller = agent ? await core.adapter(agent).identify({ env, meta }) : null;
-        return reply(res, 200, { text: await tool.run(core, args, caller) });
+        const caller = agent ? await core.adapter(agent).identify({ env, meta }) : asUser ? core.user().id : null;
+        const text = await tool.run(core, args, caller);
+        return reply(res, 200, { text: forAgent ? text : withoutAdvice(text) });
       }
       return reply(res, 404, { error: `no route ${req.method} ${path}` });
     } catch (error) {
       if (!(error instanceof BridgeError)) log('error', `${req.method} ${path}`, error);
-      if (!res.headersSent) reply(res, error instanceof BridgeError ? 400 : 500, { error: forAgent ? explain(error) : error.message });
+      if (!res.headersSent) reply(res, error instanceof BridgeError ? 400 : 500, { error: forAgent ? explain(error) : withoutAdvice(error.message) });
       else res.destroy();
     }
   });
@@ -88,7 +98,7 @@ export async function main() {
     .catch((error) => { if (error.code === 'EADDRINUSE') process.exit(0); throw error; });
 
   const store = new Store(join(config.home, 'bridge.db'));
-  const core = new Core({ store, log });
+  const core = new Core({ store, log, loopGuard: config.loopGuard });
   for (const agent of config.adapters ?? AGENTS) {
     try {
       const { default: create } = await import(`./adapters/${agent}.mjs`);

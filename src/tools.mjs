@@ -1,4 +1,4 @@
-import { BridgeError } from './core.mjs';
+import { BridgeError, HUMAN } from './core.mjs';
 
 const AGENT = { type: 'string', enum: ['claude', 'codex', 'antigravity'] };
 
@@ -25,7 +25,7 @@ const needCaller = (caller) => {
   return caller;
 };
 
-const outcome = (m) => ({
+const outcome = (m) => (m.to.startsWith(`${HUMAN}:`) ? 'Shown in the dashboard. Your user may not be looking at it right now.' : null) ?? ({
   sent: 'Handed to the recipient\'s own message channel.',
   confirmed: 'Delivered: the recipient has it in context.',
   held: `Not delivered yet, held on the recipient's side: ${m.detail}`,
@@ -37,6 +37,15 @@ async function send(core, caller, to, body) {
   if (message.state === 'failed') throw new BridgeError(outcome(message));
   return message;
 }
+
+/** The text for a message to everyone: one line for each session it did not simply reach. */
+export function broadcastOutcome(core, messages) {
+  const reached = messages.filter((m) => ['sent', 'confirmed'].includes(m.state));
+  const rest = messages.filter((m) => !reached.includes(m)).map((m) => `${m.to} (${core.store.session(m.to).name ?? 'unnamed'}): ${outcome(m)}`);
+  return [`Handed to ${reached.length} of ${messages.length} sessions.`, ...rest].join('\n');
+}
+
+const everyone = async (core, caller, body) => broadcastOutcome(core, await core.broadcast({ from: needCaller(caller), body }));
 
 /** The tools an agent is shown. One with `agents` exists only for those. */
 export const toolsFor = (agent) => tools.filter((t) => !t.agents || t.agents.includes(agent))
@@ -91,11 +100,12 @@ export const tools = [
         prompt: { type: 'string', description: 'The whole task. The new session knows nothing about this conversation.' },
         cwd: { type: 'string', description: 'Folder to work in; defaults to yours' },
         model: { type: 'string' }, effort: { type: 'string' }, name: { type: 'string' },
+        permission_mode: { type: 'string', description: 'What it may do without asking, in the words of that agent. Leave it out unless the user wants a certain one' },
         visible: { type: 'boolean', default: true, description: 'Open it where the user can watch and take over' },
       },
     },
-    async run(core, args, caller) {
-      const { session, message } = await core.dispatch({ ...args, from: needCaller(caller) });
+    async run(core, { permission_mode: permissionMode, ...args }, caller) {
+      const { session, message } = await core.dispatch({ ...args, permissionMode, from: needCaller(caller) });
       const started = `Started ${session.id}${session.name ? ` (${session.name})` : ''}`;
       if (message.state === 'failed') throw new BridgeError(`${started}, but without its task. ${outcome(message)}`);
       return `${started}. Task: ${outcome(message)}`;
@@ -108,10 +118,13 @@ export const tools = [
       + 'appears there; use this when it does not.',
     inputSchema: {
       type: 'object', required: ['to', 'message'],
-      properties: { to: { type: 'string', description: 'Session id, unique id prefix, or name' }, message: { type: 'string' } },
+      properties: {
+        to: { type: 'string', description: 'Session id, unique id prefix, or name. "*" is every live session on this machine: each is woken up, so only if the user wants that' },
+        message: { type: 'string' },
+      },
     },
     async run(core, { to, message }, caller) {
-      return outcome(await send(core, caller, to, message));
+      return to === '*' ? everyone(core, caller, message) : outcome(await send(core, caller, to, message));
     },
   },
   {
@@ -123,11 +136,12 @@ export const tools = [
     inputSchema: {
       type: 'object', required: ['threadId', 'prompt'],
       properties: {
-        threadId: { type: 'string', description: 'A Codex thread id, or a session id such as claude:... or antigravity:...' },
+        threadId: { type: 'string', description: 'A Codex thread id, or a session id such as claude:... or antigravity:... "*" is every live session on this machine: each is woken up, so only if the user wants that' },
         prompt: { type: 'string' },
       },
     },
     async run(core, { threadId, prompt }, caller) {
+      if (threadId === '*') return everyone(core, caller, prompt);
       const message = await send(core, caller, threadId, prompt);
       const result = JSON.stringify({ threadId });
       return ['sent', 'confirmed'].includes(message.state) ? result : `${result}\n${outcome(message)}`;
@@ -139,6 +153,25 @@ export const tools = [
     inputSchema: { type: 'object', required: ['session'], properties: { session: { type: 'string' } } },
     async run(core, { session }) {
       return `Interrupted ${(await core.interrupt(session)).id}.`;
+    },
+  },
+  {
+    name: 'close_session',
+    description: 'End a session that was started with dispatch, and its window. Whatever it is doing is lost. Use it once its work is done and nobody needs it any more.',
+    inputSchema: { type: 'object', required: ['session'], properties: { session: { type: 'string' } } },
+    async run(core, { session }, caller) {
+      return `Closed ${(await core.close(session, { by: needCaller(caller) })).id}.`;
+    },
+  },
+  {
+    name: 'set_model',
+    description: 'Change the model or the reasoning effort a running session goes on with. What it has done so far stays.',
+    inputSchema: {
+      type: 'object', required: ['session'],
+      properties: { session: { type: 'string' }, model: { type: 'string' }, effort: { type: 'string' } },
+    },
+    async run(core, { session, model, effort }) {
+      return `Changed ${(await core.setEngine(session, { model, effort })).id}: ${[model, effort].filter(Boolean).join(', ')}.`;
     },
   },
 ];
