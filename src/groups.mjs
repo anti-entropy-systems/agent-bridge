@@ -1,6 +1,6 @@
 // A group chat is a session that hands on what a member writes to it to all the others. To the agents it is an address like any
 // other, so they write to it, and answer it, with whatever they use for sessions.
-import { BridgeError, excerpt, GROUP, HUMAN, NeedsUser, withoutAdvice } from './core.mjs';
+import { BridgeError, GROUP, HUMAN, NeedsUser, signed, withoutAdvice } from './core.mjs';
 import { spelled, usable } from './names.mjs';
 import { say } from './text.mjs';
 
@@ -107,9 +107,7 @@ export class Groups {
     const { from, replyTo } = this.store.message(batch);
     const by = this.core.current(this.store.session(from));
     // Only the user picks what to answer; for agents it is worked out, and they say themselves what they mean.
-    const about = by.agent === HUMAN && replyTo && say('about message', { text: excerpt(this.store.message(replyTo).body) });
-    const who = by.agent === HUMAN ? say('group user') : say('group peer', { name: by.name ?? say('unnamed'), id: by.id });
-    return [say('in group', { group: group.name, count: group.meta.members.length, who }), ...(about ? [about] : []), '', body].join('\n');
+    return signed(by, body, { group, about: by.agent === HUMAN && replyTo && this.store.message(replyTo).body });
   }
 
   /** Tell whoever wrote it what became of a copy. */

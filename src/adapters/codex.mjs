@@ -12,7 +12,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { cleanEnv } from '../client.mjs';
-import { BridgeError, GROUP, HUMAN, NeedsUser, noticeOf } from '../core.mjs';
+import { BridgeError, GROUP, HUMAN, NeedsUser, noticeOf, signed } from '../core.mjs';
 import { follow } from './codex-record.mjs';
 import { CODEX_HOME, Rpc, ensureServer, findCodex, isCurrent, isServing, portOf } from './codex-server.mjs';
 import { permitMessages, skipCatalogue, windowArgs } from './codex-window.mjs';
@@ -47,7 +47,6 @@ const EMPTY = 10 * 60_000;
 const DOZE = 30 * 60_000;
 const MODES = ['read-only', 'workspace-write', 'danger-full-access'];
 const RESERVED = /^(--(cd|model|sandbox|ask-for-approval|full-auto|yolo|dangerously-bypass-approvals-and-sandbox)|-[Cmsa])(=|$)|^((-c|--config)=?)?(sandbox_mode|approval_policy|default_permissions|permissions|model_reasoning_effort)\b/;
-const AGENT_NAMES = { claude: 'Claude Code', codex: 'Codex', antigravity: 'Antigravity' };
 
 const key = (path) => (process.platform === 'win32' ? path.toLowerCase() : path);
 /** After a turn that failed, with an unknown model for example, a thread is in `systemError` and takes the next message as usual. */
@@ -725,7 +724,6 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
   return {
     agent: 'codex',
     // Told to answer with a tool, larger models find that they may not. What it says last is passed on anyway.
-    fromUser: 'codex from user',
 
     async start() {
       timer = setInterval(async () => {
@@ -774,15 +772,8 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
     },
 
     async deliver(session, message, sender) {
-      const name = sender.name || (sender.cwd ? basename(sender.cwd) : null);
-      // Larger models want to hear it from their user when just any session gives them work. The one that started this session does so for the user.
-      const boss = store.parentOf(session.id, 'dispatched');
-      const who = boss && core.current(store.session(boss)).id === sender.id ? 'boss' : sender.agent === 'codex' ? 'codex' : 'other';
-      const plainly = say(`from ${who}${name ? ' named' : ''}`, { agent: AGENT_NAMES[sender.agent], name });
-      // To an answer, what it says last is passed on to nobody: two that thank each other would never end.
-      const from = who === 'boss' ? plainly : say(core.isAnswer(message) ? 'from answerer' : 'from colleague', { from: plainly });
       const source = sourceOf(sender);
-      const text = sender.agent === HUMAN || sender.agent === GROUP ? message.body : say('text of session', { from, text: message.body });
+      const text = sender.agent === HUMAN || sender.agent === GROUP ? message.body : signed(sender, message.body);
       if (await isPlain(session)) {
         await enqueue(session.nativeId, envelope(source, text), message);
         return { state: 'sent' };

@@ -127,7 +127,7 @@ test('what is written on the page reaches the agent as its user, and the answer 
     assert.equal(status, 200);
     const [question] = JSON.parse(text).messages;
     assert.deepEqual([question.state, question.from], ['sent', 'human:dashboard']);
-    assert.match(delivered[0].body, /^From your user, .*dashboard\.\n\nHow far\?$/);
+    assert.match(delivered[0].body, /^from user\n\nHow far\?$/);
 
     await core.send({ from: 'claude:one', to: question.from, body: 'Done.' });
     await until(() => events('message').some((m) => m.body === 'Done.' && m.state === 'confirmed'));

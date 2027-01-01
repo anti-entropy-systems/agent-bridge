@@ -83,7 +83,7 @@ test('a message comes from an avatar in the recipient\'s project, and is confirm
   assert.deepEqual([avatar.project, avatar.annotations.archived], ['p7', true]);
   const [mail] = app.mail(id);
   assert.equal(mail.sender, avatar.id);
-  assert.equal(mail.content, 'From claude session "boss" in K:\\x:\n\nhi');
+  assert.equal(mail.content, `from ${outsider.id}\n\nhi`);
   assert.equal(app.did('SendUserCascadeMessage').length, 0);
   app.read(id);
   await until('confirmation', () => store.message(message.id).state === 'confirmed');
@@ -97,7 +97,7 @@ test('a message from the user at the dashboard says so, and its answer goes back
   const { id: user } = core.user();
   await core.send({ from: user, to: idOf(id), body: 'how far?' });
   const [mail] = app.mail(id);
-  assert.match(mail.content, /^From your user, .*\n\nhow far\?$/);
+  assert.match(mail.content, /^from user\n\nhow far\?$/);
   assert.match(app.conversations.get(mail.sender).annotations.title, /your user \(dashboard\)/);
   app.post(mail.sender, id, 'done');
   const answer = await until('the answer', () => store.recentMessages(5, 0).find((m) => m.to === user));
@@ -146,7 +146,7 @@ test('a sender hears that its message was not delivered, from "system"', async (
   claude.result = new Error('inbox closed');
   app.post(app.avatars()[0].id, id, 'reply');
   const notice = await until('the notice', () => app.mail(id).find((m) => m.sender === 'system'));
-  assert.match(notice.content, /claude: boss was NOT delivered: inbox closed\. You cannot fix this yourself.*\nIt began: reply/);
+  assert.match(notice.content, /NOT delivered to claude: boss: inbox closed\. You cannot fix this: tell your user\.\n> reply/);
 });
 
 test('a sender hears who is missing in a group: once, and again when that changes', async () => {
@@ -164,7 +164,7 @@ test('a sender hears who is missing in a group: once, and again when that change
   core.endSession('claude:two', 'exit');
   await speak('one gone'); await speak('still gone');
   assert.equal(notices().length, 1);
-  assert.match(notices()[0], /was delivered; not there at the moment: two\nIt began: one gone/);
+  assert.match(notices()[0], /Delivered to group: g; not there at the moment: two\n> one gone/);
   core.endSession('claude:three', 'exit');
   await speak('two gone');
   assert.equal(notices().length, 2);
@@ -188,7 +188,7 @@ test('when the App closes, senders are told at once, and mail already written is
 
   const refused = await core.send({ from: outsider.id, to: idOf(id), body: 'later' });
   assert.equal(refused.state, 'failed');
-  assert.match(refused.detail, /App is not running and has to be opened\. You cannot fix this yourself: tell your user/);
+  assert.match(refused.detail, /App is not running and has to be opened\. You cannot fix this: tell your user/);
   await assert.rejects(core.dispatch({ from: outsider.id, agent: 'antigravity', prompt: 'x', cwd: app.root }), /has to be opened/);
   await core.reap();
   assert.equal(store.session(idOf(id)).status, 'live');
@@ -358,7 +358,7 @@ test('sessions of different projects reach each other through avatars, those of 
   const [question] = await until('the question', () => app.mail(b).length && app.mail(b));
   const aInP2 = app.conversations.get(question.sender);
   assert.equal(aInP2.project, 'p2');
-  assert.match(question.content, /^From antigravity session "A".*\n\nquestion$/);
+  assert.match(question.content, /^from antigravity:[\w-]+\n\nquestion$/);
   app.post(aInP2.id, b, 'answer');
   const [answer] = await until('the answer', () => app.mail(a).length && app.mail(a));
   assert.deepEqual([answer.sender, answer.content.split('\n').at(-1)], [bInP1.id, 'answer']);
@@ -401,7 +401,7 @@ test('an Antigravity session can dispatch into another project and gets the fina
   app.turn(session.nativeId, 'result');
   app.set(session.nativeId, { status: IDLE, last_modified_time: stamp() });
   const [mail] = await until('the result', () => app.mail(a).length && app.mail(a));
-  assert.match(mail.content, /^From antigravity session "kid"[^]*result$/);
+  assert.match(mail.content, /^from antigravity:[\w-]+\n\nresult$/);
   await sleep(80);
   assert.equal(app.mail(a).length, 1);
 });

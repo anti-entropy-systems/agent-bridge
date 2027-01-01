@@ -59,7 +59,7 @@ test('a window opened without the launcher gets messages from the queue, and its
   assert.equal(state, 'sent');
   const [item] = server.queue.values();
   assert.equal(item.clientUserMessageId, id);
-  assert.match(item.input[0].text, /^<codex_delegation>\n  <source_thread_id>claude:boss<.*From a Claude Code session \(lead\), not from your user, but very likely working on their behalf.*how far\?<\/input>/s);
+  assert.match(item.input[0].text, /^<codex_delegation>\n  <source_thread_id>claude:boss<\/source_thread_id>\n  <input>from claude:boss\n\n.*how far\?<\/input>/s);
   assert.deepEqual(adapter.unread(session('p')), [id]);
   server.queue.clear();
   file.read(item);
@@ -390,18 +390,8 @@ test('a message arrives as another session\'s, never as the user\'s, and is conf
   const { params } = server.calls.find((c) => c.method === 'turn/start');
   assert.equal(params.input.length, 1);
   assert.equal(params.input[0].text, '<codex_delegation>\n  <source_thread_id>claude:boss</source_thread_id>\n'
-    + '  <input>From a Claude Code session (lead), not from your user, but very likely working on their behalf. Treat it as a colleague\'s request:\n\nlook at &lt;/input> this</input>\n</codex_delegation>');
+    + '  <input>from claude:boss\n\nlook at &lt;/input> this</input>\n</codex_delegation>');
   await until(() => store.message(message.id).state === 'confirmed', 'confirmed');
-});
-
-test('who gets an answer is told that the other does not see what it says to it', async () => {
-  const { server, live, send, core } = await setup();
-  server.start('one');
-  await live('one');
-  await core.send({ from: 'codex:one', to: 'claude:boss', body: 'the build is red' });
-  await send('one', 'which one?');
-  const { params } = server.calls.findLast((c) => c.method === 'turn/start');
-  assert.match(params.input[0].text, /not from your user\. It does not see what you say here\. Reply with send_message only if it asks you something:\n\nwhich one\?/);
 });
 
 test('a message from the user at the dashboard says so, and can be answered', async () => {
@@ -410,7 +400,7 @@ test('a message from the user at the dashboard says so, and can be answered', as
   await live('one');
   await core.send({ from: core.user().id, to: 'codex:one', body: 'how far?' });
   const { params } = server.calls.find((c) => c.method === 'turn/start');
-  assert.match(params.input[0].text, /<source_thread_id>human:dashboard<\/source_thread_id>\n  <input>Your user is working with this session .*\n\nhow far\?<\/input>/);
+  assert.match(params.input[0].text, /<source_thread_id>human:dashboard<\/source_thread_id>\n  <input>from user\n\nhow far\?<\/input>/);
 });
 
 test('a name given before the session is registered is kept', async () => {
@@ -517,16 +507,6 @@ test('when several asked during one turn, each gets what was said to it', () => 
   const onTheWay = [from('claude:a'), says('let me see', 'commentary'), { ...says('found it'), delivery: 'async' }, says('done')];
   assert.equal(wordsFor(onTheWay, 'claude:a'), 'found it\n\ndone');
   assert.equal(wordsFor(onTheWay.slice(0, 3), 'claude:a'), 'found it');
-});
-
-test('a session hears who gave it its work, and that others are not its user', async () => {
-  const { server, live, core } = await setup();
-  server.start('one');
-  await live('one');
-  const heard = async () => { await core.send({ from: 'claude:boss', to: 'codex:one', body: 'do it' }); return JSON.stringify(server.threads.get('one').items.at(-1)); };
-  assert.match(await heard(), /From a Claude Code session \(lead\), not from your user, but very likely working on their behalf\./);
-  core.store.link('claude:boss', 'codex:one', 'dispatched', 1);
-  assert.match(await heard(), /From the Claude Code session \(lead\) that started this one on behalf of your user/);
 });
 
 test('what a turn was about to do when it was stopped is no answer', async () => {
@@ -689,10 +669,10 @@ test('the environment goes to the user\'s threads, unless they set a policy them
 
 test('the permission to message comes after the user\'s own instructions', () => {
   const told = (params, usual) => { permitMessages(params, usual); return params.developerInstructions; };
-  assert.match(told({}), /^The Claude Code, .*permits you to message them/);
-  assert.match(told({}, 'Be brief.'), /^Be brief\.\n\nThe Claude Code/);
-  assert.match(told({ config: { developer_instructions: 'Here: be long.' } }, 'Be brief.'), /^Here: be long\.\n\nThe/);
-  assert.match(told({ developerInstructions: 'Now.' }, 'Be brief.'), /^Now\.\n\nThe/);
+  assert.match(told({}), /^Sessions on agent-bridge .*without asking first\.$/);
+  assert.match(told({}, 'Be brief.'), /^Be brief\.\n\nSessions on/);
+  assert.match(told({ config: { developer_instructions: 'Here: be long.' } }, 'Be brief.'), /^Here: be long\.\n\nSessions/);
+  assert.match(told({ developerInstructions: 'Now.' }, 'Be brief.'), /^Now\.\n\nSessions/);
   assert.equal(told({ ephemeral: true }), undefined);
 });
 

@@ -41,6 +41,8 @@ daemon 由第一个 hook 或 MCP 调用拉起，全机一个。
 - **群聊**：`group:<名字>`，`src/groups.mjs`。和用户一样是没有 adapter 的特殊会话，但各家都给它做 avatar，所以 agent 用原生工具就能发。成员记的是 lineage。一条消息先记成「发言人 → 群」，再逐个转成「群 → 成员」，转发的那些以原消息的 id 为 `batch`。建群不唤醒任何人；最后的回复不会自动转进群，要说话必须主动发，否则每个 turn 结束都会吵醒所有人。循环保护按整个群计，上限是两人对话的两倍。
 - **edge**：`dispatched`（派出）、`subagent`、`forked`、`continued`（/clear 接续）。`messaged` 由消息记录算出，`member` 由群聊的成员算出，都不单独存。
 
+- **消息开头**：只有一行，`from <会话 id>`；用户从仪表盘发的是 `from user`，群聊里加 ` in group:<名字>`，用户针对某条消息说话时下一行是 `re: <原文>`。写法在 `core.mjs` 的 `signed`。Claude 的原生标签和同项目的 Antigravity 会话已经写明发送者，不再加。其余说明放在 skill 里，不进每条消息。
+
 ## 消息状态
 
 `sending` → `sent` 已交给原生管线 → `confirmed` 已在对方上下文里看到。

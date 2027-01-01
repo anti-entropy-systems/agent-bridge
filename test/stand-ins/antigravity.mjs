@@ -101,7 +101,7 @@ export function fakeApp() {
   app.open = async () => {
     app.server = createServer(async (req, res) => {
       let text = '';
-      for await (const chunk of req) text += chunk;
+      for await (const chunk of req.setEncoding('utf8')) text += chunk;
       const method = req.url.split('/').at(-1);
       const body = JSON.parse(text);
       app.calls.push({ method, body });

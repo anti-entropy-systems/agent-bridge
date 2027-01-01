@@ -26,7 +26,7 @@ for (const kind of KINDS) {
     await sleep(60);
     const [got, ...more] = world.got(to, `USER-${kind}.`);
     assert.equal(more.length, 0);
-    assert.match(got.text, /your user/i);
+    assert.match(got.text, /from user\n\nUSER-/);
     assert.equal(world.toUser(to, `SAID-${kind}.`).length, 1);
   });
 
@@ -73,7 +73,7 @@ for (const kind of KINDS) {
     assert.ok(plain(got.text).includes(plain(odd)), got.text.slice(0, 400));
   });
 
-  test(`${kind} is asked back in an answer: it hears that it has to send, and the exchange ends there`, async () => {
+  test(`${kind} is asked back in an answer: it answers once, and the exchange ends there`, async () => {
     const to = await world.open(kind, `${kind} with news`); // nobody has asked it anything yet
     const said = await world.api('POST', '/api/messages', { from: to.id, to: asker.id, body: `NEWS-${kind}.` });
     await world.quiet();
@@ -81,8 +81,6 @@ for (const kind of KINDS) {
     await until('the answer', () => world.got(asker, `SEVEN-${kind}.`).length);
     await sleep(100);
     assert.equal(world.got(asker, `SEVEN-${kind}.`).length, 1);
-    const [{ text }] = world.got(to, `HOW-MANY-${kind}?`);
-    if (kind !== 'antigravity') assert.match(text, /does not see what you say here/);
   });
 }
 

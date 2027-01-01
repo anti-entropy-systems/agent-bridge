@@ -118,7 +118,7 @@ test('a message from the user at the dashboard says so, and its answer goes back
   const { id: user } = core.user();
   await core.send({ from: user, to: `claude:${claude.sessionId}`, body: 'how far?' });
   const [frame] = await until('the frame', () => claude.frames.length && claude.frames);
-  assert.match(frame.message.content, /^<cross-session-message from="uds:[^"]+" from-name="your user \(dashboard\)">\nFrom your user, .*\n\nhow far\?\n<\/cross-session-message>$/);
+  assert.match(frame.message.content, /^<cross-session-message from="uds:[^"]+" from-name="your user \(dashboard\)">\nfrom user\n\nhow far\?\n<\/cross-session-message>$/);
   await claude.reply(avatars().find((a) => a.name === 'your user (dashboard)'), 'done');
   const answer = await until('the answer', () => store.recentMessages(5, 0).find((m) => m.to === user));
   const [address] = /uds:[^"]+/.exec(frame.message.content);
@@ -126,21 +126,6 @@ test('a message from the user at the dashboard says so, and its answer goes back
     assert.equal((await core.send({ from: `claude:${claude.sessionId}`, to, body: 'by the tool of the bridge' })).to, user);
   }
   assert.deepEqual([answer.body, answer.state], ['done', 'confirmed']);
-  await stop();
-});
-
-test('who is asked something in an answer is told that the other does not see what it says', async () => {
-  const claude = await fakeClaude();
-  const { core, addCodex, stop } = await bridge();
-  const { session } = await addCodex();
-  const id = `claude:${claude.sessionId}`;
-  const told = await core.send({ from: id, to: session.id, body: 'the build is over' });
-  await core.send({ from: session.id, to: id, body: 'thanks', replyTo: told.id });
-  const again = await core.send({ from: id, to: session.id, body: 'and the tests too' });
-  await core.send({ from: session.id, to: id, body: 'how many?', replyTo: again.id });
-  await core.send({ from: session.id, to: id, body: 'is it raining?' });
-  const texts = await until('the frames', () => claude.frames.length >= 3 && claude.frames.map((f) => f.message.content));
-  assert.deepEqual(['thanks', 'how many?', 'is it raining?'].map((t) => /SendMessage/.test(texts.find((x) => x.includes(t)))), [false, true, false]);
   await stop();
 });
 
@@ -215,7 +200,7 @@ test('an id SendMessage does not know is answered with the address it takes', as
   await claude.hook(adapter, 'SessionStart', { source: 'startup' });
   const { session, avatar } = await addCodex();
   const failed = (to) => claude.hook(adapter, 'PostToolUse', { tool_name: 'SendMessage', tool_input: { to, message: 'x' }, tool_response: [{ type: 'text', text: JSON.stringify({ success: false, message: `No agent named '${to}' is reachable.` }) }] });
-  for (const ref of [session.id, 'zz-probe']) assert.ok((await failed(ref)).hookSpecificOutput.additionalContext.endsWith(`to = uds:${avatar.messagingSocketPath}`));
+  for (const ref of [session.id, 'zz-probe']) assert.ok((await failed(ref)).hookSpecificOutput.additionalContext.endsWith(`to=uds:${avatar.messagingSocketPath}`));
   assert.equal(await failed('nobody'), undefined);
   core.endSession(session.id, 'closed');
   assert.equal(await failed(session.id), undefined);
@@ -241,7 +226,7 @@ test('held and refused messages change state and are told to the right side', as
   const notice = await until('the notice', () => claude.frames[0]);
   // Not as "expired": Claude would make of that that nobody approved it.
   assert.equal(notice.type, 'user');
-  assert.match(notice.message.content, /NOT delivered: codex is broken\. You cannot fix this yourself: tell your user what happened and what is needed from them\.\nIt began: to nobody/);
+  assert.match(notice.message.content, /NOT delivered to [^\n]+: codex is broken\. You cannot fix this: tell your user\.\n> to nobody/);
 
   const again = await core.send({ from: session.id, to: `claude:${claude.sessionId}`, body: 'y' }).catch((error) => error);
   await send(avatar.messagingSocketPath, peerToken, { type: 'control', action: 'peer_message_status', status: 'dropped', reason: 'duplicate.', orig_msg_id: again.id, from: `uds:${claude.pipe}`, msgV: 1 });

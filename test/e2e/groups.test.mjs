@@ -33,7 +33,7 @@ for (const kind of KINDS) {
     for (const p of others) {
       const got = world.got(p, `OPEN-${kind}.`);
       assert.equal(got.length, 1, p.name);
-      assert.ok(got[0].text.includes(kind), `${p.name} sees who said it: ${got[0].text.slice(0, 300)}`);
+      assert.ok(got[0].text.includes(`from ${me.id} in ${id}\n\nOPEN-`), `${p.name} sees who said it: ${got[0].text.slice(0, 300)}`);
     }
     assert.equal(world.got(me, `OPEN-${kind}.`).length, 1, 'its own words do not come back to it'); // the one is the order itself
 

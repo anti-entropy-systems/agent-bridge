@@ -41,7 +41,7 @@ export async function fakeClaude({ name = 'worker', status = 'idle', cwd = 'C:\\
   const frames = [];
   const server = createServer((socket) => {
     let text = '';
-    socket.on('error', () => {}).on('data', (d) => { text += d; }).on('end', () => {
+    socket.setEncoding('utf8').on('error', () => {}).on('data', (d) => { text += d; }).on('end', () => {
       const [auth, ...rest] = text.split('\n').filter(Boolean).map((l) => JSON.parse(l));
       if (auth?.token === token) frames.push(...rest);
       socket.end();

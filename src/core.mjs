@@ -35,7 +35,8 @@ export const labelOf = (s) => (s.agent === HUMAN ? s.name : `${s.agent}: ${oneLi
 
 export const excerpt = (text) => { const line = text.replace(/\s+/g, ' ').trim(); return line.length > 160 ? `${line.slice(0, 160)}…` : line; };
 
-const fromUser = (body, quoted, how = 'from user') => [say(how), ...(quoted ? [say('about message', { text: excerpt(quoted) })] : []), '', body].join('\n');
+/** A message under one line that says who wrote it, for where the agent's own form does not. */
+export const signed = (by, body, { group, about } = {}) => `from ${by.agent === HUMAN ? 'user' : by.id}${group ? ` in ${group.id}` : ''}${about ? `\nre: ${excerpt(about)}` : ''}\n\n${body}`;
 
 const isNumbered = (alias, name) => alias === name || (alias?.startsWith(`${name}-`) && /^\d+$/.test(alias.slice(name.length + 1)));
 
@@ -412,7 +413,7 @@ export class Core {
     const sender = this.store.session(message.from);
     this.store.setMessage(id, { state: 'sending', to: recipient.id }, this.now());
     try {
-      const body = sender.agent === HUMAN && recipient.agent !== GROUP ? fromUser(message.body, message.replyTo && this.store.message(message.replyTo).body, this.adapter(recipient.agent).fromUser)
+      const body = sender.agent === HUMAN && recipient.agent !== GROUP ? signed(sender, message.body, { about: message.replyTo && this.store.message(message.replyTo).body })
         : sender.agent === GROUP ? this.groups.wrap(sender, message) : message.body;
       const { state, detail } = recipient.agent === HUMAN ? { state: 'confirmed' }
         : recipient.agent === GROUP ? await this.groups.deliver(recipient, message, sender)

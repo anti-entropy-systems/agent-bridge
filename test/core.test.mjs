@@ -237,14 +237,14 @@ test('a group hands on what a member writes to all the others, and says who it w
   const { core, add, claude, codex } = setup();
   add('claude', 'aaa', { name: 'lead' }); add('claude', 'ccc'); add('codex', 'bbb', { name: 'worker' }); add('codex', 'out');
   const run = (args, caller) => tools.find((t) => t.name === 'group').run(core, args, caller);
-  assert.match(run({ action: 'create', group: 'design review', members: ['worker', 'claude:ccc'] }, 'claude:aaa'), /^Created group:design-review, 3 members: lead, worker, claude:ccc\n/);
+  assert.match(run({ action: 'create', group: 'design review', members: ['worker', 'claude:ccc'] }, 'claude:aaa'), /^Created group:design-review, 3 members: lead, worker, claude:ccc$/);
   assert.equal(claude.delivered.length + codex.delivered.length, 0, 'nobody is woken up by it');
   assert.throws(() => run({ action: 'create', group: 'Design-Review' }, 'codex:bbb'), /exists already/);
 
   const { id, state, replyTo } = await core.send({ from: 'claude:aaa', to: 'design-review', body: 'tabs or spaces?' });
   assert.deepEqual([state, replyTo], ['confirmed', null]);
   assert.deepEqual([...claude.delivered, ...codex.delivered].map((d) => [d.to, d.from]), [['claude:ccc', 'group:design-review'], ['codex:bbb', 'group:design-review']]);
-  assert.match(codex.delivered[0].body, /^In the group chat "design-review" \(3 members\), from lead \(claude:aaa\), not your user\..*\n\ntabs or spaces\?$/);
+  assert.match(codex.delivered[0].body, /^from claude:aaa in group:design-review\n\ntabs or spaces\?$/);
   const copy = core.store.messages({ limit: 9 }).find((m) => m.to === 'codex:bbb');
   assert.deepEqual([copy.batch, copy.body, copy.replyTo], [id, 'tabs or spaces?', null]);
 
@@ -253,9 +253,9 @@ test('a group hands on what a member writes to all the others, and says who it w
   assert.equal((await core.answer(id)).answer.body, 'spaces');
   assert.deepEqual(claude.delivered.slice(-2).map((d) => d.to).sort(), ['claude:aaa', 'claude:ccc']);
   await core.send({ from: core.user().id, to: 'group:design-review', body: 'neither' });
-  assert.match(claude.delivered.at(-1).body, /, from your user\./);
+  assert.match(claude.delivered.at(-1).body, /^from user in group:design-review\n\nneither$/);
   await core.send({ from: core.user().id, to: 'group:design-review', body: 'why?', replyTo: answer.id });
-  assert.match(claude.delivered.at(-1).body, /, from your user\..*\nIt is about the message "spaces"\n\nwhy\?$/);
+  assert.match(claude.delivered.at(-1).body, /^from user in group:design-review\nre: spaces\n\nwhy\?$/);
   assert.deepEqual(core.store.recentMessages(1, 0).map((m) => m.body), ['why?', 'why?'], 'the last copy, and what it is a copy of');
   assert.match(run({ action: 'history', group: 'design-review' }, 'claude:aaa'), /lead: tabs or spaces\?\n.*worker: spaces\n.*: neither\n.*: why\?$/);
 
@@ -385,12 +385,12 @@ test('a message from the user says so, and an answer to the user needs no agent 
   add('codex', 'bbb');
   const { id: user } = core.user();
   const sent = await core.send({ from: user, to: 'codex:bbb', body: 'go on' });
-  assert.match(codex.delivered[0].body, /^From your user, .*\n\ngo on$/);
+  assert.match(codex.delivered[0].body, /^from user\n\ngo on$/);
   assert.equal(sent.body, 'go on');
   const answer = await core.send({ from: 'codex:bbb', to: user, body: 'done' });
   assert.deepEqual([answer.state, answer.replyTo], ['confirmed', sent.id]);
   await core.send({ from: user, to: 'codex:bbb', body: 'thanks', replyTo: answer.id });
-  assert.match(codex.delivered[1].body, /about the message "done"\n\nthanks$/);
+  assert.match(codex.delivered[1].body, /^from user\nre: done\n\nthanks$/);
   await core.reap();
   assert.equal(core.store.session(user).status, 'live');
   await assert.rejects(core.interrupt(user), /is your user/);
@@ -743,10 +743,10 @@ test('messages and errors are in the chosen language', async () => {
   speak('zh');
   try {
     await core.send({ from: core.user().id, to: 'codex:bbb', body: '进展如何？' });
-    assert.match(codex.delivered[0].body, /^这是你的用户发来的，不是别的 agent。.*\n\n进展如何？$/);
+    assert.match(codex.delivered[0].body, /^from user\n\n进展如何？$/);
     codex.result = new Error('pipe gone.');
     const { detail } = await core.send({ from: core.user().id, to: 'codex:bbb', body: 'x' });
-    assert.equal(detail, 'pipe gone。这不是你能解决的问题：请告诉你的用户发生了什么、需要他们做什么。');
+    assert.equal(detail, 'pipe gone。你解决不了，告诉你的用户。');
     speak('en');
     assert.equal(withoutAdvice(detail), 'pipe gone', 'also when it was written in the other language');
     assert.equal(say('closed', { id: '$&' }), 'Closed $&.');

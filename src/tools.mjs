@@ -3,9 +3,8 @@ import { say } from './text.mjs';
 
 // These texts are in the context of every session all the time, so each says only what the names do not.
 const AGENTS = ['claude', 'codex', 'antigravity'];
-const TO = 'Id or name of a session or group, or whom a message is from. "*" is every session: only if your user wants that';
+const TO = 'Id or name; "*": everyone';
 const text = { type: 'string' };
-const REPLY_TO = { type: 'string', description: 'Message id; worked out if left out' };
 
 const age = (ms) => {
   const s = Math.max(0, Math.round((Date.now() - ms) / 1000));
@@ -106,13 +105,12 @@ export const toolsFor = (agent) => tools.filter((t) => !t.agents || t.agents.inc
 export const tools = [
   {
     name: 'list_sessions',
-    description: 'Find Claude Code, Codex and Antigravity sessions and groups. `query` is matched with names, folders, ids and messages. '
-      + 'An `address` in the result is for your own built-in messaging tool.',
+    description: 'Find sessions and groups.',
     inputSchema: {
       type: 'object',
       properties: {
         query: text, agent: { ...text, enum: [...AGENTS, GROUP] }, cwd: text,
-        dispatched_by: { ...text, description: 'A session, "me" or "user"; also shows what failed to start' },
+        dispatched_by: { ...text, description: 'Id, "me" or "user"' },
         include_ended: { type: 'boolean' }, limit: { type: 'integer', default: 30, minimum: 1, maximum: 200 },
       },
     },
@@ -125,7 +123,7 @@ export const tools = [
   },
   {
     name: 'session_graph',
-    description: 'Who dispatched, forked, messaged or shares a group with whom, around a session (default: you).',
+    description: 'Who started and messaged whom.',
     inputSchema: { type: 'object', properties: { session: text, depth: { type: 'integer', default: 2, minimum: 1, maximum: 6 } } },
     run(core, { session, depth = 2 }, caller) {
       const { nodes, edges } = core.graph(session ?? needCaller(caller), depth);
@@ -135,17 +133,15 @@ export const tools = [
   },
   {
     name: 'dispatch',
-    description: 'Start an independent session, not a subagent: it outlives your turn. Its answer arrives as a message; do not poll.',
+    description: 'Start an independent session. Its answer arrives as a message.',
     inputSchema: {
       type: 'object', required: ['agent', 'prompt'],
       properties: {
         agent: { ...text, enum: AGENTS },
-        prompt: { ...text, description: 'The whole task: it knows nothing of this conversation' },
-        cwd: { ...text, description: 'Default: yours' },
-        model: text, effort: text, name: text,
-        permission_mode: { ...text, description: 'Only if your user wants a certain one' },
-        args: { type: 'array', items: text, description: 'Further command line arguments for claude or codex' },
-        visible: { type: 'boolean', default: true, description: 'In a window the user can watch' },
+        prompt: { ...text, description: 'The whole task; it knows nothing else' },
+        cwd: text, model: text, effort: text, name: text, permission_mode: text,
+        args: { type: 'array', items: text, description: 'For its command line' },
+        visible: { type: 'boolean', default: true },
       },
     },
     async run(core, { permission_mode: permissionMode, ...args }, caller) {
@@ -158,8 +154,8 @@ export const tools = [
   {
     name: 'send_message',
     agents: ['claude', 'antigravity', 'codex-window'],
-    description: 'Message a session or group your own built-in messaging does not list.',
-    inputSchema: { type: 'object', required: ['to', 'message'], properties: { to: { ...text, description: TO }, message: text, reply_to: REPLY_TO } },
+    description: 'Message a session or group your own tool does not reach.',
+    inputSchema: { type: 'object', required: ['to', 'message'], properties: { to: { ...text, description: TO }, message: text, reply_to: text } },
     async run(core, { to, message: body, reply_to: replyTo }, caller) {
       if (to === '*') return everyone(core, caller, body);
       const message = await send(core, caller, { to, body, replyTo });
@@ -170,9 +166,8 @@ export const tools = [
     // Codex connected to a shared server has its own list_threads, read_thread and wait_threads, but not this one.
     name: 'send_message_to_thread',
     agents: ['codex'],
-    description: 'Message a Codex thread, a Claude Code or Antigravity session, or a group. To answer, use the source_thread_id. '
-      + 'Replies arrive as messages; do not poll.',
-    inputSchema: { type: 'object', required: ['threadId', 'prompt'], properties: { threadId: { ...text, description: TO }, prompt: text, reply_to: REPLY_TO } },
+    description: 'Message a session or group. To answer, use the source_thread_id.',
+    inputSchema: { type: 'object', required: ['threadId', 'prompt'], properties: { threadId: { ...text, description: TO }, prompt: text, reply_to: text } },
     async run(core, { threadId, prompt: body, reply_to: replyTo }, caller) {
       if (threadId === '*') return everyone(core, caller, body);
       const message = await send(core, caller, { to: threadId, body, replyTo });
@@ -182,13 +177,12 @@ export const tools = [
   },
   {
     name: 'group',
-    description: 'Group chats. To speak in one, message "group:<name>" like a session: all others in it get it. '
-      + 'You are in what you create. add/remove without members: you join/leave. history: what was said.',
+    description: 'Group chats. To speak, message "group:<name>". No members given: yourself.',
     inputSchema: {
       type: 'object', required: ['action', 'group'],
       properties: {
         action: { ...text, enum: ['create', 'add', 'remove', 'close', 'history'] },
-        group: { ...text, description: 'Its name' }, members: { type: 'array', items: text, description: 'Session ids or names' },
+        group: text, members: { type: 'array', items: text },
         limit: { type: 'integer', default: 20, minimum: 1, maximum: 200 },
       },
     },
@@ -209,19 +203,19 @@ export const tools = [
   },
   {
     name: 'interrupt',
-    description: 'Stop the current turn of a session.',
+    description: 'Stop what a session is doing.',
     inputSchema: { type: 'object', required: ['session'], properties: { session: text } },
     run: async (core, { session }) => say('interrupted', await core.interrupt(session)),
   },
   {
     name: 'close_session',
-    description: 'End a dispatched session and its window, once nobody needs it.',
+    description: 'End a session you started.',
     inputSchema: { type: 'object', required: ['session'], properties: { session: text } },
     run: async (core, { session }, caller) => say('closed', await core.close(session, { by: needCaller(caller) })),
   },
   {
     name: 'set_model',
-    description: 'Change model or effort of a running session.',
+    description: 'Change model or effort of a session.',
     inputSchema: {
       type: 'object', required: ['session'],
       properties: { session: text, model: text, effort: text },
