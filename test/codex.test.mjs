@@ -226,10 +226,32 @@ test('a window is a session from the moment it opens until it closes', async () 
   await until(() => session('one').status === 'ended', 'ended');
 });
 
+test('/clear in a window without the launcher is noticed even before Codex has written its log', async () => {
+  const db = new DatabaseSync(join(process.env.CODEX_HOME, 'logs_1.sqlite'));
+  cleanups.push(() => db.close());
+  db.exec('CREATE TABLE IF NOT EXISTS logs (id INTEGER PRIMARY KEY, ts INTEGER, ts_nanos INTEGER, process_uuid TEXT, thread_id TEXT)');
+  const wrote = (thread, process) => db.prepare('INSERT INTO logs (ts, ts_nanos, process_uuid, thread_id) VALUES (?, 0, ?, ?)').run(Date.now(), process, thread);
+  let held = ['k1', 'k5'];
+  const { server, adapter, session } = await setup({ held: async () => held });
+  const look = () => adapter.identify({ meta: { threadId: 'none' } });
+  const open = (id, more) => server.open(id, { cwd: 'C:\\p', source: 'cli', status: { type: 'notLoaded' }, path: record(id).path, ...more });
+  open('k1'); wrote('k1', 'K'); open('k5'); wrote('k5', 'L');
+  await look();
+  open('k2'); open('k6'); open('k7', { forkedFromId: 'k5' });
+  held = ['k1', 'k2', 'k5', 'k6', 'k7'];
+  await look();
+  assert.deepEqual(['k1', 'k2', 'k6', 'k7'].map((id) => [session(id).status, session(id).lineage]), [['live', 'codex:k1'], ['live', 'codex:k2'], ['live', 'codex:k6'], ['live', 'codex:k7']]);
+  wrote('k2', 'K'); wrote('k6', 'M'); wrote('k7', 'L');
+  await look();
+  assert.deepEqual([session('k1').status, session('k1').endReason, session('k2').lineage], ['ended', 'continued', 'codex:k1']);
+  assert.deepEqual([session('k6').status, session('k6').lineage], ['live', 'codex:k6']);
+  assert.deepEqual([session('k5').status, session('k5').endReason, session('k7').lineage], ['ended', 'closed', 'codex:k7']);
+});
+
 test('a window that says nothing for minutes after /clear is still the same session; one that goes back to an old one is that', async () => {
   const db = new DatabaseSync(join(process.env.CODEX_HOME, 'logs_1.sqlite'));
   cleanups.push(() => db.close());
-  db.exec('CREATE TABLE logs (id INTEGER PRIMARY KEY, ts INTEGER, ts_nanos INTEGER, process_uuid TEXT, thread_id TEXT)');
+  db.exec('CREATE TABLE IF NOT EXISTS logs (id INTEGER PRIMARY KEY, ts INTEGER, ts_nanos INTEGER, process_uuid TEXT, thread_id TEXT)');
   const wrote = (thread, process) => db.prepare('INSERT INTO logs (ts, ts_nanos, process_uuid, thread_id) VALUES (?, 0, ?, ?)').run(Date.now(), process, thread);
   let held = ['w1'];
   const { server, adapter, session } = await setup({ held: async () => held });

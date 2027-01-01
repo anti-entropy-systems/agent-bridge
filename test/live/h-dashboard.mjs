@@ -41,6 +41,7 @@ try {
   await p.go(`${url}&lang=zh`, 1500);
   const js = (code) => p.evaluate(`(() => { ${code} })()`);
   const q = (s) => JSON.stringify(s);
+  await js("window.faults = []; addEventListener('error', (e) => faults.push(new Date().toISOString().slice(11, 23) + ' ' + e.message + ' at line ' + e.lineno)); addEventListener('unhandledrejection', (e) => faults.push('promise: ' + e.reason))");
   const until1 = (code, ms = 15_000) => until(() => js(code), ms);
   const rowSel = (id) => `[data-session=${q(id)}]`;
   row(G, '打开就是已连接，列出所有在线会话', await until1(`return document.querySelector('#conn').dataset.state === 'connected'`)
@@ -75,7 +76,8 @@ try {
   const gone = (id) => `return !document.querySelector('#peers [data-session="${id}"]') && !document.querySelector('#to option[value="${id}"]')`;
   await close(end.id); kill(xw.pid);
   row(G, '会话被关闭后实时消失', await until1(gone(end.id), 12_000), '');
-  row(G, '窗口被关掉后实时消失', await until1(gone(xw.id), 15_000), '');
+  const left = await until1(gone(xw.id), 15_000);
+  row(G, '窗口被关掉后实时消失', left, left ? '' : `bridge: ${sessionOf(xw.id).status}; page: ${await js(`return document.querySelector('#conn').dataset.state + ', row ' + (document.querySelector('#peers [data-session="${xw.id}"]')?.outerHTML.slice(0, 300) ?? 'gone') + ', choice ' + Boolean(document.querySelector('#to option[value="${xw.id}"]')) + ', faults ' + JSON.stringify(window.faults)`)}`);
 
   // The mouse button goes down on "reply", news comes, the button is let go.
   const held = (await tell(cd.id, `For information: HELD-${run}, nothing is needed.`)).id;

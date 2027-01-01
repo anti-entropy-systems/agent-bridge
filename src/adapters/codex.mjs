@@ -30,6 +30,8 @@ const SWAP = 150;
 const REPORT = 4000;
 /** A thread that left the server may keep its lock a moment longer, and reading the locks takes half a second on macOS. */
 const NAMES = join(CODEX_HOME, 'session_index.jsonl');
+/** By then Codex has written down which process a thread is in, if it ever will. */
+const LOGGED = 60_000;
 const LETTING_GO = 5000;
 /** What Codex notes as the origin of threads that the bridge starts without a window. */
 const OURS = 'agent_bridge';
@@ -122,25 +124,30 @@ const heldOn = {
   },
 };
 
-/** Of threads that are open in terminals, those whose process has opened another one since: thread id -> that other one. Codex's log tells. */
+/**
+ * Of threads that are open in terminals, those whose process has opened another one since: thread id -> that other one. Codex's log
+ * tells, once it is written, which Codex does about every ten seconds. `known` are the threads it has word of.
+ */
 function leftBehind(threadIds) {
   const last = new Map();
   const replaced = new Map();
+  const known = new Set();
   let db;
   try {
     const [file] = readdirSync(CODEX_HOME).filter((f) => /^logs_\d+\.sqlite$/.test(f)).sort((a, b) => parseInt(b.slice(5), 10) - parseInt(a.slice(5), 10));
     db = new DatabaseSync(join(CODEX_HOME, file), { readOnly: true, timeout: 1000 });
     const holder = db.prepare('SELECT process_uuid AS id FROM logs WHERE thread_id = ? ORDER BY ts DESC, ts_nanos DESC, id DESC LIMIT 1');
     const opened = db.prepare('SELECT min(id) AS at FROM logs WHERE thread_id = ? AND process_uuid = ?');
-    const known = threadIds.map((threadId) => ({ threadId, process: holder.get(threadId)?.id })).filter((t) => t.process);
-    for (const t of known.map((k) => ({ ...k, ...opened.get(k.threadId, k.process) })).sort((a, b) => a.at - b.at)) {
+    const held = threadIds.map((threadId) => ({ threadId, process: holder.get(threadId)?.id })).filter((t) => t.process);
+    for (const { threadId } of held) known.add(threadId);
+    for (const t of held.map((k) => ({ ...k, ...opened.get(k.threadId, k.process) })).sort((a, b) => a.at - b.at)) {
       const former = last.get(t.process);
       if (former) replaced.set(former, t.threadId);
       last.set(t.process, t.threadId);
     }
-  } catch { return new Map(); } // then both stay listed
+  } catch { return { replaced: new Map(), known: new Set() }; } // then both stay listed
   finally { db?.close(); }
-  return replaced;
+  return { replaced, known };
 }
 
 /** Threads some process holds open. */
@@ -425,9 +432,10 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
     }
     // After /clear, a window keeps the thread it had before open, out of sight. Editors have several in view.
     // It lets go of that after a minute, maybe before anything is said in the new one, which nobody can see until then.
-    const letGo = fresh.length ? store.search({ agent: 'codex', limit: 200 }).filter((s) => s.status === 'ended' && s.meta.terminal && !held.includes(s.nativeId) && Date.now() - s.endedAt < DAY).map((s) => s.nativeId) : [];
+    const unsure = [...plain].filter(([, w]) => w.unsureUntil > Date.now()).map(([id]) => id);
+    const letGo = fresh.length || unsure.length ? store.search({ agent: 'codex', limit: 200 }).filter((s) => s.status === 'ended' && s.meta.terminal && !held.includes(s.nativeId) && Date.now() - s.endedAt < DAY).map((s) => s.nativeId) : [];
     const inTerminal = [...fresh.filter((t) => t.source === 'cli').map((t) => t.id), ...[...plain].filter(([, w]) => w.source === 'cli').map(([id]) => id), ...letGo];
-    const replaced = fresh.length && inTerminal.length > 1 ? leftBehind(inTerminal) : new Map();
+    const { replaced, known } = (fresh.length || unsure.length) && inTerminal.length > 1 ? leftBehind(inTerminal) : { replaced: new Map(), known: new Set() };
     // With /resume a window goes back to one it had before. What took its place then is let go of, or left behind in turn.
     for (const [threadId, by] of [...replaced]) {
       if (held.includes(by) && !again.has(threadId)) continue;
@@ -435,15 +443,23 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
       if (held.includes(by)) replaced.set(by, threadId);
     }
     for (const threadId of replaced.keys()) found.delete(threadId);
+    const formerOf = (threadId) => [...replaced].find(([former, by]) => by === threadId && (plain.has(former) || letGo.includes(former)) && former < threadId)?.[0];
     for (const thread of fresh) {
       if (loaded.has(thread.id)) { found.delete(thread.id); continue; } // it was only just being started
       const news = follow(thread.path);
       if (replaced.has(thread.id)) { news(); behind.set(thread.id, news); continue; }
-      const window = { path: thread.path, source: thread.source, news, activity: 'idle', askers: new Set(), since: Date.now() };
+      const unsureUntil = thread.source === 'cli' && !known.has(thread.id) ? Date.now() + LOGGED : 0;
+      const window = { path: thread.path, source: thread.source, forked: Boolean(thread.forkedFromId), unsureUntil, news, activity: 'idle', askers: new Set(), since: Date.now() };
       plain.set(thread.id, window);
-      const before = !thread.forkedFromId && [...replaced].find(([former, by]) => by === thread.id && (plain.has(former) || letGo.includes(former)) && former < thread.id)?.[0];
+      const before = !thread.forkedFromId && formerOf(thread.id);
       core.upsertSession({ agent: 'codex', nativeId: thread.id, continues: before || undefined, parent: thread.forkedFromId ? { id: idOf(thread.forkedFromId), kind: 'forked' } : undefined, name: thread.name ?? undefined, cwd: thread.cwd, meta: { plain: true, headless: false, terminal: thread.source === 'cli' } });
       catchUp(thread.id, window);
+    }
+    for (const threadId of unsure.filter((id) => known.has(id))) {
+      const window = plain.get(threadId);
+      window.unsureUntil = 0;
+      const before = !window.forked && formerOf(threadId);
+      if (before) core.follow(idOf(threadId), idOf(before));
     }
     unlisted = nameless;
     searched = true;

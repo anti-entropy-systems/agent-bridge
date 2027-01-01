@@ -1,4 +1,5 @@
 // M: does every kind of window and each size of model below the largest do what a message says, in a session that has talked before?
+// Not with flash_lite: it answers other sessions in its own conversation, where the App shows it to nobody else.
 import { api, close, heard, kill, log, messagesSince, nameOf, openClaude, openCodex, row, sessionOf, sleep, startAll, until } from './lib.mjs';
 
 const G = 'M 模型';
@@ -17,7 +18,7 @@ const windows = (await Promise.all([
 const sent = await startAll([
   ...(pick.includes('claude') ? [['claude', 'd-sonnet', { model: 'sonnet', prompt: FIRST('d-sonnet') }]] : []),
   ...(pick.includes('codex') ? [['codex', 'd-sol', { model: 'gpt-6.2-sol', prompt: FIRST('d-sol') }]] : []),
-  ...(pick.includes('antigravity') ? [['antigravity', 'd-flash', { model: 'flash', prompt: FIRST('d-flash') }], ['antigravity', 'd-lite', { model: 'flash_lite', prompt: FIRST('d-lite') }]] : []),
+  ...(pick.includes('antigravity') ? [['antigravity', 'd-flash', { model: 'flash', prompt: FIRST('d-flash') }]] : []),
 ]);
 const targets = [...windows, ...sent.map((s) => ({ ...s, label: `${agentOf(s.id)} 派出 ${s.name.split('-').at(-1)}` }))];
 await until(() => targets.every((t) => sessionOf(t.id)?.activity === 'idle'), 30_000);
@@ -45,6 +46,8 @@ await Promise.all(targets.map(async (t) => {
     const passed = await until(() => messagesSince(started).find((x) => x.recipient === third.id && sessionOf(x.sender).lineage === lineage(t.id) && x.body.includes(word)), 50_000);
     const arrived = passed && await until(() => heard(third.id, word), 40_000);
     row(G, `${t.label}：聊过之后${who}托它转告第三个会话，照做`, arrived, passed ? `${passed.state}${passed.native ? ', native' : ''}` : `it said: ${messagesSince(started).findLast((x) => x.recipient === (from === 'user' ? 'human:dashboard' : from) && sessionOf(x.sender).lineage === lineage(t.id))?.body.replaceAll('\n', ' ').slice(0, 200)}`);
+    // The third will answer that. Asked anything in its name before, `t` would take the question for this answer.
+    if (arrived) await until(() => messagesSince(passed.created_at).some((x) => x.sender === third.id && sessionOf(x.recipient).lineage === lineage(t.id)), 19_000);
     await until(() => sessionOf(t.id)?.activity === 'idle', 20_000);
     row(G, `${t.label}：聊过之后收到${who}的消息，照做并回答`, got.every((g) => g.ok), `${got.filter((g) => g.ok).length} of ${got.length}; ${got[0].form}; ${got.filter((g) => !g.ok).map((g) => g.said.replaceAll('\n', ' ').slice(0, 130)).join(' | ')}`);
   }

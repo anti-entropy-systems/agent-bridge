@@ -175,7 +175,7 @@ export const kill = (pid) => spawnSync('taskkill', ['/T', '/F', '/PID', String(p
 const live = async () => (await api('GET', '/api/sessions?limit=500')).sessions;
 /** The session that belongs to a window of ours: it carries our name, or was opened with it. Never one of somebody else. */
 async function opened(agent, pid, name, ms = 40_000) {
-  const s = await until(async () => (await live()).find((x) => x.agent === agent && (x.name === name || JSON.stringify(recordOf(x.id).slice(0, 12)).includes(`${name}:`))), ms);
+  const s = await until(async () => (await live()).find((x) => x.agent === agent && (x.name === name || JSON.stringify(recordOf(x.id).slice(0, 30)).includes(`${name}:`))), ms);
   if (s) created(agent, s.id);
   return { pid, id: s?.id, session: s, name };
 }

@@ -61,8 +61,9 @@ const jobs = {
   },
   async exec() {
     const name = `${nameOf('exec')}:`;
+    const before = Date.now();
     const child = spawn(findCodex().program, ['exec', '-m', 'gpt-6-luna', '-c', 'model_reasoning_effort=low', '--skip-git-repo-check', `${name} run the shell command "Start-Sleep 8" and then say OK`], { cwd: CODEX_DIR, env: cleanEnv(), stdio: ['ignore', 'ignore', 'ignore'], windowsHide: true });
-    const s = await until(async () => (await api('GET', '/api/sessions?agent=codex&limit=500')).sessions.find((x) => JSON.stringify(recordOf(x.id).slice(0, 12)).includes(name)), 25_000);
+    const s = await until(async () => (await api('GET', '/api/sessions?agent=codex&limit=500')).sessions.find((x) => x.created_at > before && JSON.stringify(recordOf(x.id).slice(0, 30)).includes(name)), 25_000); // it is over in seconds, and reading the records of all others takes as long
     if (s) adopt('codex', s.id);
     row(G, 'codex exec 一次性任务：运行中可见', s, s?.activity ?? 'not listed');
     if (child.exitCode === null) await new Promise((done) => { child.on('exit', done); });
