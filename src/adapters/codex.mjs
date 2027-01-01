@@ -441,8 +441,8 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
       if (replaced.has(thread.id)) { news(); behind.set(thread.id, news); continue; }
       const window = { path: thread.path, source: thread.source, news, activity: 'idle', askers: new Set(), since: Date.now() };
       plain.set(thread.id, window);
-      const before = [...replaced].find(([former, by]) => by === thread.id && (plain.has(former) || letGo.includes(former)) && former < thread.id)?.[0];
-      core.upsertSession({ agent: 'codex', nativeId: thread.id, continues: before, name: thread.name ?? undefined, cwd: thread.cwd, meta: { plain: true, headless: false, terminal: thread.source === 'cli' } });
+      const before = !thread.forkedFromId && [...replaced].find(([former, by]) => by === thread.id && (plain.has(former) || letGo.includes(former)) && former < thread.id)?.[0];
+      core.upsertSession({ agent: 'codex', nativeId: thread.id, continues: before || undefined, parent: thread.forkedFromId ? { id: idOf(thread.forkedFromId), kind: 'forked' } : undefined, name: thread.name ?? undefined, cwd: thread.cwd, meta: { plain: true, headless: false, terminal: thread.source === 'cli' } });
       catchUp(thread.id, window);
     }
     unlisted = nameless;

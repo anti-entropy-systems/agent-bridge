@@ -1,4 +1,4 @@
-// B: what becomes of a message depends on what its recipient is doing. `node b-states.mjs <part> …`: load, windows, collide, both, ended, errors.
+// B: what becomes of a message depends on what its recipient is doing. `node b-states.mjs <part> …`: load, windows, collide, both, title, fork, ended, errors.
 // Each part takes one to two minutes and has sessions of its own, so they can run at the same time.
 import { readdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -179,10 +179,50 @@ const parts = {
       gaps.push(bornAt(fresh.id) - bornAt(now));
       lead = Math.max(0, lead - gaps.at(-1));
     }
-    const [first] = windows.filter((w) => w.name === nameOf('col-n0'));
-    const title = first?.id && await until(() => { const { name } = sessionOf(first.id); return name && !name.startsWith('zz-') && name; }, 20_000);
-    row('B 改名', 'Codex 窗口：Codex 自己起的标题照常出现', title, title || `still called ${sessionOf(first?.id)?.name}`);
     row('B /clear', 'Codex 窗口：同一时刻另开窗口，各算各的（5 次）', !wrong.length && gaps.length === 5, `${wrong.join('; ') || 'all right'}; apart by ${gaps.join(', ')} ms`);
+  },
+
+  /** With a small model of its own, Codex finds a title for what is asked in a window, which then is the name of the session. */
+  async title() {
+    const logs = join(homedir(), '.codex/log/tui');
+    const before = new Set(readdirSync(logs));
+    const ask = (tag) => `${nameOf(tag)}: What is a good way to sort a long list of names by hand? One sentence.`;
+    const all = await Promise.all([['ttl-x', 'Codex 窗口', false], ['ttl-p', 'Codex 普通窗口', true]].map(async ([tag, label, plain]) => ({ label, ...await openCodex(tag, { plain, prompt: ask(tag) }) })));
+    windows.push(...all);
+    for (const w of all) {
+      const title = w.id && await until(() => { const { name } = sessionOf(w.id); return name && !name.includes(nameOf('ttl')) && name; }, 75_000); // after many windows its service may ask it to wait for half a minute
+      row('B 改名', `${w.label}：Codex 自己起的标题就是会话名`, title, title || `still called ${sessionOf(w.id)?.name}`);
+    }
+    const failed = readdirSync(logs).filter((f) => !before.has(f)).map((f) => readFileSync(join(logs, f), 'utf8').split('\n').find((l) => l.includes('title-generation'))).filter(Boolean);
+    row('B 改名', 'Codex 的日志里没有起标题失败', !failed.length, failed[0]);
+  },
+
+  /** After /fork a window goes on in a new conversation, which knows where it comes from. */
+  async fork() {
+    await Promise.all([['frk-x', 'Codex 窗口', false], ['frk-p', 'Codex 普通窗口', true]].map(async ([tag, label, plain]) => {
+      const w = await openCodex(tag, { plain });
+      windows.push(w);
+      await idle(w.id);
+      type(w.pid, '/fork\r');
+      await sleep(2500);
+      if (/Use current Git worktree/.test(screen(w.pid))) type(w.pid, '\r');
+      await until(() => /Fork created/.test(screen(w.pid)), 10_000);
+      const now = await shownIn(w, `FORK-${tag}-${RUN}`);
+      const edge = now && query("SELECT 1 FROM edges WHERE kind = 'forked' AND parent = ? AND child = ?", w.id, now).length;
+      row('B 分叉', `${label}：新会话连着它分出来的那个，各算各的`, now && now !== w.id && edge && lineage(now) === now, `${w.id} → ${now}, linked ${Boolean(edge)}, lineage ${now && lineage(now)}`);
+// Codex keeps the one before open on a shared server, and lets go of it in a plain window.
+      const gone = await until(() => sessionOf(w.id).status === 'ended', 8000);
+      const still = gone ? null : await answerTo(await from('user', w.id, `Reply with exactly: TOOLD-${RUN}`), 40);
+      row('B 分叉', `${label}：离开的会话要么不再列出，要么照样回答`, gone ? sessionOf(w.id).end_reason === 'closed' : still?.includes(`TOOLD-${RUN}`), gone ? `ended (${sessionOf(w.id).end_reason})` : `still open, answered ${still}`);
+      const said = now && await answerTo(await from('user', now, `Reply with exactly: TOFORK-${RUN}`), 40);
+      row('B 分叉', `${label}：给新会话发消息并得到回答`, said?.includes(`TOFORK-${RUN}`), said || screen(w.pid).slice(-300));
+      if (!now) return;
+      await idle(now);
+      type(w.pid, '/new\r');
+      await sleep(2500);
+      const next = await shownIn(w, `NEW-${tag}-${RUN}`);
+      row('B /clear', `${label}：/new 和 /clear 一样，接着算同一个会话`, next && next !== now && lineage(next) === lineage(now), `${now} → ${next}, lineage ${next && lineage(next)}`);
+    }));
   },
 
   /** Two windows in one folder get a new conversation at the same moment. */
@@ -190,7 +230,7 @@ const parts = {
     const pair = await Promise.all(['two-a', 'two-b'].map((tag) => openCodex(tag)));
     windows.push(...pair);
     const wrong = [];
-    for (let round = 0, here = pair.map((w) => w.id); round < 3; round += 1) {
+    for (let round = 0, here = pair.map((w) => w.id); round < 3 && !wrong.length; round += 1) {
       await Promise.all(here.map((id) => idle(id)));
       for (const w of pair) typeMeanwhile(w.pid, '/clear\r');
       await sleep(3000);

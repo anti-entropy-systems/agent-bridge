@@ -146,13 +146,17 @@ export function openWindow(file, args = [], cwd = WORK) {
 }
 const con = (pid, ...rest) => { const r = spawnSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(import.meta.dirname, 'console.ps1'), String(pid), ...rest], { encoding: 'utf8', windowsHide: true }); if (r.status) throw new Error(r.stderr); return r.stdout; };
 const press = (pid, text) => con(pid, 'type', Buffer.from(text).toString('base64'));
+const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 /** On a busy computer, Codex takes an Enter right behind other keys for part of something pasted, and the text stays where it was typed. */
 export function entered(pid, text) {
-  for (let i = 0; i < 4; i += 1) {
+  const start = text.trim().slice(0, 24);
+  // It may be a while until the window shows what was typed at all. After a command like /clear, it never does.
+  for (const end = Date.now() + (text.startsWith('/') ? 3000 : 12_000); Date.now() < end; pause(300)) {
     let shown;
     try { shown = screen(pid); } catch { return; } // that was the command to close it
+    if (!shown.includes(start)) continue;
     const line = shown.split('\n').filter((l) => /^\W{0,3}[›❯>]\s/.test(l)).at(-1) ?? '';
-    if (!line.includes(text.trim().slice(0, 24))) return;
+    if (!line.includes(start)) return;
     press(pid, '\r');
   }
 }

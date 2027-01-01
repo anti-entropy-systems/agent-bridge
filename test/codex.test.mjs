@@ -392,6 +392,24 @@ test('a thread whose lock is seen before the server speaks of it is not taken fo
   assert.deepEqual([session('after').meta.plain, session('next').endReason], [false, 'continued']);
 });
 
+test('a fork made in a plain window is a session of its own, linked to the one it came from', async () => {
+  const db = new DatabaseSync(join(process.env.CODEX_HOME, 'logs_1.sqlite'));
+  cleanups.push(() => db.close());
+  db.exec('CREATE TABLE IF NOT EXISTS logs (id INTEGER PRIMARY KEY, ts INTEGER, ts_nanos INTEGER, process_uuid TEXT, thread_id TEXT)');
+  const wrote = (thread) => db.prepare('INSERT INTO logs (ts, ts_nanos, process_uuid, thread_id) VALUES (?, 0, ?, ?)').run(Date.now(), 'F', thread);
+  let held = ['trunk'];
+  const { server, adapter, session, store } = await setup({ held: async () => held });
+  const open = (id, extra) => { server.open(id, { cwd: 'C:\\p', source: 'cli', status: { type: 'notLoaded' }, path: record(id).path, ...extra }); wrote(id); };
+  const look = () => adapter.identify({ meta: { threadId: 'none' } });
+  open('trunk');
+  await look();
+  open('branch', { forkedFromId: 'trunk' });
+  held = ['trunk', 'branch'];
+  await look();
+  assert.deepEqual([session('branch').lineage, session('trunk').status, session('trunk').endReason], ['codex:branch', 'ended', 'closed']);
+  assert.ok(store.edges('codex:branch').some((e) => e.kind === 'forked' && e.parent === 'codex:trunk'));
+});
+
 test('two windows closing while one opens leave its lineage alone', async () => {
   const { server, live } = await setup();
   server.start('a'); server.start('b', { cwd: 'C:\\w' });
