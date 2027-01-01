@@ -1,7 +1,7 @@
 // What the tests of dispatch need on top of lib.mjs: who a message came from, how often it came, and with what a session really runs.
 import { existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 process.env.OUT ??= join(homedir(), '.agent-bridge-live');
@@ -42,9 +42,11 @@ export function isFrom(from, session) {
   if ([session.id, nativeOf(session.id)].includes(from)) return true;
   const [avatar] = query('SELECT value FROM kv WHERE key = ?', `avatar:${from}`);
   if (avatar) return JSON.parse(avatar.value).lineage === sessionOf(session.id)?.lineage;
-  const { name } = sessionOf(session.id) ?? {};
+  const { name, cwd } = sessionOf(session.id) ?? {};
   // The first part of the id of a Codex thread is the time, which others share.
-  return Boolean((name && from.includes(name)) || (!name && from.includes(nativeOf(session.id).slice(0, 8))));
+  const short = nativeOf(session.id).slice(0, 8);
+  // What it wrote before it had its name goes by its folder.
+  return Boolean((name && from.includes(name)) || (!name && from.includes(short)) || (cwd && from.endsWith(`${basename(cwd)} ${short}`)));
 }
 
 /** The calls of one tool of the bridge, and what came back, as the session has them on record. */

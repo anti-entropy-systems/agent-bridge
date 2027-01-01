@@ -187,12 +187,20 @@ const parts = {
     const logs = join(homedir(), '.codex/log/tui');
     const before = new Set(readdirSync(logs));
     const ask = (tag) => `${nameOf(tag)}: What is a good way to sort a long list of names by hand? One sentence.`;
-    const all = await Promise.all([['ttl-x', 'Codex 窗口', false], ['ttl-p', 'Codex 普通窗口', true]].map(async ([tag, label, plain]) => ({ label, ...await openCodex(tag, { plain, prompt: ask(tag) }) })));
-    windows.push(...all);
-    for (const w of all) {
-      const title = w.id && await until(() => { const { name } = sessionOf(w.id); return name && !name.includes(nameOf('ttl')) && name; }, 75_000); // after many windows its service may ask it to wait for half a minute
-      row('B 改名', `${w.label}：Codex 自己起的标题就是会话名`, title, title || `still called ${sessionOf(w.id)?.name}`);
-    }
+    // The service for titles allows few a minute, and asked too often Codex does without one.
+    await Promise.all([['ttl-x', 'Codex 窗口', false], ['ttl-p', 'Codex 普通窗口', true]].map(async ([tag, label, plain]) => {
+      let title;
+      let tries = 0;
+      let w;
+      while (!title && tries < 3) {
+        if (tries) await sleep(45_000);
+        tries += 1;
+        w = await openCodex(`${tag}${tries}`, { plain, prompt: ask(`${tag}${tries}`) });
+        windows.push(w);
+        title = w.id && await until(() => { const { name } = sessionOf(w.id); return name && !name.includes(nameOf('ttl')) && name; }, 19_000);
+      }
+      row('B 改名', `${label}：Codex 自己起的标题就是会话名`, title, `${title || `still called ${sessionOf(w.id)?.name}`}${tries > 1 ? ` (window ${tries})` : ''}`);
+    }));
     const failed = readdirSync(logs).filter((f) => !before.has(f)).map((f) => readFileSync(join(logs, f), 'utf8').split('\n').find((l) => l.includes('title-generation'))).filter(Boolean);
     row('B 改名', 'Codex 的日志里没有起标题失败', !failed.length, failed[0]);
   },
@@ -220,6 +228,8 @@ const parts = {
       await idle(now);
       await go('/new');
       const next = await shownIn(w, `NEW-${tag}-${RUN}`);
+      // A plain window is known by Codex's log, which Codex writes every ten seconds.
+      if (plain && next) await until(() => lineage(next) === lineage(now), 19_000);
       row('B /clear', `${label}：/new 和 /clear 一样，接着算同一个会话`, next && next !== now && lineage(next) === lineage(now), `${now} → ${next}, lineage ${next && lineage(next)}`);
     }));
   },
@@ -241,6 +251,23 @@ const parts = {
       }
     }
     row('B /clear', 'Codex 窗口：两个窗口同时 /clear，各自接着算（3 次）', !wrong.length, wrong.join('; ') || 'both right, 3 times');
+  },
+
+  /** Told something, the other asks back. What is said to that has to reach it, and does so only as a message. */
+  async back() {
+    const [hc] = await startAll([['claude', 'back-hc', { prompt: QUIET }]]);
+    ended.push(hc.id);
+    await Promise.all((await six('back')).map(async (w) => {
+      const { messages: [told] } = await api('POST', '/api/messages', { from: w.id, to: hc.id, body: `For information, nothing to do: the build ${w.kind} is over.` });
+      const at = Date.now();
+      const number = 400 + Math.floor(Math.random() * 500);
+      await api('POST', '/api/messages', { from: hc.id, to: w.id, reply_to: told.id, body: `Thanks. One question to you: how much is ${number} plus 1000? I need the number.` });
+      const said = await until(() => messagesSince(at).find((m) => m.sender === w.id && m.recipient === hc.id && m.body.replace(/\D/g, '').includes(String(number + 1000))), 40_000);
+      row('B 反问', `${w.label}：对方反问，它的回答对方收得到`, said, said ? `${said.passed_on ? 'passed on' : 'sent'}: ${said.body.slice(0, 120)}` : 'NO ANSWER');
+      await sleep(8000);
+      const more = messagesSince(at).filter((m) => [m.sender, m.recipient].includes(w.id) && [m.sender, m.recipient].includes(hc.id)).length;
+      row('B 反问', `${w.label}：答完就停，不再互相客套`, more <= 4, `${more} messages`);
+    }));
   },
 
   /** /rename and /clear, typed into the window. */

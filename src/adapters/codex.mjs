@@ -222,10 +222,15 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
     const { process: server } = await rpc.call('server/diagnostics');
     returning = kv.get('server') === server.id ? 0 : Date.now() + RETURN;
     kv.set('server', server.id);
+    const atWork = store.live().filter((s) => s.agent === 'codex' && s.activity === 'busy').map((s) => s.nativeId);
     for (const threadId of await loadedIds()) await look(threadId);
     // Also those that are loaded: the server drops a thread at the end of its turn if nobody who is still there has opened it.
     for (const session of dozers()) {
       await wake(session).catch((error) => { log('warn', `could not reopen ${session.id}`, error); if (!loaded.has(session.nativeId)) core.endSession(session.id, 'lost'); });
+    }
+    // What came to its end while there was no bridge: whoever asked for it has heard nothing yet.
+    for (const threadId of new Set([...atWork, ...unread.keys()])) {
+      if (loaded.get(threadId)?.activity === 'idle') turnEnded(threadId).catch((error) => log('warn', `turn of ${threadId}`, error));
     }
     return rpc;
   }
@@ -346,8 +351,11 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
   /** The session that was in a window before this thread. Its launcher tells which window that is, sooner or later than Codex closes the other. */
   function formerIn(threadId) {
     const pid = windows.get(threadId)?.pid;
+    const order = [...windows.keys()];
+    // After /fork the one it came from stays open, so there may be several. It is the one that was shown last.
     return pid && store.search({ agent: 'codex', limit: 200 })
-      .find((s) => s.meta.window === pid && s.nativeId !== threadId && (s.status === 'live' || (s.endReason !== 'continued' && Date.now() - s.endedAt < 2 * REPORT)))?.nativeId;
+      .filter((s) => s.meta.window === pid && s.nativeId !== threadId && (s.status === 'live' || (s.endReason !== 'continued' && Date.now() - s.endedAt < 2 * REPORT)))
+      .sort((a, b) => order.indexOf(b.nativeId) - order.indexOf(a.nativeId) || b.createdAt - a.createdAt)[0]?.nativeId;
   }
 
   /** Whether this thread could follow on from another. */
@@ -485,7 +493,12 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
     for (const { type, id, text, stopped } of events) {
       if (type === 'read') {
         const entry = queued.get(id);
-        if (!entry) continue;
+        if (!entry) {
+          // Read before the bridge was started again. Its sender may still be waiting for the answer.
+          const message = store.message(id);
+          if (message?.to === idOf(threadId) && core.owesWords(message) && store.unanswered(message.from, message.to).some((q) => q.id === id)) window.askers.add(message.from);
+          continue;
+        }
         forget(id);
         if (entry.notice) continue;
         core.messageStatus(id, 'confirmed');
@@ -567,7 +580,7 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
     if (rpc) for (const threadId of unread.keys()) await settle(threadId).catch((error) => { giveUp(threadId); throw error; });
     for (const [threadId, window] of plain) catchUp(threadId, window);
     if (rpc) await endClosed();
-    if (ticks % 5 === 1) { await findPlain(); rename(); }
+    if (ticks % 5 === 1 || [...plain.values()].some((w) => w.unsureUntil > Date.now())) { await findPlain(); rename(); }
     if (!rpc || ticks % 10) return;
     for (const session of dozers()) {
       const seen = loaded.get(session.nativeId);
@@ -764,7 +777,8 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
       const boss = store.parentOf(session.id, 'dispatched');
       const who = boss && core.current(store.session(boss)).id === sender.id ? 'boss' : sender.agent === 'codex' ? 'codex' : 'other';
       const plainly = say(`from ${who}${name ? ' named' : ''}`, { agent: AGENT_NAMES[sender.agent], name });
-      const from = who === 'boss' || core.isAnswer(message) ? plainly : say('from colleague', { from: plainly });
+      // To an answer, what it says last is passed on to nobody: two that thank each other would never end.
+      const from = who === 'boss' ? plainly : say(core.isAnswer(message) ? 'from answerer' : 'from colleague', { from: plainly });
       const source = sourceOf(sender);
       const text = sender.agent === HUMAN || sender.agent === GROUP ? message.body : say('text of session', { from, text: message.body });
       if (await isPlain(session)) {
@@ -789,6 +803,7 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
 
     /** The launcher of a window reports which thread that window has opened. */
     async onHook({ payload: { threadId, pid }, env: { AGENT_BRIDGE_PEER: alias } }) {
+      windows.delete(threadId); // in the order in which they were shown
       windows.set(threadId, { pid, alias });
       if (isLive(threadId) && loaded.has(threadId)) register({ ...loaded.get(threadId), id: threadId });
     },

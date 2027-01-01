@@ -58,10 +58,22 @@ await Promise.all([['Claude 窗口', c1.id, 'KC'], ['Codex 普通窗口', p1.id,
 }));
 await round('强杀之后', 'KILL');
 
-// 3. Stopped by the user.
+// 3. Stopped by the user, while all are at work. They finish before it is there again.
+const t1 = Date.now();
+const done = all.map(([label, id], i) => ({ label, id, word: `DOWN-${i}-${process.pid}` }));
+await Promise.all(done.map((w) => tell(w.id, `Run exactly this shell command in the foreground and wait for it, then reply with exactly ${w.word}: ${nap.replace('15', '9')}`)));
+await until(() => done.every((w) => calls(w.id).some((c) => c.input.includes(nap.replace('15', '9')))), 15_000);
 log(cli('stop'));
 row(G, 'agent-bridge stop 后服务停止', !(await pid()), '');
+await until(() => done.every((w) => recordOf(w.id).some((e) => { const text = JSON.stringify(e); return text.includes(w.word) && !text.includes(nap.replace('15', '9')); })), 15_000);
+await sleep(1500);
 log(cli('start').split('\n')[0]);
+await Promise.all(done.map(async (w) => {
+  const find = () => messagesSince(t1).filter((m) => m.sender === w.id && m.body.includes(w.word));
+  await until(() => find().length, 19_000);
+  await sleep(4000);
+  row(G, `服务停着时 ${w.label} 做完了事：启动后回答到达，只到一次`, find().length === 1, `${find().length} answers`);
+}));
 await round('停止再启动之后', 'STOP');
 for (const w of [c1, x1, p1]) kill(w.pid);
 await Promise.all([a1, x2].map((s) => close(s.id)));

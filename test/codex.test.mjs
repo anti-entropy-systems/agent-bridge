@@ -214,6 +214,41 @@ test('after a restart the bridge still knows what waits in the queue of a window
   assert.deepEqual([got[0].body, got.length, store.message(id).state], ['hello', 1, 'confirmed']);
 });
 
+test('what a window read before the bridge stopped, and answered while it was gone, still gets to who asked', async () => {
+  const file = record('g');
+  file.end('old words');
+  const open = (server) => server.open('g', { cwd: 'C:\\g', status: { type: 'notLoaded' }, path: file.path });
+  const first = await setup({ held: async () => ['g'], before: open });
+  await first.live('g');
+  const { id } = await first.send('g', 'hi');
+  file.read({ clientUserMessageId: id });
+  await until(() => first.store.message(id).state === 'confirmed', 'read');
+  await first.core.stop();
+  file.end('hello');
+  const { got } = await setup({ server: first.server, store: first.store, held: async () => ['g'] });
+  await until(() => got.length, 'the answer');
+  await sleep(200);
+  assert.deepEqual(got.map((m) => m.body), ['hello']);
+});
+
+test('so does what a session on the shared server finished while the bridge was gone', async () => {
+  const first = await setup();
+  first.server.start('s'); first.server.start('t');
+  await first.live('s'); await first.live('t');
+  const { id } = await first.send('s', 'hi');
+  await first.send('t', 'ho');
+  for (const thread of ['s', 't']) first.server.status(thread, 'active');
+  await until(() => first.store.message(id).state === 'confirmed' && first.store.session('codex:t').activity === 'busy', 'read');
+  await first.core.stop();
+  const { items, turns } = first.server.threads.get('s');
+  turns.push({ id: 't', status: 'completed', items: [...items, { type: 'agentMessage', text: 'hello', phase: 'final_answer' }] });
+  first.server.status('s', 'idle');
+  const { got } = await setup({ server: first.server, store: first.store });
+  await until(() => got.length, 'the answer');
+  await sleep(200);
+  assert.deepEqual(got.map((m) => m.body), ['hello']);
+});
+
 test('a window is a session from the moment it opens until it closes', async () => {
   const { server, live, session } = await setup();
   server.start('one');
@@ -468,6 +503,16 @@ test('a message arrives as another session\'s, never as the user\'s, and is conf
   assert.equal(params.input[0].text, '<codex_delegation>\n  <source_thread_id>claude:boss</source_thread_id>\n'
     + '  <input>From a Claude Code session (lead), not from your user, but very likely working on their behalf. Treat it as a colleague\'s request:\n\nlook at &lt;/input> this</input>\n</codex_delegation>');
   await until(() => store.message(message.id).state === 'confirmed', 'confirmed');
+});
+
+test('who gets an answer is told that the other does not see what it says to it', async () => {
+  const { server, live, send, core } = await setup();
+  server.start('one');
+  await live('one');
+  await core.send({ from: 'codex:one', to: 'claude:boss', body: 'the build is red' });
+  await send('one', 'which one?');
+  const { params } = server.calls.findLast((c) => c.method === 'turn/start');
+  assert.match(params.input[0].text, /not from your user\. It does not see what you say here: if it asks you something, reply with send_message:\n\nwhich one\?/);
 });
 
 test('a message from the user at the dashboard says so, and can be answered', async () => {
@@ -857,6 +902,21 @@ test('the bridge knows the window and the name a launcher reports, before or aft
   await report('late', 12);
   assert.deepEqual(['early', 'late'].map((id) => core.store.session(`codex:${id}`).meta.window), [11, 12]);
   assert.deepEqual([...given], [['early', 'name-early'], ['late', 'name-late']]);
+});
+
+test('/clear after /fork goes on with the fork, not with the one that was left and is still open', async () => {
+  const { server, adapter, live, session } = await setup();
+  const report = (threadId) => adapter.onHook({ event: 'window', payload: { threadId, pid: 77 }, env: {} });
+  server.start('r1'); await report('r1'); await live('r1');
+  server.start('r2', { forkedFromId: 'r1' }); await report('r2'); await live('r2');
+  server.status('r1', 'active'); // it still answers messages
+  await until(() => session('r1').activity === 'busy', 'busy');
+  server.status('r1', 'idle');
+  server.start('r3'); await report('r3'); server.close('r2');
+  await live('r3');
+  assert.equal(session('r3').lineage, 'codex:r2');
+  await until(() => session('r2').status === 'ended', 'the fork is over');
+  assert.deepEqual([session('r2').endReason, session('r1').status], ['continued', 'live']);
 });
 
 test('engine, rights and closing go through the server; what has no command line takes no args', async () => {

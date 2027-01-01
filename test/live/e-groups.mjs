@@ -48,7 +48,7 @@ async function everyone() {
   // Each creates a group and adds the next one, told in plain words.
   await Promise.all(all.map(async (x, i) => {
     const next = all[(i + 1) % all.length];
-    const name = nameOf(t(`g-${x.tag}`));
+    const name = nameOf(t(`g-${x.tag}-${run}`)); // whoever finds one of this name that is over may take it for taken
     await ask(x.id, `Create a group chat named ${name} and put the session ${next.id} in it. Do not write into it. Then reply to me with DONE.`, 50);
     const g = await until(() => groupNamed(name), 5000);
     if (g) adopt('group', g.id);
@@ -96,7 +96,7 @@ async function everyone() {
   const answers = said(group.id, at).filter((m) => m.sender !== 'human:dashboard');
   row(G, '只点名一个成员时，只有它在群里回答', answers.length === 1 && answers[0].sender === s.ag.id, answers.map((m) => `${all.find((x) => x.id === m.sender)?.tag}: ${line(m.body).slice(0, 60)}`).join(' | ') || 'nobody');
   await user('close', group.id);
-  for (const x of all) { const g = groupNamed(nameOf(t(`g-${x.tag}`))); if (g) await user('close', g.id); }
+  for (const x of all) { const g = groupNamed(nameOf(t(`g-${x.tag}-${run}`))); if (g) await user('close', g.id); }
 }
 
 async function refused() {

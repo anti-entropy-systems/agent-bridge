@@ -139,7 +139,13 @@ export function calls(id) {
 }
 
 // Real windows, opened as a user does, but hidden, and typed into
-const ps = (script) => spawnSync('powershell', ['-NoProfile', '-Command', script], { encoding: 'utf8', env: cleanEnv(), windowsHide: true });
+/** PowerShell, which now and then never returns. What it printed until then counts. */
+function shell(args, options) {
+  const r = spawnSync('powershell', ['-NoProfile', ...args], { encoding: 'utf8', windowsHide: true, timeout: 25_000, ...options });
+  if (r.error?.code === 'ETIMEDOUT') log('PowerShell did not return:', args.slice(0, 6).join(' ').slice(0, 260), '| it printed', JSON.stringify(r.stdout?.slice(0, 80)));
+  return r;
+}
+const ps = (script) => shell(['-Command', script], { env: cleanEnv() });
 const quote = (a) => `'${String(a).replaceAll("'", "''")}'`;
 const native = (a) => (/[\s"]/.test(a) ? `"${a.replaceAll('"', '\\"')}"` : a);
 export function openWindow(file, args = [], cwd = WORK) {
@@ -150,7 +156,7 @@ export function openWindow(file, args = [], cwd = WORK) {
   appendFileSync(join(OUT, 'created.jsonl'), `${JSON.stringify({ kind: 'window', id: pid, lane: LANE })}\n`);
   return pid;
 }
-const con = (pid, ...rest) => { const r = spawnSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(import.meta.dirname, 'console.ps1'), String(pid), ...rest], { encoding: 'utf8', windowsHide: true }); if (r.status) throw new Error(r.stderr); return r.stdout; };
+const con = (pid, ...rest) => { const r = shell(['-ExecutionPolicy', 'Bypass', '-File', join(import.meta.dirname, 'console.ps1'), String(pid), ...rest]); if (r.status !== 0) throw new Error(r.stderr || 'the console of the window did not answer'); return r.stdout; };
 const press = (pid, text) => con(pid, 'type', Buffer.from(text).toString('base64'));
 const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 /** On a busy computer, Codex takes an Enter right behind other keys for part of something pasted, and the text stays where it was typed. */
