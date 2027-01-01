@@ -71,14 +71,16 @@ const cut = (id, since) => recordOf(id).filter((e) => Date.parse(e.timestamp ?? 
 }).find(Boolean);
 const CAN_STOP = { c1: false, c2: true, x1: true, x2: true, p1: false, a1: true };
 
+/** Gives a session a command that runs for a minute and a half, and waits until it does. */
+const keepBusy = async (w) => {
+  const mark = 90_000 + Math.floor(Math.random() * 9000);
+  await tell(w.id, `Run this command in the foreground with your shell tool and wait for it: node -e "setTimeout(() => console.log('SLEPT'), ${mark})"`);
+  return until(() => calls(w.id).some((c) => c.input.includes(String(mark))) && sessionOf(w.id).activity === 'busy', 30_000);
+};
+
 const parts = {
   async turns() {
     const [mine, theirs, cb, xb] = await Promise.all([all('turn'), all('turna', 'c2 x1 x2 a1'), boss('claude', 'turn-cb'), boss('codex', 'turn-xb')]);
-    const keepBusy = async (w) => {
-      const mark = 90_000 + Math.floor(Math.random() * 9000);
-      await tell(w.id, `Run this command in the foreground with your shell tool and wait for it: node -e "setTimeout(() => console.log('SLEPT'), ${mark})"`);
-      return until(() => calls(w.id).some((c) => c.input.includes(String(mark))) && sessionOf(w.id).activity === 'busy', 30_000);
-    };
     // The order came from the dashboard, where the user would wait for its answer.
     const toldOff = async (w, how, at) => {
       const word = await until(() => messagesSince(at).find((m) => m.sender === w.id && m.recipient === 'human:dashboard'), 25_000);
@@ -199,6 +201,19 @@ const parts = {
       const said = await b.order('close_session', { session: b.id });
       row('D 关闭', `${label} 关自己：拒绝`, sessionOf(b.id).status === 'live' && /自己|itself/.test(said ?? ''), said);
     }
+  },
+
+  /** Closed in the middle of a command, a session stays closed, however long its agent takes to let go of it. */
+  async busy() {
+    await Promise.all((await all('mid', 'c2 x2 a1')).map(async (w) => {
+      const running = await keepBusy(w);
+      const text = await user('close_session', { session: w.id });
+      const over = await until(() => sessionOf(w.id).status === 'ended', 15_000);
+      const at = Date.now();
+      let back = false;
+      while (!back && Date.now() - at < 75_000) { await sleep(500); back = sessionOf(w.id).status === 'live'; }
+      row('D 关闭', `正忙时关掉派出的 ${w.label}：关掉，之后不再冒出来`, running && over && !back, `${running ? '' : 'WAS NOT BUSY; '}${text?.replaceAll('\n', ' ').slice(0, 160)}; ${!over ? 'NOT ENDED' : back ? `BACK after ${secs(Date.now() - at)}` : 'still ended after 75 s'}`);
+    }));
   },
 };
 
