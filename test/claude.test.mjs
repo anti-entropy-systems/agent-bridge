@@ -187,6 +187,21 @@ test('a message from the user at the dashboard says so, and its answer goes back
   await stop();
 });
 
+test('who is asked something in an answer is told that the other does not see what it says', { skip: live }, async () => {
+  const claude = await fakeClaude();
+  const { core, addCodex, stop } = await bridge();
+  const { session } = await addCodex();
+  const id = `claude:${claude.sessionId}`;
+  const told = await core.send({ from: id, to: session.id, body: 'the build is over' });
+  await core.send({ from: session.id, to: id, body: 'thanks', replyTo: told.id });
+  const again = await core.send({ from: id, to: session.id, body: 'and the tests too' });
+  await core.send({ from: session.id, to: id, body: 'how many?', replyTo: again.id });
+  await core.send({ from: session.id, to: id, body: 'is it raining?' });
+  const texts = await until('the frames', () => claude.frames.length >= 3 && claude.frames.map((f) => f.message.content));
+  assert.deepEqual(['thanks', 'how many?', 'is it raining?'].map((t) => /SendMessage/.test(texts.find((x) => x.includes(t)))), [false, true, false]);
+  await stop();
+});
+
 test('a message is confirmed by the transcript, not by its arrival in the queue', { skip: live }, async () => {
   const claude = await fakeClaude({ status: 'busy' });
   const { core, store, adapter, addCodex, stop } = await bridge();

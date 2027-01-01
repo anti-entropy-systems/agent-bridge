@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { cleanEnv } from '../client.mjs';
-import { BridgeError, HUMAN, NeedsUser, labelOf, noticeOf, oneLine } from '../core.mjs';
+import { BridgeError, GROUP, HUMAN, NeedsUser, labelOf, noticeOf, oneLine } from '../core.mjs';
 import { trustFolder } from './claude-trust.mjs';
 import { MARK, Registry, claudeFolders, claudeProgram, envFor, settingsFile } from './claude-registry.mjs';
 import { endProgram } from '../end-program.mjs';
@@ -528,10 +528,13 @@ export default function create({ core, log, config, kv }) {
       const from = sender.agent === 'claude'
         ? { pipe: sender.meta.pipe, name: sender.name ?? sender.nativeId.slice(0, 8) }
         : { pipe: (await avatarFor(sender)).pipe, name: labelOf(sender) };
+      // What it says at the end of its turn is passed on to who asks, but not to who was asked by it and asks back.
+      const back = ![HUMAN, GROUP].includes(sender.agent) && /[?？]/.test(message.body) && core.isAnswer(message);
+      const body = back ? `${message.body}\n\n${say('claude asked back')}` : message.body;
       const look = transcript && { session: session.id, file: transcript, offset: sizeOf(transcript) };
       try {
         await post(pipe, tokenFor(session), {
-          msg_id: message.id, type: 'user', message: { role: 'user', content: wrap(from.pipe, from.name, message.body) },
+          msg_id: message.id, type: 'user', message: { role: 'user', content: wrap(from.pipe, from.name, body) },
           priority: 'next', from: `uds:${from.pipe}`,
         });
       } catch (error) {

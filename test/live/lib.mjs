@@ -23,7 +23,7 @@ export const log = (...a) => console.log(`[${LANE} ${((Date.now() - t0) / 1000).
 export const nameOf = (tag) => `zz-${LANE}-${tag}`;
 
 export async function api(method, path, body) {
-  const r = await fetch(`http://127.0.0.1:47788${path}`, { method, headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: body && JSON.stringify(body) });
+  const r = await fetch(`http://127.0.0.1:47788${path}`, { method, headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: body && JSON.stringify(body), signal: AbortSignal.timeout(90_000) });
   const j = await r.json();
   if (!r.ok) throw new Error(j.error);
   return j;
@@ -180,16 +180,18 @@ export const screen = (pid) => con(pid, 'read').replace(/\n{3,}/g, '\n\n').trim(
 export const kill = (pid) => spawnSync('taskkill', ['/T', '/F', '/PID', String(pid)], { encoding: 'utf8' }).status === 0;
 const live = async () => (await api('GET', '/api/sessions?limit=500')).sessions;
 /** The session that belongs to a window of ours: it carries our name, or was opened with it. Never one of somebody else. */
-async function opened(agent, pid, name, ms = 40_000) {
-  const s = await until(async () => (await live()).find((x) => x.agent === agent && (x.name === name || JSON.stringify(recordOf(x.id).slice(0, 30)).includes(`${name}:`))), ms);
+async function opened(agent, open, name, ms = 40_000) {
+  const before = new Set((await live()).map((x) => x.id)); // a run that was cut off may have left one of the same name
+  const pid = open();
+  const s = await until(async () => (await live()).find((x) => !before.has(x.id) && x.agent === agent && (x.name === name || JSON.stringify(recordOf(x.id).slice(0, 30)).includes(`${name}:`))), ms);
   if (s) created(agent, s.id);
   return { pid, id: s?.id, session: s, name };
 }
 export async function openClaude(tag, args = [], cwd = WORK, model = MODELS.claude.model) {
-  return opened('claude', openWindow(claudeProgram(), ['--name', nameOf(tag), '--model', affordable(model), '--dangerously-skip-permissions', ...args], cwd), nameOf(tag));
+  return opened('claude', () => openWindow(claudeProgram(), ['--name', nameOf(tag), '--model', affordable(model), '--dangerously-skip-permissions', ...args], cwd), nameOf(tag));
 }
 /** `plain`: without the launcher of the bridge, as an editor or an old window. */
 export async function openCodex(tag, { plain = false, args = [], model = MODELS.codex.model, prompt = `${nameOf(tag)}: ${READY}` } = {}) {
   const file = plain ? findCodex().program : join(homedir(), '.local/bin/codex.cmd');
-  return opened('codex', openWindow(file, ['-m', affordable(model), '-c', `model_reasoning_effort=${MODELS.codex.effort}`, ...args, prompt], CODEX_DIR), nameOf(tag));
+  return opened('codex', () => openWindow(file, ['-m', affordable(model), '-c', `model_reasoning_effort=${MODELS.codex.effort}`, ...args, prompt], CODEX_DIR), nameOf(tag));
 }

@@ -166,18 +166,22 @@ const parts = {
     let lead = 1900; // so much later a window is opened for its conversation to begin together with the one after /clear; corrected each time
     for (let round = 0, here = a.id, line = a.id; round < 5; round += 1) {
       await idle(here);
+      log(`round ${round}: a window opens ${lead} ms after /clear`);
       typeMeanwhile(a.pid, '/clear\r');
       await sleep(lead);
       const fresh = await openCodex(`col-n${round}`, { prompt: `${nameOf(`col-n${round}`)}: Reply with exactly: READY` });
       windows.push(fresh);
+      log(`opened ${fresh.pid}: ${fresh.id}`);
       entered(a.pid, '/clear\r');
+      log('cleared');
       const now = await shownIn(a, `COL-${round}-${RUN}`);
       if (!fresh.id || lineage(fresh.id) !== fresh.id) wrong.push(`round ${round}: the new window counts as ${fresh.id ? lineage(fresh.id) : 'nothing'}`);
       if (!now || lineage(now) !== line) wrong.push(`round ${round}: the cleared window counts as ${now ? lineage(now) : 'nothing'} instead of ${line}`);
       if (!fresh.id || !now) break;
       [here, line] = [now, lineage(now)];
       gaps.push(bornAt(fresh.id) - bornAt(now));
-      lead = Math.max(0, lead - gaps.at(-1));
+      log(`now ${now}, apart by ${gaps.at(-1)} ms`);
+      lead = Math.min(6000, Math.max(0, lead - gaps.at(-1)));
     }
     row('B /clear', 'Codex 窗口：同一时刻另开窗口，各算各的（5 次）', !wrong.length && gaps.length === 5, `${wrong.join('; ') || 'all right'}; apart by ${gaps.join(', ')} ms`);
   },
