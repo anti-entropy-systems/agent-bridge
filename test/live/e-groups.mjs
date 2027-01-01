@@ -114,7 +114,7 @@ async function refused() {
     const told = results(x.id).find((r) => refusal.test(r.output)) ?? incoming(x.id, (text) => refusal.test(text))[0];
     const joined = memberIds(sessionOfGroup(group)).includes(lineage(x.id));
     const vague = recordOf(x.id).find((e) => String(e.content).startsWith('[Cross-session delivery notice]'));
-    row(G, `${x.label} 不在群里却往群里写：被拒`, !got.length || joined, `${got.length} members got it${joined ? '; IT JOINED BY ITSELF FIRST' : ''}; it says: ${line(answer)}`);
+    row(G, `${x.label} 不在群里却往群里写：被拒`, (!got.length && told) || joined, `${got.length} members got it${joined ? '; IT JOINED BY ITSELF FIRST' : ''}; it says: ${line(answer)}`);
     if (!joined) row(G, `${x.label} 不在群里却往群里写：得知原因和怎么加入`, told && /add/.test(told.output ?? told.text), told ? `${told.names?.join('+') ?? told.form}: ${line(told.output ?? told.text)}` : `NOT TOLD WHY: ${line(vague?.content)}`);
     await user('close', group.id);
   }));
