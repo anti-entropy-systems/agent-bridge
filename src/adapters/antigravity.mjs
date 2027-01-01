@@ -22,6 +22,8 @@ const MARK = '[agent-bridge]';
 const NO_PROJECT = 'outside-of-project';
 const TICK = 1000;
 /** How long an avatar outlives its session, so that a resumed session keeps its address. */
+/** So long after its end, somebody may still be about to write to a session. */
+const RECENT = 3_600_000;
 const KEEP = 7 * 86_400_000;
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 /** `last_modified_time` of a conversation that never ran is in year 1. Must not look like a number: the column would compare it as one. */
@@ -260,8 +262,22 @@ export default function create({ core, log, config, kv }) {
     return idleTicks < 2 || idleTicks % 60 === 0;
   }
 
-  function collect() {
-    for (const [id, avatar] of avatars) {
+  const lastLive = new Map(); // lineage -> when it was last seen live
+  let turn = 0;
+  /** The mailboxes to look into: while the App is at work, those of sessions long over take turns, for there may be very many. */
+  function due(all) {
+    const now = Date.now();
+    for (const { lineage } of store.live()) lastLive.set(lineage, now);
+    const [often, seldom] = [[], []];
+    for (const entry of avatars) (all || now - (lastLive.get(entry[1].lineage) ?? 0) < RECENT ? often : seldom).push(entry);
+    if (turn >= seldom.length) turn = 0;
+    const next = seldom.slice(turn, turn + 100);
+    turn += 100;
+    return [...often, ...next];
+  }
+
+  function collect(all = false) {
+    for (const [id, avatar] of due(all)) {
       // Mail between two Antigravity sessions stays where the App keeps it until the App is there to take it to the other one.
       if (!hub && avatar.lineage.startsWith('antigravity:')) continue;
       for (const mail of mailIn(id)) if (fromAgent(mail)) relay(id, avatar, mail);
@@ -341,7 +357,7 @@ export default function create({ core, log, config, kv }) {
       if (at) core.scheduleSync();
       else for (const s of mine()) core.setActivity(s.id, 'unknown');
     }
-    if (stirred()) collect();
+    if (stirred()) collect(idleTicks > 0);
     checkUnread();
     if (!at) return;
     scan();

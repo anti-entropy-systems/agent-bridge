@@ -390,6 +390,29 @@ test('the end of the turn before, noticed late, is no answer to a new question',
   assert.deepEqual(claude.got.map((g) => g.body), ['first', 'second']);
 });
 
+test('mail to sessions long over is found among hundreds of them, at work and at rest', async () => {
+  const first = await setup();
+  const { app, store } = first;
+  const id = app.add({ status: RUNNING });
+  await until('registration', () => store.session(idOf(id)));
+  await first.stop();
+  const kv = store.kv('antigravity');
+  const boxes = Array.from({ length: 350 }, (_, i) => {
+    const box = app.add({ at: NEVER });
+    store.insertSession({ id: `claude:old${i}`, agent: 'claude', nativeId: `old${i}`, kind: 'session', lineage: `claude:old${i}`, activity: 'unknown', createdAt: Date.now() });
+    store.updateSession(`claude:old${i}`, { status: 'ended', endedAt: Date.now() });
+    kv.set(`avatar:${box}`, { lineage: `claude:old${i}`, project: 'outside-of-project', title: 'x' });
+    return box;
+  });
+  (await bridge(app, store)).claude.result = new Error('it is over');
+  const told = (n) => app.mail(id).filter((m) => m.sender === 'system').length >= n;
+  app.post(boxes[340], id, 'while at work');
+  await until('word that it was not delivered', () => told(1));
+  app.set(id, { status: IDLE, last_modified_time: stamp() });
+  app.post(boxes[170], id, 'the last thing');
+  await until('word on the other', () => told(2));
+});
+
 test('an avatar the user has deleted holds up no other, and is opened again when needed', async () => {
   const { app, core, store, outsider } = await setup();
   const other = core.upsertSession({ agent: 'claude', nativeId: randomUUID(), name: 'second', cwd: '/x' });
