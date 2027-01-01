@@ -118,7 +118,7 @@ const parts = {
   /** The model of the next turn, by the agent's own record of that turn. */
   async engine() {
     const [list, cb, xb] = await Promise.all([all('eng'), boss('claude', 'eng-cb'), boss('codex', 'eng-xb')]);
-    const NEW = { claude: 'sonnet', codex: 'gpt-6-luna', antigravity: 'pro' };
+    const NEW = { claude: 'sonnet', codex: 'gpt-6-luna', antigravity: 'flash_lite' };
     const modelOf = (id) => {
       const list2 = recordOf(id).map((e) => (agentOf(id) === 'claude' ? e.type === 'assistant' && e.message.model : agentOf(id) === 'codex' ? e.type === 'turn_context' && `${e.payload.model} ${e.payload.effort ?? ''}` : e.type === 'PLANNER_RESPONSE' && e.model)).filter((m) => m && m !== '<synthetic>');
       return list2.at(-1);

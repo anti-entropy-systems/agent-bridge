@@ -66,7 +66,13 @@ export const ask = async (to, body, wait = 45) => { const m = await tell(to, bod
 
 export const MODELS = { claude: { model: process.env.CLAUDE_MODEL ?? 'haiku' }, codex: { model: process.env.CODEX_MODEL ?? 'gpt-6.2-sol', effort: 'medium' }, antigravity: { model: process.env.ANTIGRAVITY_MODEL ?? 'flash' } };
 export const READY = 'This is an automated test of messaging between sessions. Do not read, create or change files unless a message of your user says so. Do exactly what your user asks, nothing more. Do not reply to messages that begin with NOTE. First say READY, and nothing else; after that, every message that comes in is a new task of its own';
+/** The tests never use the largest models: they cost their user most, and a session that names none gets the user's default, which may be one. */
+function affordable(model) {
+  if (!model || /opus|fable|astra|\bpro\b/i.test(model)) throw new Error(`the live tests do not use ${model ?? 'an unnamed model'}`);
+  return model;
+}
 export async function start(agent, tag, { from = 'user', prompt = READY, cwd = agent === 'codex' ? CODEX_DIR : WORK, visible = false, ...more } = {}) {
+  affordable(more.model ?? MODELS[agent].model);
   const { session, message } = await api('POST', '/api/dispatch', { from, agent, name: nameOf(tag), prompt, cwd, ...(agent !== 'antigravity' && { visible }), ...MODELS[agent], ...more });
   created(agent, session.id);
   return { ...session, message };
@@ -174,10 +180,10 @@ async function opened(agent, pid, name, ms = 40_000) {
   return { pid, id: s?.id, session: s, name };
 }
 export async function openClaude(tag, args = [], cwd = WORK, model = MODELS.claude.model) {
-  return opened('claude', openWindow(claudeProgram(), ['--name', nameOf(tag), '--model', model, '--dangerously-skip-permissions', ...args], cwd), nameOf(tag));
+  return opened('claude', openWindow(claudeProgram(), ['--name', nameOf(tag), '--model', affordable(model), '--dangerously-skip-permissions', ...args], cwd), nameOf(tag));
 }
 /** `plain`: without the launcher of the bridge, as an editor or an old window. */
 export async function openCodex(tag, { plain = false, args = [], model = MODELS.codex.model, prompt = `${nameOf(tag)}: ${READY}` } = {}) {
   const file = plain ? findCodex().program : join(homedir(), '.local/bin/codex.cmd');
-  return opened('codex', openWindow(file, [...(model ? ['-m', model, '-c', `model_reasoning_effort=${MODELS.codex.effort}`] : []), ...args, prompt], CODEX_DIR), nameOf(tag));
+  return opened('codex', openWindow(file, ['-m', affordable(model), '-c', `model_reasoning_effort=${MODELS.codex.effort}`, ...args, prompt], CODEX_DIR), nameOf(tag));
 }

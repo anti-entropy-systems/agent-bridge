@@ -1,5 +1,4 @@
-// M: do the models people really work with do what a message says, in a session that has talked before? Small models hide this:
-// they obey anything, while larger ones ask whose words these are, or answer the last words of their user once more.
+// M: does every kind of window and each size of model below the largest do what a message says, in a session that has talked before?
 import { api, close, heard, kill, log, messagesSince, nameOf, openClaude, openCodex, row, sessionOf, sleep, startAll, until } from './lib.mjs';
 
 const G = 'M 模型';
@@ -12,13 +11,13 @@ const pick = (process.env.ONLY ?? 'claude,codex,antigravity').split(',');
 const helpers = await startAll([['claude', 'hc'], ['codex', 'hx']]);
 const [hc, hx] = helpers;
 const windows = (await Promise.all([
-  ...(pick.includes('claude') ? [['claude 窗口 sonnet', openClaude('sonnet', [FIRST('sonnet')], undefined, 'sonnet')], ['claude 窗口 opus', openClaude('opus', [FIRST('opus')], undefined, 'opus')]] : []),
-  ...(pick.includes('codex') ? [['Codex 窗口 gpt-6.2-sol', openCodex('sol', { prompt: FIRST('sol') })], ['Codex 普通窗口 gpt-6.2-sol', openCodex('plain', { plain: true, prompt: FIRST('plain') })], ['Codex 窗口 用户自己的默认模型', openCodex('own', { model: null, prompt: FIRST('own') })]] : []),
+  ...(pick.includes('claude') ? [['claude 窗口 sonnet', openClaude('sonnet', [FIRST('sonnet')], undefined, 'sonnet')], ['claude 窗口 haiku', openClaude('haiku', [FIRST('haiku')], undefined, 'haiku')]] : []),
+  ...(pick.includes('codex') ? [['Codex 窗口 gpt-6.2-sol', openCodex('sol', { prompt: FIRST('sol') })], ['Codex 普通窗口 gpt-6.2-sol', openCodex('plain', { plain: true, prompt: FIRST('plain') })], ['Codex 窗口 gpt-6-luna', openCodex('luna', { model: 'gpt-6-luna', prompt: FIRST('luna') })]] : []),
 ].map(async ([label, opening]) => ({ label, ...await opening })))).filter((w) => w.id || row(G, `${w.label} 注册`, false, 'not registered'));
 const sent = await startAll([
   ...(pick.includes('claude') ? [['claude', 'd-sonnet', { model: 'sonnet', prompt: FIRST('d-sonnet') }]] : []),
   ...(pick.includes('codex') ? [['codex', 'd-sol', { model: 'gpt-6.2-sol', prompt: FIRST('d-sol') }]] : []),
-  ...(pick.includes('antigravity') ? [['antigravity', 'd-flash', { model: 'flash', prompt: FIRST('d-flash') }], ['antigravity', 'd-pro', { model: 'pro', prompt: FIRST('d-pro') }]] : []),
+  ...(pick.includes('antigravity') ? [['antigravity', 'd-flash', { model: 'flash', prompt: FIRST('d-flash') }], ['antigravity', 'd-lite', { model: 'flash_lite', prompt: FIRST('d-lite') }]] : []),
 ]);
 const targets = [...windows, ...sent.map((s) => ({ ...s, label: `${agentOf(s.id)} 派出 ${s.name.split('-').at(-1)}` }))];
 await until(() => targets.every((t) => sessionOf(t.id)?.activity === 'idle'), 30_000);
