@@ -15,6 +15,7 @@ export function pathWithPrograms() {
   return [process.platform === 'win32' ? folder : join(folder, 'bin'), process.env.PATH].join(delimiter);
 }
 
+/** The first start of a large program takes long, above all where each new file is searched for viruses. It is not to be taken for a fault. */
 function download() {
   if (existsSync(folder)) return;
   const partial = `${folder}.partial`;
@@ -24,6 +25,7 @@ function download() {
     try { execFileSync(`npm install -g --prefix "${partial}" --allow-scripts=@anthropic-ai/claude-code ${wanted.join(' ')}`, { shell: true, stdio: 'inherit' }); break; } catch (error) { if (tries === 3) throw error; }
   }
   renameSync(partial, folder);
+  for (const name of ['claude', 'codex']) execFileSync(`${name} --version`, { shell: true, stdio: 'inherit', env: { ...process.env, PATH: pathWithPrograms() } });
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) download();

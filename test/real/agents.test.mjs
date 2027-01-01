@@ -8,7 +8,7 @@ import { DISPATCH, answer, at, cleanUp, endLeads, heard, lead, order, until } fr
 
 const { call } = await import('../../src/client.mjs');
 
-before(() => call('GET', '/health', undefined, { timeout: 20_000 }));
+before(() => call('GET', '/health', undefined, { timeout: 60_000 }));
 after(async () => { await endLeads(); await call('POST', '/stop', {}, { start: false }).catch(() => {}); await cleanUp(); });
 
 const tool = async (name, args) => (await call('POST', '/tool', { name, args }, { timeout: 60_000 })).text;

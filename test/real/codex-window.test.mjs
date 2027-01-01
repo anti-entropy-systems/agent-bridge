@@ -38,7 +38,7 @@ const write = async (to, body) => (await api('POST', '/api/messages', { from: 'u
 
 let window;
 let boss;
-before(async () => { codex('plugin', 'marketplace', 'add', root); codex('plugin', 'add', 'agent-bridge@anti-entropy'); await call('GET', '/health', undefined, { timeout: 20_000 }); });
+before(async () => { codex('plugin', 'marketplace', 'add', root); codex('plugin', 'add', 'agent-bridge@anti-entropy'); await call('GET', '/health', undefined, { timeout: 60_000 }); });
 after(async () => { await window?.close(); await endLeads(); await call('POST', '/stop', {}, { start: false }).catch(() => {}); await cleanUp(); });
 
 test('it is a session like any other, idle and busy', async () => {

@@ -90,6 +90,8 @@ export async function createWorld({ loopGuard } = {}) {
       else if (call === 'tell') await person.tell(input.to ?? from, input.text);
       else (person.results ??= []).push(await person.use(call, input));
     }
+    // No model answers before the bridge is done with handing over what it answers.
+    await until('the message is handed over', () => !store.messagesIn('sending').some((m) => m.to === person.id));
     return words;
   }
   /** What a tool answers this session: its text, or what went wrong. */
