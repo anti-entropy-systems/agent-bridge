@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
-## [1.0.0-alpha.37] - 2026-12-31
+## [1.0.0-alpha.38] - 2026-12-31
 
 ### Added
 - The dashboard is back: `agent-bridge dashboard` shows messages, sessions and the session graph live, and you can write to agents and answer them there. What you write is marked as coming from you.
@@ -23,7 +23,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - macOS and Linux, tested there with the real Claude Code and Codex. The Antigravity App could only be tested on Windows.
 - Sessions of several Claude Code accounts see and message each other (`AGENT_BRIDGE_CLAUDE_DIRS`, `claude.dirs`).
 - `terminal` in `config.json` chooses the terminal that dispatch opens windows in, on macOS and Linux.
-- `npm run test:real` tests with the installed Claude Code and Codex, without an account.
+- `npm run test:real` tests with the real Claude Code and Codex, which it downloads for itself, without an account.
 
 ### Changed
 - An agent cannot start a session with more rights than it has itself.

@@ -28,3 +28,6 @@ export function nameInFolder(agent, cwd, problem = () => {}) {
   }
   return undefined;
 }
+
+/** The name of a group as it stands in its address, which has no spaces. Who made one as "our team" goes on calling it that. */
+export const spelled = (name) => name.trim().replace(/\s+/g, '-');

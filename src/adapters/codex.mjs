@@ -631,6 +631,8 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
 
   async function hand(session, source, text, clientUserMessageId) {
     await connect();
+    // The server keeps the thread for a while, and would let it work for nobody.
+    if (session.status !== 'live' && session.meta.window && !session.meta.headless && !isRunning(session.meta.window)) throw new BridgeError(say('ended', { id: session.id }));
     if (!loaded.has(session.nativeId)) {
       if (session.meta.headless) await wake(session);
       else {

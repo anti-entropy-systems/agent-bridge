@@ -123,7 +123,7 @@ agent-bridge dispatch codex "审一下最近一次提交" --wait 600 -- --search
 
 ```
 npm test
-npm run test:real    用本机装的 Claude Code 和 Codex 测试，模型由替身扮演；设 AGENT_BRIDGE_VISIBLE=1 会连窗口一起测
+npm run test:real    用真的 Claude Code 和 Codex 测试（自己下载，不用本机装的），模型由替身扮演；设 AGENT_BRIDGE_VISIBLE=1 会连窗口一起测
 agent-bridge install --from <文件夹或 owner/repo@branch>
 ```
 

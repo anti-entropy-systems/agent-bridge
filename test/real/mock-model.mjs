@@ -9,7 +9,7 @@ import { createServer } from 'node:http';
 
 const ORDERS = /\[\[(call|say|hang) /;
 
-function* ordersIn(text) {
+export function* ordersIn(text) {
   for (let at = 0; ;) {
     const found = ORDERS.exec(text.slice(at));
     if (!found) return;

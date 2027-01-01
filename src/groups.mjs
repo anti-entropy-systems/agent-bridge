@@ -1,7 +1,7 @@
 // A group chat is a session that hands on what a member writes to it to all the others. To the agents it is an address like any
 // other, so they write to it, and answer it, with whatever they use for sessions.
 import { BridgeError, excerpt, GROUP, HUMAN, NeedsUser, withoutAdvice } from './core.mjs';
-import { usable } from './names.mjs';
+import { spelled, usable } from './names.mjs';
 import { say } from './text.mjs';
 
 /** A group none of whose members is there any more is closed after this long without a message. */
@@ -19,7 +19,8 @@ export class Groups {
 
   /** The live group of that name or id. */
   find(ref) {
-    const named = this.live().filter((g) => [g.id, g.nativeId, g.name].some((name) => name.toLowerCase() === String(ref).toLowerCase()));
+    const wanted = spelled(String(ref)).toLowerCase();
+    const named = this.live().filter((g) => [g.id, g.nativeId, g.name].some((name) => name.toLowerCase() === wanted));
     const group = named[0] ?? this.core.resolve(ref);
     if (group.agent !== GROUP) throw new BridgeError(say('no group', { id: group.id }));
     if (group.status !== 'live') throw new BridgeError(say('group closed', { id: group.id }));
@@ -28,7 +29,7 @@ export class Groups {
 
   /** `by` is the session that asks for it, and is in it unless it is the user, who reads every group on the dashboard. */
   create({ name, members = [], by }) {
-    const clean = usable(name)?.replace(/\s+/g, '-');
+    const clean = usable(name) && spelled(usable(name));
     if (!clean) throw new BridgeError(say('group name'));
     const taken = this.live().find((g) => g.name.toLowerCase() === clean.toLowerCase());
     if (taken) throw new BridgeError(say('group exists', { id: taken.id }));

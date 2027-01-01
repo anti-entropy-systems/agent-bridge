@@ -8,6 +8,7 @@ import { delimiter, join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { claudeProgram } from '../../src/adapters/claude-registry.mjs';
 import { startMock } from './mock-model.mjs';
+import { pathWithPrograms } from './programs.mjs';
 
 export const root = join(import.meta.dirname, '..', '..');
 // Codex wants its home outside the system's temporary folder.
@@ -22,6 +23,7 @@ const LOG = at('window.log');
 for (const key of Object.keys(process.env)) if (/^(CLAUDE|ANTHROPIC|OPENAI|CODEX|AGENT_BRIDGE_(?!VISIBLE|KEEP))/.test(key)) delete process.env[key];
 export const PORT = 40_000 + 2 * Math.floor(Math.random() * 3500);
 Object.assign(process.env, {
+  PATH: pathWithPrograms(),
   AGENT_BRIDGE_HOME: at('bridge'), AGENT_BRIDGE_PORT: String(PORT), AGENT_BRIDGE_ADAPTERS: 'claude,codex', AGENT_BRIDGE_LANG: 'en',
   // Without this the bridge would also serve the real ~/.claude.
   AGENT_BRIDGE_CLAUDE_DIRS: [at('claude'), at('claude-2')].join(delimiter), CLAUDE_CONFIG_DIR: at('claude'), CODEX_HOME: at('codex'),

@@ -10,116 +10,17 @@ import { after, test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Core } from '../src/core.mjs';
 import { Store } from '../src/store.mjs';
+import { appServer, cleanUp, HOME, record, serverFrame } from './stand-ins/codex.mjs'; // sets CODEX_HOME, which the adapter reads when it loads
 
-// The adapter reads CODEX_HOME when it loads, so it must point away from the real one before that.
-const HOME = mkdtempSync(join(tmpdir(), 'agent-bridge-codex-'));
-process.env.CODEX_HOME = join(HOME, 'codex-home');
-mkdirSync(process.env.CODEX_HOME);
-// An npm install of Codex for the adapter to find, whatever this machine has.
-const NPM = join(HOME, 'npm', 'node_modules', '@openai');
-for (const [file, text] of [
-  ['codex/bin/codex.js', ''], ['codex/package.json', '{"name":"@openai/codex"}'],
-  [`codex-${process.platform}-${process.arch}/package.json`, '{"version":"0.180.0"}'], [`codex-${process.platform}-${process.arch}/vendor/native/bin/codex.exe`, ''],
-]) { mkdirSync(join(NPM, file, '..'), { recursive: true }); writeFileSync(join(NPM, file), text); }
-process.env.PATH = join(HOME, 'npm') + delimiter + process.env.PATH;
 const { default: create, envelope, wordsFor } = await import('../src/adapters/codex.mjs');
 const { completeServer, frames, heads, permitMessages, skipCatalogue, startRelay, textFrame, useEnvironment, windowArgs } = await import('../src/adapters/codex-window.mjs');
 
 const cleanups = [];
-after(async () => { for (const clean of cleanups.reverse()) await clean(); rmSync(HOME, { recursive: true, force: true, maxRetries: 5 }); });
+after(async () => { for (const clean of cleanups.reverse()) await clean(); await cleanUp(); });
 
 async function until(check, what, timeout = 5000) {
   for (const end = Date.now() + timeout; Date.now() < end; await sleep(10)) { const found = await check(); if (found) return found; }
   throw new Error(`never happened: ${what}`);
-}
-
-/** A stand-in for `codex app-server`: the handshake, the calls the adapter makes, and notices on demand. */
-async function appServer() {
-  const threads = new Map();
-  const calls = [];
-  const sockets = new Set();
-  const fake = {
-    threads, calls, queue: new Map(), version: '0.180.0', pid: 1e9, refuse: null,
-    notify(method, params) {
-      const frame = textFrame(JSON.stringify({ method, params }));
-      for (const socket of sockets) socket.write(frame);
-    },
-    open(id, extra = {}) {
-      const thread = { id, cwd: 'C:\\w', name: null, status: { type: 'idle' }, source: 'vscode', threadSource: 'user', ephemeral: false, items: [], turns: [], ...extra };
-      threads.set(id, thread);
-      return thread;
-    },
-    start(id, extra) { fake.notify('thread/started', { thread: fake.open(id, extra) }); },
-    close(id, how = 'closed') {
-      threads.get(id).status = { type: 'notLoaded' };
-      fake.notify('thread/status/changed', { threadId: id, status: { type: 'notLoaded' } });
-      fake.notify(`thread/${how}`, { threadId: id });
-    },
-    status(id, type) { threads.get(id).status = { type }; fake.notify('thread/status/changed', { threadId: id, status: { type } }); },
-    drop() { for (const socket of sockets) socket.destroy(); },
-  };
-  /** How a message stands in the thread once it has been read. */
-  fake.taken = ({ clientUserMessageId, input }) => ({ type: 'userMessage', clientId: clientUserMessageId, content: input });
-  const answer = (method, params) => {
-    const thread = threads.get(params.threadId);
-    switch (method) {
-      case 'initialize': return { userAgent: `agent_bridge/${fake.version} (x)`, codexHome: process.env.CODEX_HOME };
-      case 'server/diagnostics': return { process: { id: fake.pid } };
-      case 'thread/loaded/list': return { data: [...threads.values()].filter((t) => t.status.type !== 'notLoaded').map((t) => t.id), nextCursor: null };
-      case 'thread/read': if (!thread) throw new Error('no such thread'); return { thread };
-      case 'thread/resume': if (!thread.items.length) throw new Error('no rollout found'); thread.status = { type: 'idle' }; return { thread };
-      case 'thread/start': return { thread: fake.open(`new-${threads.size}`, { cwd: params.cwd, threadSource: params.threadSource, ...(fake.startLag && { status: { type: 'notLoaded' }, path: record('new').path }) }) };
-      case 'thread/items/list': return { data: thread.items.map((item) => ({ item })).reverse() };
-      case 'thread/turns/list': return { data: params.itemsView ? thread.turns.slice(-1) : [{ id: 't', status: fake.slow || thread.status.type === 'active' ? 'inProgress' : 'interrupted' }] };
-      case 'model/list': return { data: [{ id: 'gpt-6-luna', model: 'gpt-6-luna', hidden: false }] };
-      case 'turn/start':
-        if (fake.refuse) throw Object.assign(new Error('refused'), { code: fake.refuse });
-        if (!fake.swallow) thread.items.push(fake.taken(params));
-        return { turn: { id: 't' } };
-      case 'thread/queue/add': {
-        if (fake.refuse) throw Object.assign(new Error('refused'), { code: fake.refuse });
-        const queuedSubmission = { id: `q${fake.queue.size}`, ...params };
-        fake.queue.set(queuedSubmission.id, queuedSubmission);
-        return { queuedSubmission };
-      }
-      case 'thread/queue/delete': return { deleted: fake.queue.delete(params.queuedSubmissionId) };
-      case 'config/read': return { config: { projects: fake.projects ?? {} } };
-      default: return {};
-    }
-  };
-  const http = createServer((req, res) => res.end('ok'));
-  http.on('upgrade', (req, socket) => {
-    const accept = createHash('sha1').update(`${req.headers['sec-websocket-key']}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest('base64');
-    fake.auth = req.headers.authorization;
-    socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
-    sockets.add(socket);
-    socket.on('close', () => sockets.delete(socket)).on('error', () => {});
-    socket.on('data', frames((frame) => {
-      if (frame.opcode === 8) return socket.destroy();
-      const { id, method, params } = JSON.parse(frame.text());
-      calls.push({ method, params });
-      if (id === undefined) return undefined;
-      let body;
-      try { body = { id, result: answer(method, params) }; } catch (error) { body = { id, error: { code: error.code ?? -32600, message: error.message } }; }
-      const send = () => socket.write(serverFrame(JSON.stringify(body)));
-      if (method === 'thread/start' && fake.startLag) return setTimeout(() => { body.result.thread.status = { type: 'idle' }; body = { id, result: body.result }; send(); }, fake.startLag);
-      return method === 'thread/items/list' && fake.lag ? setTimeout(send, fake.lag) : send();
-    }));
-  });
-  fake.notify = (method, params) => { for (const socket of sockets) socket.write(serverFrame(JSON.stringify({ method, params }))); };
-  await new Promise((done) => http.listen(0, '127.0.0.1', done));
-  cleanups.push(() => { fake.drop(); return new Promise((done) => http.close(done)); });
-  fake.port = http.address().port;
-  return fake;
-}
-
-/** What a server sends: the same frame without the mask. */
-function serverFrame(text) {
-  const masked = textFrame(text);
-  const at = masked.length - Buffer.byteLength(text);
-  const head = Buffer.from(masked.subarray(0, at - 4));
-  head[1] &= 0x7f;
-  return Buffer.concat([head, masked.subarray(at)]);
 }
 
 async function setup({ server, store = new Store(':memory:'), before, held } = {}) {
@@ -142,18 +43,6 @@ async function setup({ server, store = new Store(':memory:'), before, held } = {
   const live = (id) => until(() => (session(id)?.status === 'live' ? session(id) : null), `${id} is registered`);
   const send = (to, body) => core.send({ from: 'claude:boss', to: `codex:${to}`, body });
   return { server, store, core, adapter, got, notices, session, live, send };
-}
-
-/** The file a Codex window keeps about its thread. */
-function record(name) {
-  const path = join(HOME, `${name}-${Math.random()}.jsonl`);
-  const write = (payload) => appendFileSync(path, `${JSON.stringify({ timestamp: 't', type: 'event_msg', payload })}\n`);
-  write({ type: 'task_started' });
-  return {
-    path, write,
-    read: ({ clientUserMessageId: id }) => { write({ type: 'task_started' }); write({ type: 'item_completed', item: { type: 'UserMessage', client_id: id } }); },
-    end: (text) => write({ type: 'task_complete', last_agent_message: text }),
-  };
 }
 
 test('a window opened without the launcher gets messages from the queue, and its last words are the answer', async () => {
@@ -512,7 +401,7 @@ test('who gets an answer is told that the other does not see what it says to it'
   await core.send({ from: 'codex:one', to: 'claude:boss', body: 'the build is red' });
   await send('one', 'which one?');
   const { params } = server.calls.findLast((c) => c.method === 'turn/start');
-  assert.match(params.input[0].text, /not from your user\. It does not see what you say here: if it asks you something, reply with send_message:\n\nwhich one\?/);
+  assert.match(params.input[0].text, /not from your user\. It does not see what you say here\. Reply with send_message only if it asks you something:\n\nwhich one\?/);
 });
 
 test('a message from the user at the dashboard says so, and can be answered', async () => {

@@ -1,89 +1,31 @@
-// The Claude side here is a stand-in that speaks the real wire format over real sockets, in a throwaway config folder.
-// AGENT_BRIDGE_LIVE=1 adds a check against the installed Claude Code; it uses no tokens.
+// The Claude side here is a stand-in, see stand-ins/claude.mjs.
 import assert from 'node:assert/strict';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { once } from 'node:events';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { connect, createServer } from 'node:net';
-import { homedir, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { after, test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { avatars, cleanUp, dir, entries, fakeClaude, keyOf, newSocket, send, SESSIONS } from './stand-ins/claude.mjs';
 import { BridgeError, Core, NeedsUser } from '../src/core.mjs';
 import { Store } from '../src/store.mjs';
 import { modeFrom } from '../src/launch-options.mjs';
 
-const live = process.env.AGENT_BRIDGE_LIVE === '1';
-const dir = live ? process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude') : mkdtempSync(join(tmpdir(), 'bridge-claude-'));
 const home = mkdtempSync(join(tmpdir(), 'bridge-home-'));
-const SESSIONS = join(dir, 'sessions');
-// Without this the bridge would also serve the real ~/.claude.
-process.env.AGENT_BRIDGE_CLAUDE_DIRS = dir;
-if (!live) mkdirSync(SESSIONS, { recursive: true });
+const WINDOWS = process.platform === 'win32';
 const { default: create } = await import('../src/adapters/claude.mjs');
 
 const cleanups = [];
 after(async () => {
   for (const f of cleanups.reverse()) await f();
-  if (!live) rmSync(dir, { recursive: true, force: true });
+  await cleanUp();
   rmSync(home, { recursive: true, force: true });
-  if (sockets) rmSync(sockets, { recursive: true, force: true });
 });
 
 const until = async (what, probe, timeout = 5000) => {
   for (const end = Date.now() + timeout; Date.now() < end; await sleep(20)) { const hit = await probe(); if (hit) return hit; }
   throw new Error(`timed out waiting for ${what}`);
 };
-const WINDOWS = process.platform === 'win32';
-const keyOf = (pid, pipe, sessions = SESSIONS) => join(sessions, `${pid}.${createHash('sha256').update(WINDOWS ? pipe.toLowerCase() : pipe).digest('hex')}.key`);
-// Short, because the path of a Unix socket has to be.
-const sockets = WINDOWS ? null : mkdtempSync('/tmp/bridge-');
-const newSocket = () => (WINDOWS ? `\\\\.\\pipe\\LOCAL\\cc-msg-${randomBytes(16).toString('hex')}` : join(sockets, `${randomBytes(4).toString('hex')}.sock`));
-const entries = (sessions = SESSIONS) => readdirSync(sessions).filter((f) => f.endsWith('.json')).map((f) => JSON.parse(readFileSync(join(sessions, f), 'utf8')));
-const avatars = () => entries().filter((e) => e.entrypoint === 'agent-bridge');
-
-const send = (pipe, token, ...frames) => new Promise((resolve, reject) => {
-  const socket = connect(pipe, () => socket.end([{ type: 'auth', token }, ...frames].map((f) => `${JSON.stringify(f)}\n`).join('')));
-  socket.once('error', reject).once('close', resolve).resume();
-});
-
-let nextPid = 5_000_001;
-async function fakeClaude({ name = 'worker', status = 'idle', cwd = 'C:\\work', sessions = SESSIONS } = {}) {
-  const pid = nextPid++;
-  const pipe = newSocket();
-  const token = randomBytes(16).toString('hex');
-  const frames = [];
-  const server = createServer((socket) => {
-    let text = '';
-    socket.on('error', () => {}).on('data', (d) => { text += d; }).on('end', () => {
-      const [auth, ...rest] = text.split('\n').filter(Boolean).map((l) => JSON.parse(l));
-      if (auth?.token === token) frames.push(...rest);
-      socket.end();
-    });
-  });
-  server.listen(pipe);
-  await once(server, 'listening');
-  const self = {
-    pid, pipe, token, frames, sessionId: randomUUID(), transcript: join(dir, `${pid}.jsonl`),
-    write(extra = {}) {
-      writeFileSync(join(sessions, `${pid}.json`), JSON.stringify({
-        pid, sessionId: self.sessionId, cwd, name, status, version: '2.1.358', peerProtocol: 1, kind: 'interactive', entrypoint: 'cli', messagingSocketPath: pipe, ...extra,
-      }));
-    },
-    hook: (adapter, event, payload = {}, env = {}) => adapter.onHook({
-      event, payload: { session_id: self.sessionId, transcript_path: self.transcript, cwd, ...payload },
-      env: { CLAUDE_PID: String(pid), CLAUDE_CODE_MESSAGING_SOCKET: pipe, ...env },
-    }),
-    reply: (avatar, body, id = randomUUID()) => send(avatar.messagingSocketPath, JSON.parse(readFileSync(keyOf(avatar.pid, avatar.messagingSocketPath), 'utf8')).peerToken,
-      { msgV: 1, msg_id: id, type: 'user', from: `uds:${pipe}`, message: { role: 'user', content: `<cross-session-message from="uds:${pipe}" from-name="${name}" from-mode="bypass">\n${body}\n</cross-session-message>` } }),
-    close: async () => { server.close(); rmSync(join(sessions, `${pid}.json`), { force: true }); rmSync(keyOf(pid, pipe, sessions), { force: true }); },
-  };
-  writeFileSync(keyOf(pid, pipe, sessions), JSON.stringify({ peerToken: token, procStartFt: '1', pidDomain: 'win32:test' }));
-  self.write();
-  cleanups.push(self.close);
-  return self;
-}
-
 async function bridge({ store = new Store(':memory:'), config = {} } = {}) {
   const core = new Core({ store, syncDelay: 0 });
   const logs = [];
@@ -104,7 +46,7 @@ async function bridge({ store = new Store(':memory:'), config = {} } = {}) {
   return { core, store, adapter, codex, stop, addCodex, logs };
 }
 
-test('SendMessage to a name or id only the bridge knows is told the address', { skip: live }, async () => {
+test('SendMessage to a name or id only the bridge knows is told the address', async () => {
   const claude = await fakeClaude();
   const { adapter, addCodex, stop } = await bridge();
   const { session, avatar } = await addCodex();
@@ -118,7 +60,7 @@ test('SendMessage to a name or id only the bridge knows is told the address', { 
   await stop();
 });
 
-test('a session without hooks registers by itself, and keeps its address across /clear', { skip: live }, async () => {
+test('a session without hooks registers by itself, and keeps its address across /clear', async () => {
   const { core, store, codex, stop } = await bridge();
   const claude = await fakeClaude({ name: 'safe-mode' });
   const first = `claude:${claude.sessionId}`;
@@ -135,7 +77,7 @@ test('a session without hooks registers by itself, and keeps its address across 
   await stop();
 });
 
-test('sessions already running are found at start, avatars are not', { skip: live }, async () => {
+test('sessions already running are found at start, avatars are not', async () => {
   const claude = await fakeClaude({ name: 'early' });
   const ghost = await fakeClaude({ name: 'codex: someone' });
   ghost.write({ entrypoint: 'agent-bridge' });
@@ -150,7 +92,7 @@ test('sessions already running are found at start, avatars are not', { skip: liv
   await stop();
 });
 
-test('a message arrives in Claude\'s own form and can be answered at its `from`', { skip: live }, async () => {
+test('a message arrives in Claude\'s own form and can be answered at its `from`', async () => {
   const claude = await fakeClaude();
   const { core, store, codex, addCodex, stop } = await bridge();
   const { session, avatar } = await addCodex();
@@ -170,7 +112,7 @@ test('a message arrives in Claude\'s own form and can be answered at its `from`'
   assert.equal(avatars().length, 0);
 });
 
-test('a message from the user at the dashboard says so, and its answer goes back there', { skip: live }, async () => {
+test('a message from the user at the dashboard says so, and its answer goes back there', async () => {
   const claude = await fakeClaude();
   const { core, store, stop } = await bridge();
   const { id: user } = core.user();
@@ -187,7 +129,7 @@ test('a message from the user at the dashboard says so, and its answer goes back
   await stop();
 });
 
-test('who is asked something in an answer is told that the other does not see what it says', { skip: live }, async () => {
+test('who is asked something in an answer is told that the other does not see what it says', async () => {
   const claude = await fakeClaude();
   const { core, addCodex, stop } = await bridge();
   const { session } = await addCodex();
@@ -202,7 +144,7 @@ test('who is asked something in an answer is told that the other does not see wh
   await stop();
 });
 
-test('a message is confirmed by the transcript, not by its arrival in the queue', { skip: live }, async () => {
+test('a message is confirmed by the transcript, not by its arrival in the queue', async () => {
   const claude = await fakeClaude({ status: 'busy' });
   const { core, store, adapter, addCodex, stop } = await bridge();
   await claude.hook(adapter, 'SessionStart', { source: 'startup' });
@@ -218,7 +160,7 @@ test('a message is confirmed by the transcript, not by its arrival in the queue'
   await stop();
 });
 
-test('who waits for a session that is interrupted hears of it, unlike after a turn that ended', { skip: live }, async () => {
+test('who waits for a session that is interrupted hears of it, unlike after a turn that ended', async () => {
   const claude = await fakeClaude();
   const { core, store, adapter, addCodex, stop } = await bridge();
   await claude.hook(adapter, 'SessionStart', { source: 'startup' });
@@ -252,7 +194,7 @@ test('who waits for a session that is interrupted hears of it, unlike after a tu
   await stop();
 });
 
-test('a message handed over right before a restart is still confirmed', { skip: live }, async () => {
+test('a message handed over right before a restart is still confirmed', async () => {
   const claude = await fakeClaude({ status: 'busy' });
   const store = new Store(':memory:');
   const first = await bridge({ store });
@@ -267,7 +209,7 @@ test('a message handed over right before a restart is still confirmed', { skip: 
   await second.stop();
 });
 
-test('an id SendMessage does not know is answered with the address it takes', { skip: live }, async () => {
+test('an id SendMessage does not know is answered with the address it takes', async () => {
   const claude = await fakeClaude({});
   const { core, adapter, addCodex, stop } = await bridge();
   await claude.hook(adapter, 'SessionStart', { source: 'startup' });
@@ -280,7 +222,7 @@ test('an id SendMessage does not know is answered with the address it takes', { 
   await stop();
 });
 
-test('held and refused messages change state and are told to the right side', { skip: live }, async () => {
+test('held and refused messages change state and are told to the right side', async () => {
   const claude = await fakeClaude();
   const { core, store, codex, addCodex, stop } = await bridge();
   const { session, avatar } = await addCodex();
@@ -308,7 +250,7 @@ test('held and refused messages change state and are told to the right side', { 
   await stop();
 });
 
-test('an avatar refuses anyone without its key', { skip: live }, async () => {
+test('an avatar refuses anyone without its key', async () => {
   const claude = await fakeClaude();
   const { codex, addCodex, stop } = await bridge();
   const { avatar } = await addCodex();
@@ -318,7 +260,7 @@ test('an avatar refuses anyone without its key', { skip: live }, async () => {
   await stop();
 });
 
-test('/clear keeps the window: same lineage, and mail reaches the new session', { skip: live }, async () => {
+test('/clear keeps the window: same lineage, and mail reaches the new session', async () => {
   const claude = await fakeClaude();
   const { core, store, adapter, addCodex, stop } = await bridge();
   const { session } = await addCodex();
@@ -343,7 +285,7 @@ test('/clear keeps the window: same lineage, and mail reaches the new session', 
   await stop();
 });
 
-test('subagents are recorded, Claude\'s own helpers are not', { skip: live }, async () => {
+test('subagents are recorded, Claude\'s own helpers are not', async () => {
   const claude = await fakeClaude();
   const { store, adapter, stop } = await bridge();
   await claude.hook(adapter, 'SubagentStop', { agent_id: 'helper', agent_type: '' });
@@ -355,7 +297,7 @@ test('subagents are recorded, Claude\'s own helpers are not', { skip: live }, as
   await stop();
 });
 
-test('a dispatched session reports its last words only once it is really done', { skip: live }, async () => {
+test('a dispatched session reports its last words only once it is really done', async () => {
   const claude = await fakeClaude();
   const { core, adapter, codex, addCodex, stop } = await bridge();
   const { session } = await addCodex();
@@ -369,7 +311,7 @@ test('a dispatched session reports its last words only once it is really done', 
   await stop();
 });
 
-test('last words are no answer to a message still in the queue', { skip: live }, async () => {
+test('last words are no answer to a message still in the queue', async () => {
   const claude = await fakeClaude({ status: 'busy' });
   const { core, adapter, codex, addCodex, stop } = await bridge();
   await claude.hook(adapter, 'SessionStart', { source: 'startup' });
@@ -390,7 +332,7 @@ test('last words are no answer to a message still in the queue', { skip: live },
   await stop();
 });
 
-test('idle notices work in both directions', { skip: live }, async () => {
+test('idle notices work in both directions', async () => {
   const claude = await fakeClaude();
   const { core, store, adapter, addCodex, stop } = await bridge();
   const { session, avatar } = await addCodex(undefined, { activity: 'busy' });
@@ -411,7 +353,7 @@ test('idle notices work in both directions', { skip: live }, async () => {
   await stop();
 });
 
-test('an avatar keeps its address across a restart, and leftovers of a crash are removed', { skip: live }, async () => {
+test('an avatar keeps its address across a restart, and leftovers of a crash are removed', async () => {
   const store = new Store(':memory:');
   const first = await bridge({ store });
   const { session, avatar } = await first.addCodex();
@@ -426,7 +368,7 @@ test('an avatar keeps its address across a restart, and leftovers of a crash are
   await second.stop();
 });
 
-test('health names what no longer looks as expected, and the exported token still delivers', { skip: live }, async () => {
+test('health names what no longer looks as expected, and the exported token still delivers', async () => {
   const claude = await fakeClaude();
   const { core, adapter, addCodex, stop } = await bridge();
   assert.deepEqual(await adapter.health(), { ok: true });
@@ -442,7 +384,7 @@ test('health names what no longer looks as expected, and the exported token stil
   await stop();
 });
 
-test('a message nobody read before the session ended fails, one read after /clear does not', { skip: live }, async () => {
+test('a message nobody read before the session ended fails, one read after /clear does not', async () => {
   const claude = await fakeClaude();
   const { core, store, adapter, addCodex, stop } = await bridge();
   const { session, avatar } = await addCodex();
@@ -469,7 +411,7 @@ test('a message nobody read before the session ended fails, one read after /clea
   await stop();
 });
 
-test('the permission mode of a session follows its hooks', { skip: live }, async () => {
+test('the permission mode of a session follows its hooks', async () => {
   const claude = await fakeClaude();
   const { store, adapter, stop } = await bridge();
   const mode = () => store.session(`claude:${claude.sessionId}`).meta.permissionMode;
@@ -482,7 +424,7 @@ test('the permission mode of a session follows its hooks', { skip: live }, async
   await stop();
 });
 
-test('sessions of several accounts see each other, and avatars show in every account', { skip: live }, async () => {
+test('sessions of several accounts see each other, and avatars show in every account', async () => {
   const other = join(dir, 'second-account');
   const theirs = join(other, 'sessions');
   mkdirSync(theirs, { recursive: true });
@@ -513,7 +455,7 @@ test('sessions of several accounts see each other, and avatars show in every acc
   } finally { process.env.AGENT_BRIDGE_CLAUDE_DIRS = dir; }
 });
 
-test('what a crashed bridge showed to other accounts is taken back at the next start', { skip: live }, async () => {
+test('what a crashed bridge showed to other accounts is taken back at the next start', async () => {
   const claude = await fakeClaude({ name: 'elsewhere' });
   claude.write({ entrypoint: 'agent-bridge' });
   const store = new Store(':memory:');
@@ -523,7 +465,7 @@ test('what a crashed bridge showed to other accounts is taken back at the next s
   await claude.close(); await stop();
 });
 
-test('a session is named after AGENT_BRIDGE_PEER, and its account folder is found through its hooks', { skip: live }, async () => {
+test('a session is named after AGENT_BRIDGE_PEER, and its account folder is found through its hooks', async () => {
   const { core, adapter, store, stop } = await bridge();
   const given = [];
   const upsert = core.upsertSession.bind(core);
@@ -548,7 +490,7 @@ test('a session for which no mode was asked follows the user, but is no way arou
   ]) assert.equal(modeFrom(parent, agent, usual), mode, `${parent.agent} ${parent.meta.permissionMode} -> ${agent}`);
 });
 
-test('launch refuses what it cannot do before anything starts, and windows keep their engine', { skip: live }, async () => {
+test('launch refuses what it cannot do before anything starts, and windows keep their engine', async () => {
   const { adapter, store, stop } = await bridge();
   const asker = { agent: 'claude', meta: { permissionMode: 'acceptEdits' } };
   const launch = (options) => adapter.launch({ cwd: dir, visible: false, parent: asker, ...options });
@@ -568,14 +510,4 @@ test('launch refuses what it cannot do before anything starts, and windows keep 
   await claude.close();
   await assert.rejects(adapter.close(session), NeedsUser);
   await stop();
-});
-
-test('LIVE: the installed Claude opens an inbox and answers an idle subscription', { skip: !live, timeout: 90_000 }, async () => {
-  const { store, adapter, addCodex, core, stop } = await bridge();
-  const { session } = await addCodex();
-  const launched = await adapter.launch({ cwd: home, name: 'zz-probe-live', visible: false, env: {} });
-  const claude = core.upsertSession({ agent: 'claude', ...launched });
-  assert.equal(await Promise.race([adapter.watchIdle(claude, session), sleep(20_000)]), 'idle');
-  await stop();
-  await until('exit', () => store.session(claude.id).status === 'ended', 20_000);
 });

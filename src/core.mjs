@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
 import { Groups } from './groups.mjs';
-import { nameInFolder, usable } from './names.mjs';
+import { nameInFolder, spelled, usable } from './names.mjs';
 import { ADVICE, say } from './text.mjs';
 
 /** A problem the calling agent can solve itself: a wrong id, a session that has ended, an empty message. */
@@ -200,7 +200,7 @@ export class Core {
   resolve(ref) {
     if (typeof ref !== 'string' || !ref) throw new BridgeError(say('no match', { ref }));
     if (ref === 'user') return this.user();
-    const exact = this.store.session(ref);
+    const exact = this.store.session(ref) ?? (ref.startsWith(`${GROUP}:`) && this.store.session(spelled(ref)));
     let hits = exact ? [exact] : this.store.match(ref);
     if (!hits.length) hits = this.labelled(ref);
     const isLive = (s) => s.status === 'live';

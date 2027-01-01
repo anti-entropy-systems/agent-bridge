@@ -123,7 +123,7 @@ Without a permission mode, a new session starts with the default you have set fo
 
 ```
 npm test
-npm run test:real    the installed Claude Code and Codex, with a stand-in for their models; AGENT_BRIDGE_VISIBLE=1 also opens windows
+npm run test:real    the real Claude Code and Codex, which it downloads for itself, with a stand-in for their models; AGENT_BRIDGE_VISIBLE=1 also opens windows
 agent-bridge install --from <folder or owner/repo@branch>
 ```
 
