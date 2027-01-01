@@ -203,9 +203,9 @@ const parts = {
       const w = await openCodex(tag, { plain });
       windows.push(w);
       await idle(w.id);
-      type(w.pid, '/fork\r');
-      await sleep(2500);
-      if (/Use current Git worktree/.test(screen(w.pid))) type(w.pid, '\r');
+      // In a window of its own, Codex asks where that shall be.
+      const go = async (command) => { type(w.pid, `${command}\r`); await sleep(2500); if (/Use current Git worktree/.test(screen(w.pid))) { type(w.pid, '\r'); await sleep(1500); } };
+      await go('/fork');
       await until(() => /Fork created/.test(screen(w.pid)), 10_000);
       const now = await shownIn(w, `FORK-${tag}-${RUN}`);
       const edge = now && query("SELECT 1 FROM edges WHERE kind = 'forked' AND parent = ? AND child = ?", w.id, now).length;
@@ -218,8 +218,7 @@ const parts = {
       row('B 分叉', `${label}：给新会话发消息并得到回答`, said?.includes(`TOFORK-${RUN}`), said || screen(w.pid).slice(-300));
       if (!now) return;
       await idle(now);
-      type(w.pid, '/new\r');
-      await sleep(2500);
+      await go('/new');
       const next = await shownIn(w, `NEW-${tag}-${RUN}`);
       row('B /clear', `${label}：/new 和 /clear 一样，接着算同一个会话`, next && next !== now && lineage(next) === lineage(now), `${now} → ${next}, lineage ${next && lineage(next)}`);
     }));
