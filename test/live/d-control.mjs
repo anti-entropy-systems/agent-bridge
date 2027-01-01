@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { Rpc } from '../../src/adapters/codex-server.mjs';
-import { ask, calls, close, kill, LANE, log, messagesSince, nameOf, openClaude, openCodex, query, recordOf, row, screen, sessionOf, sleep, startAll, tell, type, until } from './lib.mjs';
+import { ask, calls, close, kill, LANE, log, messagesSince, MODELS, nameOf, openClaude, openCodex, query, recordOf, row, screen, sessionOf, sleep, startAll, tell, type, until } from './lib.mjs';
 
 const RUN = process.pid;
 const token = readFileSync(join(homedir(), '.agent-bridge/token'), 'utf8').trim();
@@ -59,7 +59,8 @@ async function boss(agent, tag) {
     if (pid) type(pid, `${text}\r`); else await tell(id, text);
     const hit = await until(() => calls(id).slice(made).some((c) => c.input.includes(args.session)) && outputs(id).slice(before).find((o) => !/^\s*$|tool_reference/.test(o) && /已|Changed|Closed|Interrupted|bridge|用户|会话|user|session/.test(o) && !/"description"/.test(o)), 45_000);
     await idle(id, 10_000);
-    return hit ? hit.replace(/\s+/g, ' ').slice(-300) : `TOOL NOT CALLED: ${pid ? screen(pid).slice(-300) : ''}`;
+    // Claude Code adds a word of its own if the model had not looked the tool up before.
+    return hit ? hit.replace(/This tool's input schema was not in your prompt[\s\S]*/, '').replace(/\s+/g, ' ').slice(-300) : `TOOL NOT CALLED: ${pid ? screen(pid).slice(-300) : ''}`;
   };
   return { id, order: (...a) => { last = last.then(() => order(...a)); return last; } };
 }
@@ -120,7 +121,7 @@ const parts = {
   /** The model of the next turn, by the agent's own record of that turn. */
   async engine() {
     const [list, cb, xb] = await Promise.all([all('eng'), boss('claude', 'eng-cb'), boss('codex', 'eng-xb')]);
-    const NEW = { claude: 'sonnet', codex: 'gpt-6-luna', antigravity: 'flash_lite' };
+    const NEW = { claude: 'sonnet', codex: MODELS.codex.model === 'gpt-6-luna' ? 'gpt-6.2-sol' : 'gpt-6-luna', antigravity: 'flash_lite' };
     const modelOf = (id) => {
       const list2 = recordOf(id).map((e) => (agentOf(id) === 'claude' ? e.type === 'assistant' && e.message.model : agentOf(id) === 'codex' ? e.type === 'turn_context' && `${e.payload.model} ${e.payload.effort ?? ''}` : e.type === 'PLANNER_RESPONSE' && e.model)).filter((m) => m && m !== '<synthetic>');
       return list2.at(-1);

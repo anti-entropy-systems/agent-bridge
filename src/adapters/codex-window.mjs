@@ -251,6 +251,14 @@ export function permitMessages(params, usual) {
   params.developerInstructions = [own, say('codex permission')].filter(Boolean).join('\n\n');
 }
 
+/**
+ * To be able to suggest plugins, Codex reads the whole catalogue of ChatGPT (hundreds of megabytes) before each request to its
+ * model. That takes a second, and all threads of a server wait for each other. What is installed or connected stays available.
+ */
+export function skipCatalogue(params, { suggestPlugins } = {}) {
+  if (!suggestPlugins) params.config = { 'features.tool_suggest': false, ...params.config };
+}
+
 /** Give a thread the environment of the terminal its window is in, as if Codex itself ran there. */
 export function useEnvironment({ params }, env, platform = process.platform) {
   const config = params.config ?? {};

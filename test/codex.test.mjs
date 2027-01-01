@@ -23,7 +23,7 @@ for (const [file, text] of [
 ]) { mkdirSync(join(NPM, file, '..'), { recursive: true }); writeFileSync(join(NPM, file), text); }
 process.env.PATH = join(HOME, 'npm') + delimiter + process.env.PATH;
 const { default: create, envelope, wordsFor } = await import('../src/adapters/codex.mjs');
-const { completeServer, frames, heads, permitMessages, startRelay, textFrame, useEnvironment, windowArgs } = await import('../src/adapters/codex-window.mjs');
+const { completeServer, frames, heads, permitMessages, skipCatalogue, startRelay, textFrame, useEnvironment, windowArgs } = await import('../src/adapters/codex-window.mjs');
 
 const cleanups = [];
 after(async () => { for (const clean of cleanups.reverse()) await clean(); rmSync(HOME, { recursive: true, force: true, maxRetries: 5 }); });
@@ -738,6 +738,13 @@ test('the permission to message comes after the user\'s own instructions', () =>
   assert.match(told({ config: { developer_instructions: 'Here: be long.' } }, 'Be brief.'), /^Here: be long\.\n\nThe/);
   assert.match(told({ developerInstructions: 'Now.' }, 'Be brief.'), /^Now\.\n\nThe/);
   assert.equal(told({ ephemeral: true }), undefined);
+});
+
+test('Codex does not read its catalogue of plugins in a shared session, unless the user wants it to', () => {
+  const given = (config, codex) => { const params = { config }; skipCatalogue(params, codex); return params.config; };
+  assert.deepEqual(given(undefined), { 'features.tool_suggest': false });
+  assert.deepEqual(given({ model: 'm', 'features.tool_suggest': true }, {}), { model: 'm', 'features.tool_suggest': true });
+  assert.equal(given(undefined, { suggestPlugins: true }), undefined);
 });
 
 test('what Codex sends to turn our server off for a thread of its own is a whole entry', () => {

@@ -95,7 +95,7 @@ agent-bridge dispatch codex "审一下最近一次提交" --wait 600 -- --search
 | `language` | `AGENT_BRIDGE_LANG` | `en` 或 `zh`，用于 bridge 对 agent 说的话和命令行，默认跟随系统。仪表盘有自己的切换按钮 |
 | `loopGuard` | `AGENT_BRIDGE_THREAD_MAX_MSGS`、`AGENT_BRIDGE_THREAD_WINDOW_SEC` | 什么时候暂停一对会话，默认 `{ "messages": 12, "seconds": 120 }` |
 | `embedOrigins` | | 哪些页面可以[用 iframe 嵌入仪表盘](docs/http-api.md#the-dashboard-in-a-page-of-yours)，默认没有 |
-| `codex` | | `{ "mayMessage": false }` 收回下面说的授权 |
+| `codex` | | `{ "mayMessage": false }` 收回下面说的授权。`{ "suggestPlugins": true }` 让 Codex 重新推荐你没安装的插件；代价是每次请求模型前约一秒，而且各会话要排队 |
 | `port` | `AGENT_BRIDGE_PORT` | 47788 |
 | | `AGENT_BRIDGE_HOME` | 消息、设置和日志的位置，代替 `~/.agent-bridge` |
 

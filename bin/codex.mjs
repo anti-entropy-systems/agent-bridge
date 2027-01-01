@@ -5,7 +5,7 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { Rpc, ensureServer, findCodex, serverToken } from '../src/adapters/codex-server.mjs';
-import { completeServer, permitMessages, settingsIn, startRelay, useEnvironment, windowArgs } from '../src/adapters/codex-window.mjs';
+import { completeServer, permitMessages, settingsIn, skipCatalogue, startRelay, useEnvironment, windowArgs } from '../src/adapters/codex-window.mjs';
 import { call } from '../src/client.mjs';
 import { lacksElevation, loadConfig, logger } from '../src/config.mjs';
 import { languageOf, speak } from '../src/text.mjs';
@@ -47,6 +47,7 @@ async function share() {
     log: logger('codex-window'),
     edit(request) {
       if (!request.params.ephemeral) request.params.config = { ...request.params.config, ...settings };
+      skipCatalogue(request.params, config.codex);
       if (!policy) useEnvironment(request, env);
       completeServer(request.params);
       if (config.codex?.mayMessage !== false) permitMessages(request.params, instructions);

@@ -15,7 +15,7 @@ import { cleanEnv } from '../client.mjs';
 import { BridgeError, GROUP, HUMAN, NeedsUser, noticeOf } from '../core.mjs';
 import { follow } from './codex-record.mjs';
 import { CODEX_HOME, Rpc, ensureServer, findCodex, isCurrent, isServing, portOf } from './codex-server.mjs';
-import { permitMessages, windowArgs } from './codex-window.mjs';
+import { permitMessages, skipCatalogue, windowArgs } from './codex-window.mjs';
 import { endProgram, isRunning } from '../end-program.mjs';
 import { checkArgs, checkMode, modeFrom } from '../launch-options.mjs';
 import { openTerminal } from '../terminal.mjs';
@@ -568,7 +568,9 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
 
   async function wake(session) {
     const { nativeId: threadId } = session;
-    await rpc.call('thread/resume', { threadId, excludeTurns: true });
+    const params = { threadId, excludeTurns: true };
+    skipCatalogue(params, config.codex);
+    await rpc.call('thread/resume', params);
     await look(threadId);
   }
 
@@ -796,6 +798,7 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
         // One that comes too late has nobody any more who knows of it.
         const late = (result) => rpc.call('thread/delete', { threadId: result.thread.id }).catch((error) => log('warn', `could not remove ${result.thread.id}`, error));
         const params = { cwd, model, sandbox: permissionMode, config: effort && { model_reasoning_effort: effort }, threadSource: OURS };
+        skipCatalogue(params, config.codex);
         if (config.codex?.mayMessage !== false) permitMessages(params, usual.developer_instructions);
         starting += 1;
         try { ({ thread } = await rpc.call('thread/start', params, { timeout: 100_000, late })); }

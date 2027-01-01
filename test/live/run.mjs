@@ -1,4 +1,4 @@
-// The whole matrix, three parts at a time: node run.mjs [part …]. Results go to $OUT/results.jsonl, the output of each part to $OUT/logs.
+// The whole matrix, six parts at a time (LANES): node run.mjs [part …]. Results go to $OUT/results.jsonl, the output of each part to $OUT/logs.
 import { spawn } from 'node:child_process';
 import { createWriteStream, mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -24,9 +24,13 @@ const parts = {
 const asked = process.argv.slice(2);
 const names = asked.length ? asked : Object.keys(parts);
 const t0 = Date.now();
+// What holds the matrix up is how much Codex may ask of one model in a minute, so the parts take two models in turn.
+const CODEX = ['gpt-6.2-sol', 'gpt-6-luna'];
+let begun = 0;
 const run = (name) => new Promise((done) => {
   const [file, LANE, args = [], env = {}] = parts[name];
-  const child = spawn(process.execPath, [join(import.meta.dirname, `${file}.mjs`), ...args], { env: { ...process.env, OUT, LANE, ...env }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+  begun += 1;
+  const child = spawn(process.execPath, [join(import.meta.dirname, `${file}.mjs`), ...args], { env: { CODEX_MODEL: CODEX[begun % 2], ...process.env, OUT, LANE, ...env }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
   const log = createWriteStream(join(OUT, 'logs', `${name}.log`));
   child.stdout.pipe(log, { end: false }); child.stderr.pipe(log, { end: false });
   const from = Date.now();
@@ -35,6 +39,10 @@ const run = (name) => new Promise((done) => {
 });
 const alone = names.filter((n) => ['idle-check', 'title', 'restart'].includes(n));
 if (names.includes('idle-start')) await run('idle-start');
-const queue = names.filter((n) => n !== 'idle-start' && !alone.includes(n));
-await Promise.all(Array.from({ length: 3 }, async () => { while (queue.length) await run(queue.shift()); }));
-for (const name of alone) await run(name);
+// The longest first, so that none of them is left to run on at the end.
+const LONG = ['m', 'b6', 'b2', 'c1', 'b1', 'a', 'e2', 'b3', 'g', 'e1', 'd4', 'd1', 'd3', 'b4', 'e3', 'h', 'b5', 'd2'];
+const place = (n) => (LONG.includes(n) ? LONG.indexOf(n) : LONG.length);
+const queue = names.filter((n) => n !== 'idle-start' && !alone.includes(n)).sort((x, y) => place(x) - place(y));
+await Promise.all(Array.from({ length: Number(process.env.LANES ?? 6) }, async () => { while (queue.length) await run(queue.shift()); }));
+await Promise.all(alone.filter((n) => n !== 'restart').map(run));
+if (alone.includes('restart')) await run('restart');

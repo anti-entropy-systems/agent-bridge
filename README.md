@@ -95,7 +95,7 @@ prints the answer alone, or exits with 2 if none came in time. What follows `--`
 | `language` | `AGENT_BRIDGE_LANG` | `en` or `zh`, for what the bridge says to agents and on the command line. By default the language of the system. The dashboard has its own switch |
 | `loopGuard` | `AGENT_BRIDGE_THREAD_MAX_MSGS`, `AGENT_BRIDGE_THREAD_WINDOW_SEC` | When a pair is paused, by default `{ "messages": 12, "seconds": 120 }` |
 | `embedOrigins` | | Pages that may [show the dashboard in a frame](docs/http-api.md#the-dashboard-in-a-page-of-yours), by default none |
-| `codex` | | `{ "mayMessage": false }` takes back the permission below |
+| `codex` | | `{ "mayMessage": false }` takes back the permission below. `{ "suggestPlugins": true }` lets Codex suggest plugins you have not installed, which takes it about a second before each request to its model, one session after the other |
 | `port` | `AGENT_BRIDGE_PORT` | 47788 |
 | | `AGENT_BRIDGE_HOME` | Where messages, settings and logs are, instead of `~/.agent-bridge` |
 
