@@ -174,6 +174,8 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
   const arriving = new Map();
   /** New threads registered before anybody said which window they are in. */
   const unplaced = new Set();
+  /** Threads somebody holds that are in no window we know of: thread id -> when that was first seen. */
+  const sighted = new Map();
   /** What the launchers of windows said about the thread in them: thread id -> { pid, alias }. */
   const windows = new Map();
   /** Windows the bridge opened: tag -> resolve. */
@@ -373,12 +375,17 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
     if (thread.name) seen.name = thread.name;
     const known = store.session(idOf(thread.id));
     const window = windows.get(thread.id);
-    if (!known && !parent) { if (window) continues ??= formerIn(thread.id); else if (!continues) unplaced.add(thread.id); }
+    // One that counted as the thread of a plain window turns out to be in one of ours.
+    if (!parent && (!known || (known.status === 'live' && known.meta.plain))) unplaced.add(thread.id);
+    if (window && unplaced.has(thread.id)) continues ??= formerIn(thread.id);
+    const late = known && continues && unplaced.has(thread.id);
+    if (window || continues) unplaced.delete(thread.id);
     core.upsertSession({
       agent: 'codex', nativeId: thread.id, alias: window?.alias, kind: thread.parentThreadId ? 'subagent' : known?.kind, continues, parent,
       name: seen.name ?? thread.agentNickname ?? undefined, cwd: thread.cwd, activity: seen.activity,
       meta: { ...(known?.meta.plain && { plain: false }), ...(window && { window: window.pid, headless: false }) },
     });
+    if (late) core.follow(idOf(thread.id), idOf(continues));
   }
 
   const findPlain = () => { searching ??= searchPlain().finally(() => { searching = null; }); return searching; };
@@ -394,6 +401,7 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
       behind.delete(threadId);
       again.add(threadId);
     }
+    for (const threadId of sighted.keys()) if (!held.includes(threadId)) sighted.delete(threadId);
     const found = new Set();
     const fresh = [];
     let nameless = 0;
@@ -408,6 +416,10 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
       catch { nameless += 1; continue; } // nothing said in it yet, so nothing about it is on disk
       if (thread.status.type !== 'notLoaded' || isHidden(thread) || thread.parentThreadId) continue;
       if (starting && thread.threadSource === OURS) continue; // the server has it on disk before it says so
+      if (searched && thread.source !== 'cli') { // the same for a window of ours; its thread does not say so
+        if (!sighted.has(threadId)) sighted.set(threadId, Date.now());
+        if (Date.now() - sighted.get(threadId) < REPORT) { asked.delete(threadId); continue; }
+      }
       found.add(threadId);
       fresh.push(thread);
     }
@@ -706,6 +718,7 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
       if (!threadId) return null;
       if (!isLive(threadId) && rpc) await look(threadId).catch(() => {});
       if (!isLive(threadId)) await findPlain().catch(() => {});
+      for (const since = Date.now(); !isLive(threadId) && sighted.has(threadId) && Date.now() - since < 2 * REPORT; await sleep(TICK / 4)) await findPlain().catch(() => {});
       // A subagent speaks for the session it works in: that one is still there when the answer comes.
       let session = store.session(idOf(threadId));
       while (session?.kind === 'subagent') session = store.session(store.parentOf(session.id, 'subagent'));
@@ -759,10 +772,7 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
     /** The launcher of a window reports which thread that window has opened. */
     async onHook({ payload: { threadId, pid }, env: { AGENT_BRIDGE_PEER: alias } }) {
       windows.set(threadId, { pid, alias });
-      if (!isLive(threadId) || !loaded.has(threadId)) return;
-      const former = unplaced.delete(threadId) && formerIn(threadId);
-      register({ ...loaded.get(threadId), id: threadId });
-      if (former) core.follow(idOf(threadId), idOf(former));
+      if (isLive(threadId) && loaded.has(threadId)) register({ ...loaded.get(threadId), id: threadId });
     },
 
     async launch({ cwd: folder, model, effort, name, visible, parent, permissionMode: asked, args }) {

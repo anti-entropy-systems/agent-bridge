@@ -354,6 +354,44 @@ test('a launcher that says late which window a thread is in is still believed', 
   assert.equal(store.live().filter((s) => s.alias === 'worker').length, 1);
 });
 
+test('a thread whose lock is seen before the server speaks of it is not taken for an editor\'s', async () => {
+  let held = [];
+  const { server, adapter, live, session } = await setup({ held: async () => held });
+  const look = () => adapter.identify({ meta: { threadId: 'none' } });
+  await look();
+  server.start('old');
+  await adapter.onHook({ payload: { threadId: 'old', pid: process.pid }, env: {} });
+  await live('old');
+  const { path } = record('next');
+  const next = server.open('next', { status: { type: 'notLoaded' }, path });
+  held = ['old', 'next'];
+  await look(); await sleep(1500); await look();
+  assert.equal(session('next'), undefined);
+  next.status = { type: 'idle' };
+  server.notify('thread/started', { thread: next });
+  await sleep(300);
+  await adapter.onHook({ payload: { threadId: 'next', pid: process.pid }, env: {} });
+  server.close('old');
+  assert.deepEqual([(await live('next')).lineage, session('next').meta.plain], ['codex:old', undefined]);
+
+  // One that nobody speaks of is in an editor. A tool of the bridge used there waits until that is certain.
+  server.open('edited', { status: { type: 'notLoaded' }, path: record('edited').path });
+  held = ['next', 'edited'];
+  await adapter.identify({ meta: { threadId: 'edited' } });
+  assert.deepEqual([session('edited').status, session('edited').meta.plain, session('edited').lineage], ['live', true, 'codex:edited']);
+
+  // Taken for one all the same, it still goes on with the session of its window once the launcher speaks.
+  const after = server.open('after', { status: { type: 'notLoaded' }, path: record('after').path });
+  held = ['edited', 'after'];
+  await adapter.identify({ meta: { threadId: 'after' } });
+  assert.equal(session('after').meta.plain, true);
+  after.status = { type: 'idle' };
+  server.notify('thread/started', { thread: after });
+  await adapter.onHook({ payload: { threadId: 'after', pid: process.pid }, env: {} });
+  await until(() => session('after').lineage === 'codex:old', 'the link');
+  assert.deepEqual([session('after').meta.plain, session('next').endReason], [false, 'continued']);
+});
+
 test('two windows closing while one opens leave its lineage alone', async () => {
   const { server, live } = await setup();
   server.start('a'); server.start('b', { cwd: 'C:\\w' });
