@@ -94,7 +94,7 @@ export default function create({ core, log, config, kv }) {
     .catch((error) => { if (error.code === 'not_found') return null; throw error; });
 
   function query(where, ...args) {
-    const db = new DatabaseSync(join(data, 'conversation_summaries.db'), { readOnly: true });
+    const db = new DatabaseSync(join(data, 'conversation_summaries.db'), { readOnly: true, timeout: 1000 });
     try {
       return db.prepare(`SELECT conversation_id AS id, title, status, not_fully_idle AS working, killed, last_modified_time AS at,
         parent_conversation_id AS parent, project_id AS project, workspace_uris AS folders
@@ -250,7 +250,7 @@ export default function create({ core, log, config, kv }) {
   let idleTicks = 0;
   /** Whether mail may have been sent since the last look: only a conversation that runs sends any, and there can be thousands of mailboxes. */
   function stirred() {
-    const db = new DatabaseSync(join(data, 'conversation_summaries.db'), { readOnly: true });
+    const db = new DatabaseSync(join(data, 'conversation_summaries.db'), { readOnly: true, timeout: 1000 });
     let now;
     try { now = db.prepare("SELECT max(last_modified_time) AS at, sum(status = 'CASCADE_RUN_STATUS_RUNNING') AS running FROM conversation_summaries").get(); } finally { db.close(); }
     const same = now.at === mark && !now.running;

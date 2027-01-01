@@ -23,7 +23,7 @@ for (const [file, text] of [
 ]) { mkdirSync(join(NPM, file, '..'), { recursive: true }); writeFileSync(join(NPM, file), text); }
 process.env.PATH = join(HOME, 'npm') + delimiter + process.env.PATH;
 const { default: create, envelope, wordsFor } = await import('../src/adapters/codex.mjs');
-const { frames, heads, permitMessages, startRelay, textFrame, useEnvironment, windowArgs } = await import('../src/adapters/codex-window.mjs');
+const { completeServer, frames, heads, permitMessages, startRelay, textFrame, useEnvironment, windowArgs } = await import('../src/adapters/codex-window.mjs');
 
 const cleanups = [];
 after(async () => { for (const clean of cleanups.reverse()) await clean(); rmSync(HOME, { recursive: true, force: true, maxRetries: 5 }); });
@@ -720,6 +720,13 @@ test('the permission to message comes after the user\'s own instructions', () =>
   assert.match(told({ config: { developer_instructions: 'Here: be long.' } }, 'Be brief.'), /^Here: be long\.\n\nThe/);
   assert.match(told({ developerInstructions: 'Now.' }, 'Be brief.'), /^Now\.\n\nThe/);
   assert.equal(told({ ephemeral: true }), undefined);
+});
+
+test('what Codex sends to turn our server off for a thread of its own is a whole entry', () => {
+  const off = (config) => { const params = { config }; completeServer(params); return params.config; };
+  assert.deepEqual(off({ mcp_servers: { codex_tui: { enabled: false }, other: { enabled: false } } }), { mcp_servers: { codex_tui: { command: 'agent-bridge', enabled: false }, other: { enabled: false } } });
+  assert.deepEqual(off({ mcp_servers: { codex_tui: { url: 'http://x' } } }), { mcp_servers: { codex_tui: { url: 'http://x' } } });
+  assert.deepEqual([off({ model: 'm' }), off(undefined)], [{ model: 'm' }, undefined]);
 });
 
 test('the relay changes requests that open a thread and passes every other byte through', async () => {

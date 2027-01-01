@@ -129,7 +129,7 @@ function leftBehind(threadIds) {
   let db;
   try {
     const [file] = readdirSync(CODEX_HOME).filter((f) => /^logs_\d+\.sqlite$/.test(f)).sort((a, b) => parseInt(b.slice(5), 10) - parseInt(a.slice(5), 10));
-    db = new DatabaseSync(join(CODEX_HOME, file), { readOnly: true });
+    db = new DatabaseSync(join(CODEX_HOME, file), { readOnly: true, timeout: 1000 });
     const holder = db.prepare('SELECT process_uuid AS id FROM logs WHERE thread_id = ? ORDER BY ts DESC, ts_nanos DESC, id DESC LIMIT 1');
     const opened = db.prepare('SELECT min(id) AS at FROM logs WHERE thread_id = ? AND process_uuid = ?');
     const known = threadIds.map((threadId) => ({ threadId, process: holder.get(threadId)?.id })).filter((t) => t.process);

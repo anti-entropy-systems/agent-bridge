@@ -5,7 +5,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { findCodex } from '../../src/adapters/codex-server.mjs';
 import { claudeProgram } from '../../src/adapters/claude-registry.mjs';
-import { adopt, answerTo, api, calls, close, CODEX_DIR, kill, LANE, log, messagesSince, nameOf, openClaude, openCodex, openWindow, query, recordOf, row, screen, sessionOf, sleep, startAll, tell, type, typeMeanwhile, until, WORK } from './lib.mjs';
+import { adopt, answerTo, api, calls, close, CODEX_DIR, entered, kill, LANE, log, messagesSince, nameOf, openClaude, openCodex, openWindow, query, recordOf, row, screen, sessionOf, sleep, startAll, tell, type, typeMeanwhile, until, WORK } from './lib.mjs';
 
 const RUN = process.pid;
 const native = (id) => id.slice(id.indexOf(':') + 1);
@@ -170,6 +170,7 @@ const parts = {
       await sleep(lead);
       const fresh = await openCodex(`col-n${round}`, { prompt: `${nameOf(`col-n${round}`)}: Reply with exactly: READY` });
       windows.push(fresh);
+      entered(a.pid, '/clear\r');
       const now = await shownIn(a, `COL-${round}-${RUN}`);
       if (!fresh.id || lineage(fresh.id) !== fresh.id) wrong.push(`round ${round}: the new window counts as ${fresh.id ? lineage(fresh.id) : 'nothing'}`);
       if (!now || lineage(now) !== line) wrong.push(`round ${round}: the cleared window counts as ${now ? lineage(now) : 'nothing'} instead of ${line}`);
@@ -178,6 +179,9 @@ const parts = {
       gaps.push(bornAt(fresh.id) - bornAt(now));
       lead = Math.max(0, lead - gaps.at(-1));
     }
+    const [first] = windows.filter((w) => w.name === nameOf('col-n0'));
+    const title = first?.id && await until(() => { const { name } = sessionOf(first.id); return name && !name.startsWith('zz-') && name; }, 20_000);
+    row('B 改名', 'Codex 窗口：Codex 自己起的标题照常出现', title, title || `still called ${sessionOf(first?.id)?.name}`);
     row('B /clear', 'Codex 窗口：同一时刻另开窗口，各算各的（5 次）', !wrong.length && gaps.length === 5, `${wrong.join('; ') || 'all right'}; apart by ${gaps.join(', ')} ms`);
   },
 
@@ -189,7 +193,8 @@ const parts = {
     for (let round = 0, here = pair.map((w) => w.id); round < 3; round += 1) {
       await Promise.all(here.map((id) => idle(id)));
       for (const w of pair) typeMeanwhile(w.pid, '/clear\r');
-      await sleep(4000);
+      await sleep(3000);
+      for (const w of pair) entered(w.pid, '/clear\r');
       for (const [i, w] of pair.entries()) {
         const now = await shownIn(w, `TWO-${i}-${round}-${RUN}`);
         if (!now || now === here[i] || lineage(now) !== w.id) wrong.push(`round ${round}: ${w.name} counts as ${now ? lineage(now) : 'nothing'}`);

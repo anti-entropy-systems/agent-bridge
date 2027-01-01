@@ -233,6 +233,15 @@ export function settingsIn(args) {
 }
 
 /**
+ * For a thread of its own, such as the one that finds a title, Codex turns every MCP server off by name. Ours is known to the
+ * shared server only, and its settings do not reach such a request, which would fail for want of a command.
+ */
+export function completeServer({ config }) {
+  const ours = config?.mcp_servers?.codex_tui;
+  if (ours && !ours.command && !ours.url) config.mcp_servers.codex_tui = { command: 'agent-bridge', ...ours };
+}
+
+/**
  * Codex asks its user before it writes to anybody, and does not believe a message that says it need not. That the user's sessions
  * write to each other is what the user has the bridge for, so it is said where the user's own instructions are, and after those.
  */

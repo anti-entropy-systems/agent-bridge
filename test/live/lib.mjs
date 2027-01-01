@@ -81,10 +81,13 @@ export const adopt = (agent, id) => created(agent, id);
 // What the agents have on record
 const lines = (file) => (existsSync(file) ? readFileSync(file, 'utf8').split('\n').filter(Boolean).flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } }) : []);
 const files = (dir) => (existsSync(dir) ? readdirSync(dir, { recursive: true }).map((f) => join(dir, f)) : []);
-// There are thousands of these, and a thread keeps its file.
+/** There are thousands of them, in a folder for each day. The id of a thread begins with the time it was made, and it keeps its file. */
 const threads = new Map();
 const threadFiles = (native) => {
-  if (!threads.get(native)?.length) threads.set(native, files(join(homedir(), '.codex/sessions')).filter((f) => f.includes(native) && f.endsWith('.jsonl')).sort());
+  if (threads.get(native)?.length) return threads.get(native);
+  const born = parseInt(native.replaceAll('-', '').slice(0, 12), 16);
+  const days = [-1, 0, 1].map((day) => { const d = new Date(born + day * 86_400_000); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')); });
+  threads.set(native, days.flatMap((day) => files(join(homedir(), '.codex/sessions', ...day))).filter((f) => f.includes(native) && f.endsWith('.jsonl')).sort());
   return threads.get(native);
 };
 export const recordOf = (id) => {
@@ -142,7 +145,18 @@ export function openWindow(file, args = [], cwd = WORK) {
   return pid;
 }
 const con = (pid, ...rest) => { const r = spawnSync('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(import.meta.dirname, 'console.ps1'), String(pid), ...rest], { encoding: 'utf8', windowsHide: true }); if (r.status) throw new Error(r.stderr); return r.stdout; };
-export const type = (pid, text) => con(pid, 'type', Buffer.from(text).toString('base64'));
+const press = (pid, text) => con(pid, 'type', Buffer.from(text).toString('base64'));
+/** On a busy computer, Codex takes an Enter right behind other keys for part of something pasted, and the text stays where it was typed. */
+export function entered(pid, text) {
+  for (let i = 0; i < 4; i += 1) {
+    let shown;
+    try { shown = screen(pid); } catch { return; } // that was the command to close it
+    const line = shown.split('\n').filter((l) => /^\W{0,3}[›❯>]\s/.test(l)).at(-1) ?? '';
+    if (!line.includes(text.trim().slice(0, 24))) return;
+    press(pid, '\r');
+  }
+}
+export const type = (pid, text) => { press(pid, text); if (/.\r$/.test(text)) entered(pid, text); };
 /** The same without waiting for it, to do something else at that moment. */
 export const typeMeanwhile = (pid, text) => { spawn('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', join(import.meta.dirname, 'console.ps1'), String(pid), 'type', Buffer.from(text).toString('base64')], { stdio: 'ignore', windowsHide: true }); };
 export const screen = (pid) => con(pid, 'read').replace(/\n{3,}/g, '\n\n').trim();
