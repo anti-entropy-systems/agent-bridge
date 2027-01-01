@@ -327,6 +327,33 @@ test('a window that opens while another one is cleared does not take its place',
   assert.deepEqual([(await live('one more')).lineage, (await live('and another')).lineage], ['codex:one more', 'codex:and another']);
 });
 
+test('a launcher that says late which window a thread is in is still believed', async () => {
+  const { server, adapter, live, session, store, core } = await setup();
+  const report = (threadId, pid, peer) => adapter.onHook({ payload: { threadId, pid }, env: peer ? { AGENT_BRIDGE_PEER: peer } : {} });
+  server.start('old');
+  await report('old', process.pid, 'worker');
+  await live('old');
+  server.start('elsewhere'); server.start('next');
+  await report('elsewhere', process.ppid);
+  await sleep(2500);
+  server.close('old');
+  await sleep(400);
+  assert.equal(session('next'), undefined, 'nothing is made up meanwhile');
+  await report('next', process.pid);
+  assert.deepEqual([(await live('elsewhere')).lineage, (await live('next')).lineage, session('old').endReason], ['codex:elsewhere', 'codex:old', 'continued']);
+
+  // The new thread uses the bridge before its launcher has said anything.
+  server.start('third');
+  assert.equal(await adapter.identify({ meta: { threadId: 'third' } }).then((s) => (s.id ?? s).toString()), 'codex:third');
+  assert.equal(session('third').lineage, 'codex:third');
+  server.close('next');
+  await until(() => session('next').status === 'ended', 'the end of the one before');
+  await report('third', process.pid);
+  assert.deepEqual([session('third').lineage, session('third').name, session('next').endReason], ['codex:old', 'worker', 'continued']);
+  assert.equal(core.resolve('codex:old').id, 'codex:third');
+  assert.equal(store.live().filter((s) => s.alias === 'worker').length, 1);
+});
+
 test('two windows closing while one opens leave its lineage alone', async () => {
   const { server, live } = await setup();
   server.start('a'); server.start('b', { cwd: 'C:\\w' });

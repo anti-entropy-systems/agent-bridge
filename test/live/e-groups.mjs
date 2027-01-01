@@ -229,8 +229,9 @@ async function anew() {
   const states26 = [];
   for (let i = 1; i <= 26; i += 1) states26.push((await tell(loud.id, `For information: LOUD-${i}-${run}`, { from: s.xd.id })));
   const failed = states26.filter((x) => x.state === 'failed');
-  await sleep(4000);
   const got = (n) => incoming(s.ag.id, `LOUD-${n}-${run}`).length;
+  await until(() => got(24), 40_000);
+  await sleep(4000); // for any that should not come
   row(G, '群里话太多会暂停，之后不再唤醒任何人', states26[23].state === 'confirmed' && failed.length === 2 && got(24) === 1 && !got(25) && !got(26), `24: ${states26[23].state}, 25: ${states26[24].state} ${line(states26[24].detail)}; ag got 24:${got(24)} 25:${got(25)}`);
   row(G, '暂停时用户仍可说话', (await tell(loud.id, `For information: USERSTILL-${run}`)).state === 'confirmed' && await until(() => incoming(s.ag.id, `USERSTILL-${run}`).length, 12_000), '');
   await api('POST', '/api/resume', { a: sessionOf(loud.id).lineage, b: sessionOf(loud.id).lineage });

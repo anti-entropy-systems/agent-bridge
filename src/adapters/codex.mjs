@@ -26,6 +26,8 @@ const LOCKS = join(CODEX_HOME, 'thread-writer-locks');
 const TICK = 1000;
 /** /clear opens the new thread and closes the old one within a few milliseconds; nothing else says that they belong together. */
 const SWAP = 150;
+/** How long the launcher of a window may take to say which thread it has opened: Codex answers late when several begin at once. */
+const REPORT = 4000;
 /** A thread that left the server may keep its lock a moment longer, and reading the locks takes half a second on macOS. */
 const NAMES = join(CODEX_HOME, 'session_index.jsonl');
 const LETTING_GO = 5000;
@@ -170,6 +172,8 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
   const asked = new Set();
   /** New threads not registered yet, in case they turn out to replace another. */
   const arriving = new Map();
+  /** New threads registered before anybody said which window they are in. */
+  const unplaced = new Set();
   /** What the launchers of windows said about the thread in them: thread id -> { pid, alias }. */
   const windows = new Map();
   /** Windows the bridge opened: tag -> resolve. */
@@ -320,7 +324,7 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
     arrival.timer = setTimeout(function arrive() {
       // The launcher of its window says which one that is, but may be slower than this.
       const known = windows.has(thread.id);
-      if (!known && Date.now() - arrival.at < 8 * SWAP) { arrival.timer = setTimeout(arrive, SWAP); return; }
+      if (!known && Date.now() - arrival.at < (arrival.replaces.length || hasWindows(thread) ? REPORT : 8 * SWAP)) { arrival.timer = setTimeout(arrive, SWAP); return; }
       arriving.delete(thread.id);
       // Without that, two windows closing or opening at that very moment leave no way to tell which one this is.
       const [previous, another] = arrival.replaces;
@@ -334,13 +338,17 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
   function formerIn(threadId) {
     const pid = windows.get(threadId)?.pid;
     return pid && store.search({ agent: 'codex', limit: 200 })
-      .find((s) => s.meta.window === pid && s.nativeId !== threadId && (s.status === 'live' || Date.now() - s.endedAt < LETTING_GO))?.nativeId;
+      .find((s) => s.meta.window === pid && s.nativeId !== threadId && (s.status === 'live' || (s.endReason !== 'continued' && Date.now() - s.endedAt < 2 * REPORT)))?.nativeId;
   }
+
+  /** Whether this thread could follow on from another. */
+  const hasWindows = (thread) => store.live().some((s) => s.agent === 'codex' && s.meta.window && s.nativeId !== thread.id && key(s.cwd ?? '') === key(thread.cwd ?? ''));
 
   function closed(threadId) {
     const { cwd } = loaded.get(threadId) ?? {};
     loaded.delete(threadId);
     left.set(threadId, Date.now());
+    unplaced.delete(threadId);
     const arrival = arriving.get(threadId);
     if (arrival) { clearTimeout(arrival.timer); arriving.delete(threadId); return; }
     const session = store.session(idOf(threadId));
@@ -365,6 +373,7 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
     if (thread.name) seen.name = thread.name;
     const known = store.session(idOf(thread.id));
     const window = windows.get(thread.id);
+    if (!known && !parent) { if (window) continues ??= formerIn(thread.id); else if (!continues) unplaced.add(thread.id); }
     core.upsertSession({
       agent: 'codex', nativeId: thread.id, alias: window?.alias, kind: thread.parentThreadId ? 'subagent' : known?.kind, continues, parent,
       name: seen.name ?? thread.agentNickname ?? undefined, cwd: thread.cwd, activity: seen.activity,
@@ -750,7 +759,10 @@ export default function create({ core, log, config, kv, held: heldNow = heldThre
     /** The launcher of a window reports which thread that window has opened. */
     async onHook({ payload: { threadId, pid }, env: { AGENT_BRIDGE_PEER: alias } }) {
       windows.set(threadId, { pid, alias });
-      if (isLive(threadId) && loaded.has(threadId)) register({ ...loaded.get(threadId), id: threadId });
+      if (!isLive(threadId) || !loaded.has(threadId)) return;
+      const former = unplaced.delete(threadId) && formerIn(threadId);
+      register({ ...loaded.get(threadId), id: threadId });
+      if (former) core.follow(idOf(threadId), idOf(former));
     },
 
     async launch({ cwd: folder, model, effort, name, visible, parent, permissionMode: asked, args }) {

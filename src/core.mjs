@@ -131,6 +131,19 @@ export class Core {
     return session;
   }
 
+  /** It turns out only now that a new session goes on with another one. */
+  follow(id, previousId) {
+    const [session, previous] = [this.store.session(id), this.store.session(previousId)];
+    if (!previous || session.lineage !== id || previous.lineage === id) return;
+    const meta = { ...(previous.meta.alias && { alias: previous.meta.alias }), ...session.meta };
+    this.store.link(previousId, id, 'continued', this.now());
+    this.store.updateSession(id, { lineage: previous.lineage, name: session.nativeName ?? previous.nativeName, alias: previous.alias, meta });
+    if (previous.status === 'live') this.endSession(previousId, 'continued');
+    else this.store.updateSession(previousId, { endReason: 'continued' });
+    this.store.updateSession(id, { alias: this.aliasFor(this.store.session(id)) });
+    this.scheduleSync();
+  }
+
   /** The fixed name a session goes by, numbered if another live window has it, or null. It keeps the number it has. */
   aliasFor({ agent, kind, lineage, cwd, alias, meta }) {
     const name = kind === 'session' ? usable(meta?.alias) ?? this.nameInFolder(agent, cwd) : null;
