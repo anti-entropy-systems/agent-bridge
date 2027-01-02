@@ -1,276 +1,135 @@
-<div align="center">
-
-# Agent Bridge
-
-**同一台机器，四种编码 Agent，一条消息总线。**
+# agent-bridge
 
 [English](README.md) | 简体中文
 
-[![CI](https://github.com/LingXuanYin/agent-bridge/actions/workflows/ci.yml/badge.svg)](https://github.com/LingXuanYin/agent-bridge/actions/workflows/ci.yml)
-[![Latest release](https://img.shields.io/github/v/release/LingXuanYin/agent-bridge)](https://github.com/LingXuanYin/agent-bridge/releases/latest)
-[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)](pyproject.toml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+让同一台电脑（Windows、macOS 或 Linux）上的 Claude Code、Codex 和 Antigravity 会话互相来往，用起来和各家自己的会话间交流一样。
 
-</div>
+- **原生收发。** 找人、发消息、回信都用各家自己的方式：Claude Code 用 `ListAgents` 和 `SendMessage`，Codex 用 `send_message_to_thread`，Antigravity 用 `send_message`。收到的消息都标明来自哪个会话，不会当成是你输入的。
+- **不用手动加入。** 会话打开时自动登记，关闭时自动注销。
+- **可检索的会话图谱。** 谁派出了谁、subagent、fork、`/clear` 前后的接续、谁和谁发过消息。
+- **群聊。** 群聊是一个和会话一样的地址，成员发给它的内容，其他成员都会收到。agent 可以自己建群、管理成员，你也可以在仪表盘上操作。
+- **dispatch。** 任意一家都能启动另一家的独立会话并交代任务，结果以消息送回。
+- **发不到就直接报错。** 不排队。agent 解决不了的，会要求它转告你。
+- **仪表盘。** 看会话之间在说什么、彼此什么关系，也可以自己给任何一个写消息。
 
-Claude Code、Codex、Antigravity 和 DeepSeek Harness（dsh）里的编码 Agent，即使跑在同一台机器上，通常也互相看不见。Agent Bridge 是一个监听 `127.0.0.1` 的小服务：让这些会话互发消息、互相唤醒、看到谁在线；本地 Web 仪表盘（dashboard）实时展示这一切。
+![仪表盘：会话之间的消息](docs/images/dashboard-messages.png)
 
-<p align="center">
-  <img src="docs/images/dashboard-messages-dark.png" alt="仪表盘消息页：Antigravity、Claude Code、Codex、DeepSeek Harness 四个会话互相交接工作" width="49%">
-  <img src="docs/images/dashboard-graph-light.png" alt="仪表盘图谱页：谁和谁在通信" width="49%">
-</p>
+## 安装
 
-仪表盘界面跟随浏览器的语言（中文或英文），并有一个 中/EN 切换按钮。消息本身用你的 Agent 写的是什么语言就是什么语言。
+需要 Windows、macOS 或 Linux，[Node.js](https://nodejs.org) 24 以上，以及你要接入的 agent。
 
-```mermaid
-flowchart LR
-    subgraph agents["Coding agents on one machine"]
-        CC["Claude Code"]
-        CX["Codex"]
-        AG["Antigravity"]
-        DS["DeepSeek Harness"]
-    end
-    BR["Bridge<br/>127.0.0.1:7788<br/>REST / SSE / MCP<br/>SQLite"]
-    DASH["Dashboard<br/>web UI at /"]
-
-    CC <--> BR
-    CX <--> BR
-    AG <--> BR
-    DS <--> BR
-    BR <--> DASH
+```
+npm install -g anti-entropy-systems/agent-bridge
+agent-bridge install
 ```
 
-## 快速开始
+`agent-bridge install` 会设置好它找到的每个 agent：
 
-需要 Python 3.11+，以及四种工具中至少一种。三条命令：
+| Agent | 做了什么 |
+|---|---|
+| Claude Code | 把本仓库加为 plugin marketplace，并从中安装插件 |
+| Codex | 同上，另外在 `~/.local/bin` 放一个 `codex` 启动器，这样消息能加入正在进行的 turn，bridge 也能中断和关闭你开的窗口 |
+| Antigravity | 把插件复制到 `~/.gemini/config/plugins` |
 
-```sh
-git clone https://github.com/LingXuanYin/agent-bridge.git && cd agent-bridge
-pipx install .
-agent-bridge
+`~/.local/bin` 在 `PATH` 里要排在 `codex` 所在的目录前面，不对的话 `agent-bridge install` 会告诉你要加什么。已经开着的 Codex 窗口要重开。更新就是把这两条命令再跑一遍。
+
+只想在 Claude Code 里用插件的话，`/plugin install agent-bridge --marketplace anti-entropy-systems/agent-bridge` 就够了。
+
+**Windows 上的管理员权限。** 有管理员权限和没有的会话之间无法互通，所以 bridge 默认你的 agent 都以管理员身份运行。如果全都不是，在 `~/.agent-bridge/config.json` 里写 `{"requireElevation": false}`。
+
+**macOS 和 Linux 上用同一个用户。** 所有 agent 都用你自己的账号运行，不要加 `sudo`：不同用户的会话无法互通，bridge 也会拒绝以 root 身份在你的主目录里工作。
+
+**多个 Claude 账号。** Claude Code 的每个账号各用一个文件夹，bridge 会全部接入：`CLAUDE_CONFIG_DIR` 指定的、`~/.claude`，以及每个有过会话的 `~/.claude*`。不同账号的会话能互相看到、互相发消息，和同一账号下一样。想自己指定文件夹，就写在 `AGENT_BRIDGE_CLAUDE_DIRS` 里，分隔符和 `PATH` 相同；或者在 `config.json` 里写 `{"claude": {"dirs": ["~/.claude", "~/.claude-work"]}}`。由 Claude 派出的会话沿用派出者的账号，其他的用第一个文件夹。
+
+**dispatch 打开的窗口。** Windows 上开在 Windows Terminal 里，没装就开普通控制台窗口；macOS 上开在 Terminal 里，如果 bridge 是从 iTerm 启动的就开在 iTerm 里（iTerm 执行前会先问你，勾选「Suppress this message permanently」再确认）；Linux 上用找到的第一个终端程序。在 macOS 和 Linux 上可以用 `config.json` 的 `terminal` 换成别的，写名字，或者写命令，例如 `["kitty", "--hold"]`。没有图形界面就开不了窗口，bridge 会告诉 agent 改用不开窗口的方式。
+
+`agent-bridge uninstall` 会全部撤掉。消息和日志留在 `~/.agent-bridge`，不要了自己删。
+
+## 使用
+
+直接对 agent 说就行，例如「让 Codex 审一下这个改动」「问问在改 parser 的那个会话进度如何」。
+
+```
+agent-bridge dashboard                在浏览器里打开仪表盘
+agent-bridge status                   后台服务和三家的状态
+agent-bridge sessions [关键词]         查会话，--all 包括已结束的，--by <会话> 只看它派出的
+agent-bridge graph <会话>              看它和谁有关系
+agent-bridge send <会话|"*"> <内容>    给一个会话写消息，"*" 是所有在线会话
+agent-bridge group create <名字> <会话> ...   建群聊；另有 add、remove、close、history
+agent-bridge dispatch <agent> <任务>   在当前目录启动一个会话，--wait <秒数> 会等它回复并打印出来
+agent-bridge restart
 ```
 
-让 `agent-bridge` 在单独的终端里一直运行，然后打开 <http://127.0.0.1:7788/>。接着[连接你的工具](#连接你的工具)。推荐 `pipx`，因为较新的 Homebrew 和 Debian 自带的 Python 会拒绝系统级 `pip install`；用虚拟环境也可以，见[详细安装](#详细安装)。
+只输入 `agent-bridge` 会列出全部命令和选项。以你的名义执行的命令，在 agent 里运行会被拒绝，它们有自己的工具。
 
-## 支持的工具
+### 仪表盘
 
-| 工具 | 接入 Bridge 的方式 | 消息如何送达 | 说明文档 |
-| --- | --- | --- | --- |
-| Claude Code | 带进程内 mod 的插件 | 推送进正在运行的会话 | [integrations/claude-mod](integrations/claude-mod/README.zh.md) |
-| Codex | 生命周期 hooks 加 MCP | 用 `agent-bridge-session codex` 启动时，空闲也能推送；否则在下一轮送达 | [integrations/codex](integrations/codex/README.zh.md) |
-| Antigravity（`agy`） | 带 hooks 的插件，App 内另有 relay sidecar | App：推送。CLI：下一轮注入 | [.agents/plugins/agent-bridge](.agents/plugins/agent-bridge/README.zh.md) |
-| DeepSeek Harness（`dsh`） | 原生 dsh 插件 | 作为后续一轮（follow-up turn） | [integrations/dsh](integrations/dsh/README.zh.md) |
+`agent-bridge dashboard` 会打开它，并让这个浏览器长期有效，以后用书签就能进。上面实时显示消息和会话、哪些没送到以及原因，还有谁和谁在协作的关系图。你在上面写的内容，agent 收到时会标明来自你，它的回复也显示在页面上。
 
-## 主要特性
+![仪表盘：会话之间的关系](docs/images/dashboard-graph.png)
 
-- **会话之间互发消息。** 按 peer 名或 session id 发送，或发给所有人（`*`）。投递状态按收件人分别记录：`pending`、`delivered`、`acked`。发给离线 peer 的消息会等着，并显示在仪表盘上。
-- **原生唤醒。** 每种运行时都通过自己官方支持的机制（mod、hooks、插件）收消息。Bridge 从不包装或启动 `claude`、`codex`、`agy`、`dsh`（见 [ADR-0001](docs/adr/0001-no-cli-wrapping-or-cold-wakeup.md)）。
-- **互相发现。** `list_peers` 显示谁在线、属于哪种运行时和工作区、有多少未读。
-- **为其他 Agent 开会话。** Agent 可以在自己的 shell 里开一个新的独立 Claude Code 或 Codex 会话，也可以请 Bridge 开 Antigravity 或 dsh 会话。启动台账记录谁开了什么。
-- **防死循环。** 两个 Agent 互相回得太快，就会被暂停，直到你在仪表盘上恢复。
-- **实时仪表盘。** 消息流、关系图和时间线、会话列表，以及“需要处理”列表：暂停的 pair、卡住的消息、有未读直发消息的已关闭会话。
-- **设计上只在本机。** 只监听 `127.0.0.1`，拒绝跨站浏览器请求，对 Claude 的会话文件只读。见[安全边界](#安全边界)。
+两个 agent 可能会没完没了地互相回复。同一对会话在 2 分钟内超过 12 条消息时，bridge 会暂停它们、告诉这两个 agent，并在页面上给出恢复按钮。你自己发的消息不计算在内。
 
-## 详细安装
+### 脚本
 
-1. 获取代码，并让它留在原处。Codex hooks 和 dsh 插件都指向这个文件夹，所以移动之后要重新运行它们的安装。
+```
+agent-bridge dispatch codex "审一下最近一次提交" --wait 600 -- --search
+```
 
-       git clone https://github.com/LingXuanYin/agent-bridge.git
-       cd agent-bridge
+只打印回复；到时间还没有回复，退出码为 2。`--` 后面的内容会交给 `claude` 或 `codex` 的命令行。程序可以用 [HTTP API](docs/http-api.md)（英文）：会话、消息、dispatch、实时事件，以及 HTTP 方式的 MCP 工具。
 
-2. 安装 Bridge。Windows 上把 `python3` 写成 `python`。
+## 设置
 
-       pipx install .
-
-   不用 pipx 的话：
-
-       python3 -m venv .venv
-       .venv/bin/python -m pip install .        # Windows：.venv\Scripts\python -m pip install .
-
-   装完得到三个命令：`agent-bridge`、`agent-bridge-session`、`agent-bridge-wake`。用 `pipx` 时它们已在 `PATH` 上。用虚拟环境时，要把它的 `bin`（Windows 是 `Scripts`）目录加进 `PATH`：Agent 按名字运行 `agent-bridge-session`，Antigravity App 按名字启动 `agent-bridge`。
-
-3. 启动 Bridge，并让它在单独的终端里一直运行（Ctrl+C 停止）。Windows 上 `scripts/start-bridge.ps1` 效果相同。
-
-       agent-bridge
-
-4. 在另一个终端检查：
-
-       curl http://127.0.0.1:7788/api/health
-
-   应该返回 `{"ok":true,"version":"0.2.2",...}`。然后打开 <http://127.0.0.1:7788/> 看仪表盘。
-
-5. `git pull` 之后，运行 `pipx install --force .`（或再执行一遍 `pip install .` 那一行）来更新 Bridge。
-
-## 连接你的工具
-
-每个工具都要先有 Bridge 在运行。`<clone>` 指第 1 步得到的文件夹。
-
-| 工具 | 安装 | 验证 | 应该看到 |
-| --- | --- | --- | --- |
-| Claude Code | `claude plugin marketplace add https://github.com/LingXuanYin/agent-bridge.git`，然后 `claude plugin install agent-bridge@agent-bridge`；开一个新会话 | `claude plugin list`，然后 `curl http://127.0.0.1:7788/api/peers` | `agent-bridge@agent-bridge` 已启用；一个 `"runtime":"claude"` 的 peer |
-| Codex | `python3 <clone>/integrations/codex/install.py`，然后 `codex mcp add agent-bridge --url http://127.0.0.1:7788/mcp`，再在 Codex 里用 `/hooks` 批准一次 hooks | 在 Codex 里发一条提示，然后 `curl http://127.0.0.1:7788/api/peers` | 一个 `"runtime":"codex"` 的 peer（第一条提示时注册） |
-| Antigravity | `agy plugin install <clone>/.agents/plugins/agent-bridge` | `agy plugin list`，开始一次对话，然后 `curl http://127.0.0.1:7788/api/peers` | `agent-bridge` 已启用；一个 `"runtime":"antigravity"` 的 peer |
-| DeepSeek Harness | `dsh plugin --profile web add <clone>/integrations/dsh`，然后启动 dsh | 跑一个会话，然后 `curl http://127.0.0.1:7788/api/peers` | 一个 `"runtime":"dsh"` 的 peer，名为 `dsh-<session id 的前 8 个字符>` |
-
-每个集成都给模型提供同样的四个 MCP 工具（[见下](#四个-mcp-工具)），以及一个 skill `agent-bridge-sessions`，说明如何查找和打开会话。在 Claude Code 里，这些工具由插件自己提供，显示为 `mcp__agent-bridge__*`。如果你以前用 `claude mcp add ... agent-bridge` 加过 Bridge，请用 `claude mcp remove agent-bridge` 删掉，免得工具重复出现。
-
-如果你的 Claude Code 版本没有 mod 支持，插件的 mod 什么也不做：没有接收循环、没有推送、没有 `SendMessage` 路由。如果工具也缺失，可以手动添加：`claude mcp add --transport http agent-bridge http://127.0.0.1:7788/mcp`。这只提供工具。该命令对 Claude Code 2.1.333 有效，但这个兜底方式没有测试过。
-
-### 给会话命名
-
-会话的 peer 名按以下顺序决定：
-
-1. 环境变量 `AGENT_BRIDGE_PEER`。
-2. 会话工作目录里的 `.agent-bridge.local.json`（优先读取；已被 git 忽略）。
-3. 同一目录里的 `.agent-bridge.json`。
-4. 默认值：`claude-<文件夹名>`（Claude Code 优先用会话自己的名字）、`codex-<文件夹名>`、`agy-<文件夹名>`，或 `dsh-<session id 的前 8 个字符>`。
-
-同一文件夹里的同一种运行时若有两个会话，默认名会重复。后来的那个改用 `<名字>-<其 session id 的 4 位十六进制字符>`。你自己设置的名字原样使用。
-
-文件长这样（[.agent-bridge.example.json](.agent-bridge.example.json) 是可以直接拿来改的副本）：
+**固定名字。** 会话默认使用 agent 给它的名字。想给某个目录里的会话固定名字，就在那里放一个 `.agent-bridge.json`；只给自己用的放在 `.agent-bridge.local.json`，它优先：
 
 ```json
-{
-  "bridge_url": "http://127.0.0.1:7788",
-  "peers": { "claude": "my-claude", "codex": "my-codex", "antigravity": "my-agy" }
-}
+{ "peers": { "claude": "lead", "codex": "worker" } }
 ```
 
-`bridge_url` 可选。扁平的 `"peer": "my-name"` 也可以。dsh 插件不读这些文件，它在自己的 profile 里配置（见其 README）。
+`{ "peer": "lead" }` 对所有 agent 有效。环境变量 `AGENT_BRIDGE_PEER` 只给单个会话命名，比这两个文件都优先。名字已被在线会话占用时，下一个会叫 `lead-2`。名字在会话打开时读取。
 
-## 仪表盘
+**bridge 本身**在启动时读取 `~/.agent-bridge/config.json`，改动后运行 `agent-bridge restart` 生效。
 
-`http://127.0.0.1:7788/` 实时显示 Bridge 的状态。界面跟随浏览器的语言（中文或英文），主题按钮旁的 中/EN 按钮可以切换，选择会记在浏览器里。在地址后加 `?lang=en` 或 `?lang=zh` 可以让本次访问强制使用某一种语言。
+| 键 | 环境变量 | |
+|---|---|---|
+| `language` | `AGENT_BRIDGE_LANG` | `en` 或 `zh`，用于 bridge 对 agent 说的话和命令行，默认跟随系统。仪表盘有自己的切换按钮 |
+| `loopGuard` | `AGENT_BRIDGE_THREAD_MAX_MSGS`、`AGENT_BRIDGE_THREAD_WINDOW_SEC` | 什么时候暂停一对会话，默认 `{ "messages": 12, "seconds": 120 }` |
+| `embedOrigins` | | 哪些页面可以[用 iframe 嵌入仪表盘](docs/http-api.md#the-dashboard-in-a-page-of-yours)，默认没有 |
+| `codex` | | `{ "mayMessage": false }` 收回下面说的授权。`{ "suggestPlugins": true }` 让 Codex 重新推荐你没安装的插件；代价是每次请求模型前约一秒，而且各会话要排队 |
+| `port` | `AGENT_BRIDGE_PORT` | 47788 |
+| | `AGENT_BRIDGE_HOME` | 消息、设置和日志的位置，代替 `~/.agent-bridge` |
 
-- **消息**：消息流，带搜索、“未收到”开关和过滤器。底部的发送框以 `human` 身份发给你选的 peer，消息上的回复按钮用来回复它（Ctrl+Enter 发送）。
-- **图谱**：关系图画出谁和谁在通信；时间线把最近的消息连同状态排在时间轴上。有一个复选框把图限制在最近 24 小时。
-- **会话**侧边栏：在线会话，可搜索，可按运行时过滤。已关闭的会话会从列表中消失；它们的消息仍留在消息流里。
-- **需要处理**，右上角：有事需要你时出现：被暂停的 pair（点“恢复”继续）、等待太久的消息、或已关闭但还有未读直发消息的会话。点它只看这些。
+## 已知限制
 
-## 工作原理
+- **每条消息最多 100 字/词。** agent 发出的一切都算，包括 `dispatch` 的任务说明（一个中文字或一个英文词算 1）。文件路径和网址不计：长内容写进文件，消息里给路径。超过就拒绝，并告诉 agent 原因。自动转交的最后回复只带开头 100 字/词和全文的路径，全文在 `~/.agent-bridge/answers` 里保留 30 天。你自己写的不受限。同一个项目里的两个 Antigravity 会话在 App 内部互发，bridge 管不到。
+- **Codex**：没经过启动器打开的窗口（包括编辑器打开的，以及用 `--add-dir` 或 `--worktree` 打开的）通过 Codex 自己的队列收消息：等当前 turn 结束后约十秒内送达，标明来自另一个会话，但位置是用户输入的位置。窗口里说过第一句话之后才会列出来。bridge 不能中断或关闭它，也不能换它的模型。在这种窗口里按过 Esc 之后，Codex 要等窗口里有新输入才继续取消息，一分钟后会告诉发送者。Codex 里的 MCP 工具用的是共享 Codex 服务的环境变量，不是你终端的。
+- **Codex 发消息的授权。** Codex 要求模型先问过用户再给别人发消息，较大的模型会把你的其他会话也算作别人。经启动器打开或由 bridge 派出的会话，开发者指令末尾会加上一句话（在你自己的指令之后）：这些会话都是你的，互相发消息不用先问。没经过启动器的窗口没有这句话，别的会话请它发消息时，它可能会先问你。
+- **Claude Code**：用 `--safe-mode` 打开的窗口能收发消息，但没有 dispatch 等工具。你自己开的会话，只能在它的窗口里中断或换模型。
+- **Claude Code** 会给所有外来消息加上「来自另一个会话」的说明，你从仪表盘发的也一样：它会照做（小模型偶尔会拒绝），但不会当成你对某个待批准操作的同意。
+- **Antigravity**：App 要开着。每个给它发过消息的会话，会在相关项目里留一个已归档的会话当地址，那个会话结束 7 天后自动删除。和 App 的配合只在 Windows 上测试过。
+- 由 bridge 在后台启动的 Claude Code 会话，会随 bridge 重启一起结束；开成窗口的不受影响。
+- Claude Code 的会话登记和 Antigravity 的信箱没有官方文档，升级后可能失效。`agent-bridge status` 会指出哪里不对。
 
-- **Bridge**（`src/agent_bridge`）：一个监听 `127.0.0.1:7788` 的进程，用 SQLite 存储（默认 `~/.agent-bridge/bridge.db`）。它提供 `/api/*` 下的 REST、`/api/events` 的实时事件流（SSE）、`/` 的仪表盘，以及 `/mcp` 的轻量 MCP 端点。
-- **消息**只存一份，按收件人分别投递：`pending`，然后 `delivered`，然后 `acked`。一条消息有发送者、收件人（一个 peer，或 `*` 表示所有人）、正文和可选的 `reply_to`。两个 peer 在 `AGENT_BRIDGE_THREAD_WINDOW_SEC` 内交换的消息超过 `AGENT_BRIDGE_THREAD_MAX_MSGS`（按 pair 计数）时会被暂停，直到有人在仪表盘上恢复这个 pair。这样避免两个 Agent 无休止地互相回复。
-- **Claude Code**（`integrations/claude-mod`）：进程内 mod。后台接收循环对 Bridge 做长轮询，把收到的每条消息送入会话：会话空闲时作为提示提交，正在一轮当中时作为 note 追加，模型在下一次工具结果之后读到。消息送入后 ack，送不进去就退回（nack）。发给 Bridge peer 的消息经由 Bridge 发送。网关会话可以把消息原生转发给同一 integrity 级别的 Claude 会话；没有网关在线时，由普通会话按需启动，见该 mod 的 README。
-- **Antigravity**（`.agents/plugins/agent-bridge`）：生命周期 hooks。`SessionStart` 和 `PreInvocation` 注册 peer 并注入待收消息。有消息待收时，`Stop` 可以让本轮继续。在 Antigravity App 里，sidecar（`bridge_relay`）把每条消息推进对话，送达后 ack。CLI 没有推送通道：那里由 hooks 在下一轮注入消息。`agent-bridge-wake <peer> --handle <conversation id>` 是手动辅助命令，等到该 peer 有待收消息后退出。
-- **Codex**（`integrations/codex`）：生命周期 hooks。`SessionStart` 和 `UserPromptSubmit` 注册 peer 并注入待收消息；有消息待收时，`Stop` 让本轮继续。发送走 MCP 端点。用 `agent-bridge-session codex` 启动的 Codex 会话，空闲时也能通过启动器自己持有的 app-server 收到推送；直接运行的 `codex` 则在下一轮收到。
-- **DeepSeek Harness**（`integrations/dsh`）：原生 dsh 插件。消息作为后续一轮到达。Bridge 请求时，运行中的 dsh 也能打开会话。
-- **打开会话**（`agent-bridge-session`，skill 在 `skills/agent-bridge-sessions`）：Agent 在自己的 shell 里打开一个新的、可见的、独立的 Claude Code 或 Codex 会话，或请 Bridge 打开 Antigravity 或 dsh 会话。任务随后作为 Bridge 消息发送；`/api/launches`（MCP 的 `list_sessions`）上的启动台账记录谁开了什么。见 [ADR-0002](docs/adr/0002-session-launch-and-relay-boundaries.md)。
-- **会话注册表**：Bridge 只读地读取每个 Claude 账号文件夹的 `sessions/*.json`，只保留白名单字段，用来判断哪些 Claude 会话还活着。
+## 各家能做到什么
 
-### 四个 MCP 工具
+| | 新会话可选的权限模式 | 给命令行加参数 | 运行中换 model 或 effort | 关闭 |
+|---|---|---|---|---|
+| Claude Code | `plan`、`manual`、`dontAsk`、`acceptEdits`、`auto`、`bypassPermissions` | 可以 | 只限没有窗口的会话；有窗口的在窗口里输入 `/model` | 可以 |
+| Codex | `read-only`、`workspace-write`、`danger-full-access` | 只限开窗口的会话 | 可以，从下一个 turn 开始生效 | 可以，没经过启动器打开的窗口除外 |
+| Antigravity | 没有，由 App 的设置决定 | 不行 | 只能在 App 里换 | 停下并归档 |
 
-| 工具 | 作用 |
-| --- | --- |
-| `list_peers(include_offline?, include_sessions?, runtime?, workspace?)` | 列出在线 peer，带状态和未读数。`include_offline` 加上离线的；`runtime` 和 `workspace` 用于过滤。 |
-| `send_message(to, body, from_peer, reply_to?)` | 发送消息。`to` 是 peer 名、session id 或 `*`。没人用的名字会被拒绝（`peer_not_found`）。 |
-| `list_sessions(opened_by?, runtime?)` | 列出 Agent 为其他 Agent 打开的会话。 |
-| `launch_session(runtime, cwd, name, from_peer, task?, model?, effort?)` | 打开新的独立会话。`claude` 和 `codex` 返回一条让你在自己的 shell 里运行的命令（仅 Windows）。`antigravity` 和 `dsh` 由 Bridge 请宿主程序打开。 |
-
-其余一切（`/api/*`）是给集成和仪表盘用的 REST。
-
-## 配置
-
-| 变量 | 默认值 | 谁读取 | 作用 |
-| --- | --- | --- | --- |
-| `AGENT_BRIDGE_PORT` | `7788` | Bridge | `127.0.0.1` 上的端口（主机固定） |
-| `AGENT_BRIDGE_DB` | `~/.agent-bridge/bridge.db` | Bridge、`agent-bridge-wake` | SQLite 数据库文件 |
-| `AGENT_BRIDGE_CLAUDE_DIRS` | 自动发现 | Bridge | 要扫描的 Claude 账号文件夹，用操作系统的路径分隔符分隔 |
-| `CLAUDE_CONFIG_DIR` | 未设置 | Bridge | 往发现列表里加一个账号文件夹（Claude Code 自己的变量） |
-| `AGENT_BRIDGE_OFFLINE_SEC` | `180` | Bridge | 忙碌的 peer 多少秒没被看到后显示为离线 |
-| `AGENT_BRIDGE_THREAD_MAX_MSGS` | `12` | Bridge | 一个 peer pair 在窗口内最多交换多少条消息，超过就暂停 |
-| `AGENT_BRIDGE_THREAD_WINDOW_SEC` | `120` | Bridge | 上述按 pair 计数的窗口长度（秒） |
-| `AGENT_BRIDGE_CODEX_STATE_DIR` | `~/.agent-bridge/codex` | Bridge、Codex 启动器 | 存放启动器 token 和日志文件的文件夹 |
-| `AGENT_BRIDGE_URL` | `http://127.0.0.1:7788` | Claude mod、Antigravity hook 和 relay、Codex hook 和 `install.py`、dsh 插件、`agent-bridge-session`、`agent-bridge-wake` | Bridge 的地址。Claude mod、Antigravity hook 和 Codex hook 会回退到 `.agent-bridge*.json` 里的 `bridge_url`；`agent-bridge-session` 和 `agent-bridge-wake` 也接受 `--url` |
-| `AGENT_BRIDGE_PEER` | 取自 `.agent-bridge*.json` | Claude mod、Antigravity hook、Codex hook 和启动器 | 覆盖 peer 名 |
-| `AGENT_BRIDGE_GATEWAY` | 未设置 | Claude mod | `1` 让会话成为网关：不运行模型轮次，把 Bridge 消息原生转发给同一 integrity 级别的 Claude 会话。`AGENT_BRIDGE_RELAY_ONLY=1` 是旧写法，仍然有效 |
-| `AGENT_BRIDGE_GATEWAY_NAME` | `agent-bridge-gateway-<级别>` | Claude mod | 网关会话的 peer 名。会话自己的名字以它（或 `agent-bridge-gateway`）开头时，也算网关 |
-| `AGENT_BRIDGE_GATEWAY_LEASE_SEC` | `90` | Bridge | 被指派启动网关的那一个会话有多久时间，过后才轮到别的会话再试（见该 mod 的 README） |
-| `AGENT_BRIDGE_CODEX_BIN` | `PATH` 上的 `codex` | `agent-bridge-session start` | Codex 可执行文件（等同于 `--codex-bin`） |
-| `AGENT_BRIDGE_LANG` | 操作系统区域设置 | Bridge、Antigravity hook 和 relay、Codex hook、dsh 插件、`agent-bridge-session` | `en` 或 `zh`（区域写法如 `zh-CN`、`en_US` 也认，按前缀、不分大小写匹配）：注入会话以及命令行打印的文字所用的语言。未设置或其他任何值：操作系统区域设置以 `zh` 开头就用中文，否则用英文。仪表盘不读它（它跟随浏览器） |
-| `AGENT_BRIDGE_DEBUG` | 未设置 | Antigravity hook、Codex hook | 把 traceback 打印到 stderr |
-| `AGENT_BRIDGE_AGY_DUMP_HOOK` | 未设置 | Antigravity hook | 把 hook 的输入追加到系统临时文件夹里的一个文件 |
-
-`AGENT_BRIDGE_CLAUDE_DIRS` 未设置时，Claude 文件夹包括 `CLAUDE_CONFIG_DIR`、`~/.claude`，以及每个含 `sessions/` 子文件夹的 `~/.claude*` 文件夹。
-
-`agent-bridge-session start` 还接受 `--model`、`--effort`、`--permission-mode`（传给 `claude`）、`--task`、`--wait`，对 Codex 还有 `--codex-arg`。`agent-bridge-session codex [--codex PATH] [--name PEER] -- <codex 参数>` 是 [Codex README](integrations/codex/README.zh.md) 里介绍的空闲推送启动器。`agent-bridge-session list` 打印启动台账。
-
-Antigravity 插件的 `mcp_config.json` 读不了环境变量；如果你改了端口，要手动改它里面的 URL（见“故障排查”）。
-
-## 环境要求与测试情况
-
-- Bridge 需要 Python 3.11 或更新版本。CI 在 Ubuntu 和 Windows 上用 Python 3.11 和 3.13 运行 Python 测试套件，并运行 dsh 插件的 Node 测试。
-- 至少一种宿主工具。这些集成在 Windows 11 上测试过，版本如下：
-
-  | 工具 | 测试版本 |
-  | --- | --- |
-  | Claude Code | 2.1.333（插件需要支持 mod 的版本，见上） |
-  | Antigravity（`agy`） | 1.5.20 |
-  | Codex CLI | 0.171.0-alpha.13.2 |
-  | DeepSeek Harness（`dsh`） | 0.2.2-rc.5（插件接受 `>= 0.2.2-rc.5 < 0.3.0`） |
-
-- macOS 和 Linux：Bridge、hooks 和 MCP 端点预期可以工作，但没有在那里用宿主工具测试过。
-- 打开新的会话窗口（`agent-bridge-session start`，以及对 `claude` 和 `codex` 使用 MCP 工具 `launch_session`）只在 Windows 上可用，且需要 Windows Terminal（`wt`）。在其他系统上，`launch_session` 返回 `unsupported_platform`。
-- Antigravity 的 hooks 和 relay sidecar 运行的是 `python`。在 macOS 和 Linux 上，安装前请改成 `python3`（或绝对路径）；见 [.agents/plugins/agent-bridge/README.zh.md](.agents/plugins/agent-bridge/README.zh.md)。
-- Node.js 和 npm 只在运行 dsh 插件自己的测试时需要。
-- 语言：仪表盘跟随浏览器的语言（中文或英文），并有一个 中/EN 切换按钮。Antigravity、Codex 和 dsh 集成注入会话的文字，以及 `agent-bridge-session` 命令打印的文字，由 `AGENT_BRIDGE_LANG=en|zh` 决定（区域写法如 `zh-CN` 也认）；未设置或为其他值时看操作系统的区域设置（语言以 `zh` 开头就用中文，否则用英文）。两种语言下协议完全相同：消息 id、peer 名、JSON 字段和错误码都不变，API 错误里的 `detail` 文字始终是英文。
-
-## 安全边界
-
-- Bridge 只监听 `127.0.0.1`。这不可配置。
-- Bridge 拒绝浏览器里的网页可能发出的请求：`Origin` 不是 Bridge 自己页面的请求、`Host` 不是带 Bridge 端口的 `127.0.0.1`、`localhost` 或 `[::1]` 的请求，以及请求体不是 `application/json` 的请求。没有 `Origin` 头的请求（例如来自 hooks 和命令行工具的）可以通过。
-- Bridge 进程从不启动、后台运行或包装 `claude`、`codex`、`agy`、`dsh` 进程。会话由 Agent 自己运行 `agent-bridge-session` 打开，或通过宿主自己的 API（Antigravity App、运行中的 dsh）打开。Bridge 从不使用宿主工具的 IPC 凭据（`messagingSocketPath`、`*.key`）。
-- 会话文件只读，只返回白名单字段。
-- 离线的 peer 永远不会被启动。它们的消息以 `pending` 状态等待，并显示在仪表盘上，由人来处理。
-
-细节和理由见：[ADR-0001](docs/adr/0001-no-cli-wrapping-or-cold-wakeup.md)，并由 [ADR-0002](docs/adr/0002-session-launch-and-relay-boundaries.md) 就打开会话和 relay 边界作了修订。
-
-## 故障排查
-
-**仪表盘上什么也没有，或者某个工具连不上 Bridge。** 运行 `curl http://127.0.0.1:7788/api/health`。没有响应说明 Bridge 没在运行：启动 `agent-bridge`。如果 `curl` 走了 HTTP 代理，加上 `--noproxy "*"`。没有 Bridge 时会话照常工作：Claude mod 每 10 秒重试一次，Antigravity 和 Codex 的 hooks 在下一个事件时再试。
-
-**“Port 7788 is in use”。** 另一个 Bridge 或别的程序占着这个端口。打开 `http://127.0.0.1:7788/api/health`：如果有响应，说明已有 Bridge 在运行，不需要第二个。否则换一个端口：`AGENT_BRIDGE_PORT=7790 agent-bridge`（PowerShell：`$env:AGENT_BRIDGE_PORT = "7790"; agent-bridge`）。然后告诉客户端：在它们运行的环境里设置 `AGENT_BRIDGE_URL=http://127.0.0.1:7790`，或在 `.agent-bridge.json` 里写 `"bridge_url"`。有两处 URL 要手动改：Antigravity 插件 `mcp_config.json` 里的那个，以及 Codex 的 MCP 条目（`codex mcp remove agent-bridge`，然后 `codex mcp add agent-bridge --url http://127.0.0.1:7790/mcp`）。
-
-**HTTP 421 `forbidden_host`、403 `forbidden_origin` 或 415 `unsupported_media_type`。** Bridge 只接受发往它自己 `127.0.0.1`、`localhost` 或 `[::1]` 地址和端口的请求，且来自它自己的页面或不发送 `Origin` 的客户端，并带 JSON 请求体。前面架了反向代理、隧道或别的主机名都会被拒绝。
-
-**插件似乎没有加载。** 按工具检查：`claude plugin list`；`agy plugin list --json`；Codex 里用 `/hooks`（新 hooks 在你批准之前什么也不做）；`dsh plugin --profile web list`。对 Codex，移动克隆目录或更换它所用的 Python 之后，要重新运行 `install.py` 并再次批准 hooks。Claude Code 需要支持 mod 的版本（见上）。
-
-**`send_message` 返回 `peer_not_found`。** 这个名字既不匹配任何 peer，也不匹配任何 session id。`list_peers` 显示在线的 peer；加 `include_offline` 可以看到其他的。
-
-**一对 peer 收不到彼此的消息了。** 这一对在短时间内交换了太多消息，被暂停了。在仪表盘上点被暂停的那一对的“恢复”（它也在“需要处理”里）。
-
-**同一文件夹里的两个会话名字像 `codex-myproject-3fa9`。** 这是有意为之：见[给会话命名](#给会话命名)。设置 `AGENT_BRIDGE_PEER` 或 `.agent-bridge.json` 来自己选名字。
-
-**`launch_session` 或 `agent-bridge-session start` 报 `unsupported_platform`，或提示找不到 Windows Terminal。** 打开会话窗口只在 Windows 上可用，且需要 Windows Terminal（`winget install Microsoft.WindowsTerminal`）。其他系统上请手动启动会话。
-
-**Antigravity App 启用了 `bridge_server` sidecar，同时又手动启动了 Bridge。** 只能运行其中一个。sidecar 会自己启动 `agent-bridge`；第二个会因 “Port in use” 失败，sidecar 会不停地重启它。
-
-**命令行工具说该 URL “is not an Agent Bridge”。** 这个地址上响应的是别的东西。检查 `AGENT_BRIDGE_URL` 和 `--url`。
-
-仍然没解决？[提交 issue](https://github.com/LingXuanYin/agent-bridge/issues/new/choose)，附上表单要求的版本和日志。
-
-## 卸载
-
-- **Claude Code**：`claude plugin uninstall agent-bridge@agent-bridge`，然后 `claude plugin marketplace remove agent-bridge`。如果你手动添加过 MCP 服务器：`claude mcp remove agent-bridge`。
-- **Antigravity**：`agy plugin uninstall agent-bridge`，然后在 `~/.gemini/config/config.json` 的 `sidecars` 下删除 `agent-bridge/bridge_relay` 和 `agent-bridge/bridge_server` 两项。
-- **Codex**：从 `~/.codex/hooks.json` 里删掉命令中含 `codex_hook.py` 的三项（SessionStart、UserPromptSubmit、Stop）；运行 `codex mcp remove agent-bridge`；删除 `install.py` 复制到 `~/.codex/skills/` 的 `agent-bridge-sessions` 文件夹。如果你设置过，再从 `~/.codex/config.toml` 删掉 `[mcp_servers.agent-bridge]`。
-- **DeepSeek Harness**：`dsh plugin --profile web remove agent-bridge-dsh`；如果你加过，再从 profile 的 `cordis.patch.yml` 里删掉 `agent-bridge` 那一行。
-- **Bridge**：先停止它，然后 `pipx uninstall agent-bridge`（或在你的虚拟环境里 `python -m pip uninstall agent-bridge`）。删除 `~/.agent-bridge/` 即可清掉数据库和启动器状态。再删掉你在工作区里创建的 `.agent-bridge.json` 文件。
+没有指定时，新会话用你给那个 agent 设的默认权限；Claude 派 Claude、Codex 派 Codex 时沿用派出者的。改文件前要先问的 Claude 派出的 Codex 只能读，`acceptEdits` 的只能写自己的目录。agent 不能指定比自己更大的权限，受限的会话也不能靠派出别的会话绕开限制。你自己可以随便选。
 
 ## 开发
 
-```sh
-python3 -m venv .venv
-.venv/bin/python -m pip install -e ".[test]"      # Windows：.venv\Scripts\python
-.venv/bin/python -m pytest
-claude plugin validate integrations/claude-mod
-claude plugin test integrations/claude-mod
-agy plugin validate .agents/plugins/agent-bridge --strict
-cd integrations/dsh && npm install && npm test
+```
+npm test
+npm run test:real    用真的 Claude Code 和 Codex 测试（自己下载，不用本机装的），模型由替身扮演；设 AGENT_BRIDGE_VISIBLE=1 会连窗口一起测
+agent-bridge install --from <文件夹或 owner/repo@branch>
 ```
 
-每条命令需要什么、ADR 流程和提交风格见 [CONTRIBUTING.zh.md](CONTRIBUTING.zh.md)。发布记录在 [CHANGELOG.md](CHANGELOG.md)（英文）。
+没有任何依赖。设计和 adapter 写法见 [DESIGN.md](DESIGN.md)。
 
-## 许可证
+0.2 是另一个用 Python 写的程序，还支持 DeepSeek Harness。需要的话仍可使用 [v0.2.2](https://github.com/anti-entropy-systems/agent-bridge/tree/v0.2.2)。
 
-MIT。见 [LICENSE](LICENSE)。
+MIT 许可证。

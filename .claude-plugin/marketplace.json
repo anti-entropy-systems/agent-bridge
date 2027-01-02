@@ -1,17 +1,16 @@
 {
-  "name": "agent-bridge",
+  "name": "anti-entropy",
   "owner": {
     "name": "LingXuanYin"
   },
   "metadata": {
-    "description": "Machine-local message bus between Claude Code, Codex, Antigravity and DeepSeek Harness sessions, through a 127.0.0.1 Bridge."
+    "description": "Messages between Claude Code, Codex and Antigravity sessions, through each one's own session messaging"
   },
   "plugins": [
     {
       "name": "agent-bridge",
-      "source": "./integrations/claude-mod",
-      "description": "Agent Bridge inside Claude Code: native SendMessage to Bridge peers, ListAgents shows them, and Bridge messages wake the session.",
-      "version": "0.2.2"
+      "source": "./",
+      "description": "Messages between Claude Code, Codex and Antigravity sessions, through each one's own session messaging"
     }
   ]
 }

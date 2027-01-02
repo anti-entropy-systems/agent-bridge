@@ -22,7 +22,7 @@ body:
     id: proposal
     attributes:
       label: Proposed solution / 建议的方案
-      description: What would you like to happen? Sketches of commands, MCP tools or dashboard changes are welcome. / 你希望发生什么？欢迎附上命令、MCP 工具或仪表盘改动的草图。
+      description: What would you like to happen? Sketches of commands or MCP tools are welcome. / 你希望发生什么？欢迎附上命令或 MCP 工具的草图。
     validations:
       required: true
   - type: textarea
@@ -37,12 +37,10 @@ body:
       multiple: true
       options:
         - Bridge server or API
-        - Dashboard
         - MCP tools
         - Claude Code integration
         - Codex integration
         - Antigravity integration
-        - DeepSeek Harness integration
         - Documentation
         - Other
   - type: textarea

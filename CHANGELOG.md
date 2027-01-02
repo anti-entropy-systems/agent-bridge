@@ -1,8 +1,81 @@
 # Changelog
 
-All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/) (still 0.x: minor versions may change behavior).
+All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/) (1.0.0 is in alpha).
 
 ## [Unreleased]
+
+## [1.0.0-alpha.41] - 2026-12-31
+
+### Added
+- The dashboard is back: `agent-bridge dashboard` shows messages, sessions and the session graph live, and you can write to agents and answer them there. What you write is marked as coming from you.
+- `agent-bridge send`, `dispatch`, `set-model`, `interrupt` and `close` for people. They refuse to run inside an agent.
+- `dispatch --wait <seconds>` on the command line prints the answer of the new session.
+- `dispatch` takes a permission mode, and further arguments for the command line of `claude` or `codex` (`args`, or what follows `--`).
+- `list_sessions` and `agent-bridge sessions` show who dispatched a session, which ones are still starting, and with `dispatched_by` or `--by` those that failed to start and why.
+- Tools to close a dispatched session and to change the model or effort of a running one.
+- The recipient `*` for every live session.
+- A pair of sessions that exchanges more than 12 messages within 2 minutes is paused until you resume it (`loopGuard`).
+- Fixed names for the sessions of a folder with `.agent-bridge.json`, `.agent-bridge.local.json` or `AGENT_BRIDGE_PEER`, in the format of 0.2.
+- English and Chinese for what the bridge says to agents and on the command line (`language`, `AGENT_BRIDGE_LANG`).
+- An [HTTP API](docs/http-api.md) for scripts, with `client_msg_id` for safe retries, and the tools as MCP over HTTP. It differs from the one of 0.2.
+- `reply_to` when sending with the tools of the bridge. Without it, the message answered is still worked out.
+- `embedOrigins` lists pages that may show the dashboard in a frame.
+- macOS and Linux, tested there with the real Claude Code and Codex. The Antigravity App could only be tested on Windows.
+- Sessions of several Claude Code accounts see and message each other (`AGENT_BRIDGE_CLAUDE_DIRS`, `claude.dirs`).
+- `terminal` in `config.json` chooses the terminal that dispatch opens windows in, on macOS and Linux.
+- `npm run test:real` tests with the real Claude Code and Codex, which it downloads for itself, without an account.
+
+### Changed
+- Agents may write at most 100 words a message, file paths not counted, and so may they in the task of `dispatch`. Longer things go into a file. You are not limited.
+- Above a message, agents read one line: `from <session id>`, `from user` for you, and `in group:<name>` in a group. The explanations are gone.
+- The skill is a quarter of its former length, and the descriptions of the tools are down to what each is for.
+- An agent cannot start a session with more rights than it has itself.
+
+### Fixed
+- An update could stop the bridge and then not start it again.
+- Commands in a Codex window get the environment of its terminal again. The bridge took settings Codex merely lists for settings the user had made, and said so in every window.
+- Claude Code sessions dispatched by you, Codex or Antigravity start with your own default permission mode. Before, they started in the one that asks for everything, and without a window they could not even answer.
+- The tools of the bridge take the address on a message as recipient, and say which fields they have when called with others.
+- Group chats: `agent-bridge group`, the tool `group`, and on the dashboard. A group is an address like a session, so agents use it with their own messaging.
+- The texts the bridge keeps in the context of every agent are shorter.
+- Codex windows opened without the launcher, and those of editors, get messages too, show whether they are busy, answer, and have the tools of the bridge.
+- An update no longer stops halfway when one of the agents could not be served, and open Codex windows are not in its way.
+- Messages to Codex are no longer reported as unread when the shared server is slow to start a turn. Agents sent them again because of it.
+- When several sessions ask an agent something during one turn, each gets the answer to its own question.
+- A Claude Code session that asks before it changes files no longer starts Codex with full access.
+- Closing a Codex window stops the turn it was in. The shared server used to go on with it.
+- `/clear` in a Codex window without the launcher continues the session, and new names of such windows are noticed.
+- Codex reports a model it does not have at once, and a turn that failed as failed.
+- Interrupting an Antigravity session stops its background commands too. Archived ones refuse messages instead of answering out of sight.
+- Claude Code is told why its message was not delivered, and who in a group was not there.
+- Quotes, empty arguments, a backslash at the end and `%VARIABLES%` in `args` reach windows on Windows unchanged.
+- `-c`, `--enable` and `--disable` work in Codex windows on the shared server.
+- The session graph no longer runs through you to every other session. Sessions found by name come before those that only mention it.
+- In a window you opened yourself, an agent often just says its answer. If you asked on the dashboard, that answer now appears there.
+- A Codex window that closes with unread messages no longer counts as ended before they are reported as failed.
+- What a session says before it has read a message no longer counts as the answer to that message.
+- A Codex turn that ends without a word says how Codex recorded it.
+- Deleting one of the bridge's address conversations in the App no longer keeps the others from being updated.
+- Updating the plugin of Antigravity while the App looks at its files. A failed update could not be repeated.
+- Dispatching Claude Code on Windows works when it was installed with npm.
+- A Codex session without a window can use the tools of the bridge. Before, Codex waited for an approval nobody could give.
+
+## [1.0.0-alpha.3] - 2026-12-31
+
+A rewrite in Node.js, which shares no code with 0.2 and does not read its data.
+
+### Added
+- Sessions message each other through each agent's own session messaging, across Antigravity projects too.
+- `dispatch` starts an independent session of any agent from any other.
+- A session graph with search: dispatched, subagent, forked, continued after `/clear`, messaged.
+- `agent-bridge install` and `uninstall`.
+
+### Changed
+- A message that cannot be delivered is an error at once. Nothing is queued.
+- Windows only for now.
+
+### Removed
+- The dashboard, the HTTP API of 0.2, and support for DeepSeek Harness. They remain in v0.2.2.
 
 ## [0.2.2] - 2026-12-19
 

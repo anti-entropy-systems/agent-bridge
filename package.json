@@ -1,0 +1,39 @@
+{
+  "name": "agent-bridge",
+  "version": "1.0.0-alpha.41",
+  "description": "Messages between Claude Code, Codex and Antigravity sessions, through each one's own session messaging",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/anti-entropy-systems/agent-bridge.git"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "os": [
+    "win32",
+    "darwin",
+    "linux"
+  ],
+  "bin": {
+    "agent-bridge": "bin/agent-bridge.mjs"
+  },
+  "files": [
+    "bin",
+    "src",
+    "web",
+    "skills",
+    "hooks",
+    ".claude-plugin",
+    ".codex-plugin",
+    ".mcp.json",
+    "plugin.json",
+    "mcp_config.json",
+    "codex.mcp.json"
+  ],
+  "scripts": {
+    "test": "node --test \"test/*.test.mjs\" \"test/e2e/*.test.mjs\"",
+    "test:real": "node test/real/programs.mjs && node --test \"test/real/*.test.mjs\""
+  }
+}
