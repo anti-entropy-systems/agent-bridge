@@ -26,6 +26,8 @@ async function request(config, method, path, body, timeout) {
   return data;
 }
 
+/** The one that answered is just going away. Only what changes nothing may be asked twice. */
+const cutOff = (error) => ['ECONNRESET', 'UND_ERR_SOCKET'].includes(error.cause?.code);
 const notUp = (error) => error.cause?.code === 'ECONNREFUSED' || error.status === 503;
 
 function spawnDaemon(config) {
@@ -54,8 +56,9 @@ export async function call(method, path, body, { timeout = 10_000, start = true 
   for (;;) {
     try { return await request(config, method, path, body, Math.max(1, deadline - Date.now())); }
     catch (error) {
-      if (!start || !notUp(error) || Date.now() + 100 >= deadline) throw error;
-      if (!spawned && error.status !== 503) { spawnDaemon(config); spawned = true; }
+      const again = method === 'GET' && cutOff(error);
+      if (!start || !(notUp(error) || again) || Date.now() + 100 >= deadline) throw error;
+      if (!spawned && !again && error.status !== 503) { spawnDaemon(config); spawned = true; }
       await sleep(100);
     }
   }

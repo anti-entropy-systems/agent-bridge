@@ -1,6 +1,6 @@
 {
   "name": "agent-bridge",
-  "version": "1.0.0-alpha.40",
+  "version": "1.0.0-alpha.41",
   "description": "Messages between Claude Code, Codex and Antigravity sessions, through each one's own session messaging",
   "type": "module",
   "license": "MIT",

@@ -55,7 +55,7 @@ async function answerTo(order, seconds) {
 
 async function stop() {
   const { pid } = await call('GET', '/health', undefined, { start: false });
-  await call('POST', '/stop', {}, { start: false });
+  await call('POST', '/stop', {}, { start: false }).catch(() => {}); // it may be gone before its answer is here; what counts is whether it goes
   for (let i = 0; i < 100; i += 1) {
     try { process.kill(pid, 0); } catch { return pid; }
     await sleep(50);
