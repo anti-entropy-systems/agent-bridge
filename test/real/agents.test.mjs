@@ -40,6 +40,11 @@ test('Claude sees the Codex session among its own, and writes to it by name', as
   await boss.heard('PONG-2');
 });
 
+test('Claude does not get a message of more than 100 words out, and reads why', async () => {
+  const [said] = await boss.say(order('SendMessage', { to: 'codex: helper', message: `LONG ${'word '.repeat(100)}` }));
+  assert.match(said, /Too long: 101 words, at most 100/);
+});
+
 test('Codex dispatches Claude, whose answer finds its way back', async () => {
   await boss.say(order('SendMessage', { to: 'codex: helper', message: order('mcp__codex_tui.dispatch', { agent: 'claude', visible: false, name: 'second', cwd: at('work'), prompt: '[[say PONG-3]]' }) }));
   const second = await until('the second Claude', () => idOf('second'));

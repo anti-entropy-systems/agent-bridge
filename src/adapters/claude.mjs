@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { cleanEnv } from '../client.mjs';
-import { BridgeError, NeedsUser, labelOf, noticeOf, oneLine } from '../core.mjs';
+import { BridgeError, NeedsUser, labelOf, mustBeShort, noticeOf, oneLine } from '../core.mjs';
 import { trustFolder } from './claude-trust.mjs';
 import { MARK, Registry, claudeFolders, claudeProgram, envFor, settingsFile } from './claude-registry.mjs';
 import { endProgram } from '../end-program.mjs';
@@ -468,9 +468,9 @@ export default function create({ core, log, config, kv }) {
           core.endSession(`claude:${payload.agent_id}`, 'finished');
           break;
         case 'PreToolUse':
-          // Only for our own dispatch tool: the mode may have changed since the prompt.
+          // For our own dispatch tool: the mode may have changed since the prompt.
           seen();
-          break;
+          return payload.tool_name === 'SendMessage' ? refuseLong(id, payload) : undefined;
         case 'PostToolUse':
           return recordNativeSend(id, payload) ?? await correctAddress(id, payload);
         case 'Stop': {
@@ -705,13 +705,28 @@ export default function create({ core, log, config, kv }) {
     finally { if (file !== undefined) closeSync(file); }
   }
 
+  /** SendMessage says "sent" before the bridge sees the text, and between Claude sessions it never does. Subagents are reached by it, too; those are no concern of the bridge. */
+  function refuseLong(id, { tool_input: input }) {
+    if (typeof input?.message !== 'string' || typeof input.to !== 'string') return undefined;
+    const outsider = owners.has(input.to.slice(4)) || store.live().some((s) => labelOf(s) === plain(input.to));
+    if (!outsider && !sessionsNamed(input.to).length) return undefined;
+    try { mustBeShort(store.session(id) ?? { agent: 'claude' }, input.message); return undefined; }
+    catch (error) { return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: error.message } }; }
+  }
+
+  /** A name without what Claude adds to tell namesakes apart. */
+  const plain = (to) => to.replace(/ \[[0-9a-f]{4,}\]$/, '');
+  /** The Claude sessions that may be meant by `to`. */
+  function sessionsNamed(to) {
+    return registry.entries().filter((e) => e.sessionId && (to === `uds:${e.messagingSocketPath}` || plain(to) === e.name));
+  }
+
   /** Claude-to-Claude messages bypass the bridge; note them so that the graph and `hasReplied` know. */
   function recordNativeSend(from, { tool_input: input, tool_response: response }) {
     const text = typeof response === 'string' ? response : JSON.stringify(response ?? '');
     const id = /msg_id\\*":\\*"([0-9a-f-]{36})/.exec(text)?.[1];
     if (!id || typeof input?.to !== 'string') return undefined;
-    const name = input.to.replace(/ \[[0-9a-f]{4,}\]$/, ''); // how Claude tells namesakes apart
-    const hits = registry.entries().filter((e) => e.sessionId && (input.to === `uds:${e.messagingSocketPath}` || name === e.name));
+    const hits = sessionsNamed(input.to);
     if (hits.length !== 1) return undefined;
     const to = adopt(hits[0]);
     if (to.id !== from) core.recordMessage({ id, from, to: to.id, body: input.message });

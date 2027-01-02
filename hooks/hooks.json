@@ -92,7 +92,7 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "mcp__.*agent-bridge__dispatch",
+        "matcher": "mcp__.*agent-bridge__dispatch|SendMessage",
         "hooks": [
           {
             "type": "command",

@@ -10,7 +10,7 @@ curl -H "Authorization: Bearer $(cat ~/.agent-bridge/token)" http://127.0.0.1:47
 
 **The token is as good as a password.** Whoever has it writes to your agents in your name and starts sessions with your rights. Requests from a web page (with an `Origin` header) are refused even with the token; call the API from a program, not from a browser.
 
-Bodies and answers are JSON. Times are milliseconds since 1970. An error has a status of 400 or more and a body `{ "error": "what is wrong" }`: 400 if the request cannot be carried out as it is, 401 without the token, 500 if something failed while it was carried out.
+Bodies and answers are JSON. Times are milliseconds since 1970. A message or task `from` a session may have 100 words at most, file paths not counted; one from `user` any number. An error has a status of 400 or more and a body `{ "error": "what is wrong" }`: 400 if the request cannot be carried out as it is, 401 without the token, 500 if something failed while it was carried out.
 
 Wherever a session is named, its id, the start of its id (at least 6 characters) or its name will do. `user` is you.
 

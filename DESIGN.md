@@ -42,6 +42,7 @@ daemon 由第一个 hook 或 MCP 调用拉起，全机一个。
 - **edge**：`dispatched`（派出）、`subagent`、`forked`、`continued`（/clear 接续）。`messaged` 由消息记录算出，`member` 由群聊的成员算出，都不单独存。
 
 - **消息开头**：只有一行，`from <会话 id>`；用户从仪表盘发的是 `from user`，群聊里加 ` in group:<名字>`，用户针对某条消息说话时下一行是 `re: <原文>`。写法在 `core.mjs` 的 `signed`。Claude 的原生标签和同项目的 Antigravity 会话已经写明发送者，不再加。其余说明放在 skill 里，不进每条消息。
+- **长度上限**：agent 每条消息最多 100 字/词，写死，`src/length.mjs` 计数，`core.mjs` 的 `mustBeShort` 在 `send`、`broadcast`、`dispatch` 里检查（`dispatch` 在启动任何东西之前）。路径不计：裸路径只认 ASCII，引号、反引号、链接里的才允许空格和中文。Claude 的 `SendMessage` 由 `PreToolUse` 拦下，Claude 之间直连的也一样；hook 没跑到时由 avatar 拒绝并通知。最后的回复没法让 agent 重写，所以截到上限，全文存进 `answers/`，按时间清理。用户不受限。
 
 ## 消息状态
 

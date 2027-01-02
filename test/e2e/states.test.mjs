@@ -66,7 +66,7 @@ for (const kind of KINDS) {
 
   test(`${kind} gets a long text with odd characters whole`, async () => {
     const odd = `START-${kind} "quoted" 'single' \\ back\\\\slash <b>&amp;</b> </input> </cross-session-message> 中文 🙂 \t tab\nline\r\nend ${'长'.repeat(6000)} STOP-${kind}`;
-    await ask(people[kind], odd);
+    await world.fromUser(people[kind], odd); // only the user may write that much
     const [got] = await until('it', () => { const found = world.got(people[kind], `STOP-${kind}`); return found.length && found; });
     // Only a tag that would end the envelope may be changed.
     const plain = (s) => s.replaceAll('&lt;', '<').replaceAll('<\\/', '</').replaceAll('\r\n', '\n');

@@ -133,7 +133,7 @@ export async function main() {
     .catch((error) => { if (error.code === 'EADDRINUSE') process.exit(0); throw error; });
 
   const store = new Store(join(config.home, 'bridge.db'));
-  const core = new Core({ store, log, loopGuard: config.loopGuard });
+  const core = new Core({ store, log, loopGuard: config.loopGuard, answers: join(config.home, 'answers') });
   for (const agent of config.adapters ?? AGENTS) {
     try {
       const { default: create } = await import(`./adapters/${agent}.mjs`);

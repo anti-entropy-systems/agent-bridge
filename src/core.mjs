@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
 import { Groups } from './groups.mjs';
+import { beginning, forgetOld, keep, lengthOf, LIMIT } from './length.mjs';
 import { nameInFolder, spelled, usable } from './names.mjs';
 import { ADVICE, say } from './text.mjs';
 
@@ -38,12 +39,19 @@ export const excerpt = (text) => { const line = text.replace(/\s+/g, ' ').trim()
 /** A message under one line that says who wrote it, for where the agent's own form does not. */
 export const signed = (by, body, { group, about } = {}) => `from ${by.agent === HUMAN ? 'user' : by.id}${group ? ` in ${group.id}` : ''}${about ? `\nre: ${excerpt(about)}` : ''}\n\n${body}`;
 
+/** Only the user may write as much as they like. */
+export function mustBeShort(sender, body) {
+  const count = sender.agent === HUMAN ? 0 : lengthOf(body);
+  if (count > LIMIT) throw new BridgeError(say('too many words', { count, max: LIMIT }));
+}
+
 const isNumbered = (alias, name) => alias === name || (alias?.startsWith(`${name}-`) && /^\d+$/.test(alias.slice(name.length + 1)));
 
 export class Core {
   /** Two sessions that exchange more than `loopGuard.messages` within `loopGuard.seconds` are paused until the user resumes them. */
-  constructor({ store, log = () => {}, now = Date.now, syncDelay = 200, loopGuard = { messages: 12, seconds: 120 } }) {
+  constructor({ store, log = () => {}, now = Date.now, syncDelay = 200, loopGuard = { messages: 12, seconds: 120 }, answers }) {
     this.store = store;
+    this.answers = answers; // the folder for last words too long to pass on
     this.loopGuard = loopGuard;
     this.log = log;
     this.now = now;
@@ -66,6 +74,7 @@ export class Core {
   }
 
   async start() {
+    if (this.answers) forgetOld(this.answers);
     for (const m of this.store.messagesIn('sending')) {
       this.store.setMessage(m.id, { state: 'unconfirmed', detail: say('restarted') }, this.now());
     }
@@ -294,6 +303,8 @@ export class Core {
     if (this.sentAs(sender, clientId).length) return (await this.settled(sender, clientId))[0];
     const recipient = this.at(to, sender) ?? this.resolve(to);
     if (recipient.lineage === sender.lineage) throw new BridgeError(say('to itself'));
+    if (passedOn && recipient.agent !== HUMAN) body = this.shortened(body);
+    else if (!passedOn) mustBeShort(sender, body);
     return this.post(sender, recipient, body, { replyTo, clientId, passedOn });
   }
 
@@ -301,10 +312,19 @@ export class Core {
   async broadcast({ from, body, clientId }) {
     const sender = this.sender(from, body);
     if (this.sentAs(sender, clientId).length) return this.settled(sender, clientId);
+    mustBeShort(sender, body);
     const others = this.store.live().filter((s) => s.lineage !== sender.lineage && s.agent !== HUMAN && s.agent !== GROUP);
     if (!others.length) throw new BridgeError(say('nobody else'));
     const batch = randomUUID();
     return Promise.all(others.map((recipient) => this.post(sender, recipient, body, { batch, clientId })));
+  }
+
+  /** Last words, which nobody can be asked to put shorter any more. */
+  shortened(words) {
+    if (lengthOf(words) <= LIMIT) return words;
+    let file;
+    try { file = keep(this.answers, words); } catch (error) { this.log('error', 'could not keep the full text of an answer', error); }
+    return `${beginning(words)}…${file ? `\n\n\`${file}\`` : ''}`;
   }
 
   sentAs(sender, clientId) { return clientId ? this.store.sentAs(sender.id, clientId) : []; }
@@ -461,6 +481,7 @@ export class Core {
   /** Start an independent session and hand it its task as a message from the dispatching session. */
   async dispatch({ from, agent, prompt, cwd, model, effort, name, permissionMode, args, visible = true }) {
     let parent = this.sender(from, prompt);
+    mustBeShort(parent, prompt);
     const adapter = this.adapter(agent);
     const own = this.adapters.get(parent.agent)?.modeOf?.(parent); // it may have changed since the session was last heard of
     if (own && own !== parent.meta.permissionMode) parent = this.upsertSession({ agent: parent.agent, nativeId: parent.nativeId, meta: { permissionMode: own } });

@@ -1,10 +1,12 @@
 import { BridgeError, GROUP, HUMAN } from './core.mjs';
+import { LIMIT } from './length.mjs';
 import { say } from './text.mjs';
 
 // These texts are in the context of every session all the time, so each says only what the names do not.
 const AGENTS = ['claude', 'codex', 'antigravity'];
 const TO = 'Id or name; "*": everyone';
 const text = { type: 'string' };
+const SHORT = `At most ${LIMIT} words, paths not counted; put more in a file and name its path.`;
 
 const age = (ms) => {
   const s = Math.max(0, Math.round((Date.now() - ms) / 1000));
@@ -138,7 +140,7 @@ export const tools = [
       type: 'object', required: ['agent', 'prompt'],
       properties: {
         agent: { ...text, enum: AGENTS },
-        prompt: { ...text, description: 'The whole task; it knows nothing else' },
+        prompt: { ...text, description: `At most ${LIMIT} words; write the task to a file and name its path` },
         cwd: text, model: text, effort: text, name: text, permission_mode: text,
         args: { type: 'array', items: text, description: 'For its command line' },
         visible: { type: 'boolean', default: true },
@@ -154,7 +156,7 @@ export const tools = [
   {
     name: 'send_message',
     agents: ['claude', 'antigravity', 'codex-window'],
-    description: 'Message a session or group your own tool does not reach.',
+    description: `Message a session or group your own tool does not reach. ${SHORT}`,
     inputSchema: { type: 'object', required: ['to', 'message'], properties: { to: { ...text, description: TO }, message: text, reply_to: text } },
     async run(core, { to, message: body, reply_to: replyTo }, caller) {
       if (to === '*') return everyone(core, caller, body);
@@ -166,7 +168,7 @@ export const tools = [
     // Codex connected to a shared server has its own list_threads, read_thread and wait_threads, but not this one.
     name: 'send_message_to_thread',
     agents: ['codex'],
-    description: 'Message a session or group. To answer, use the source_thread_id.',
+    description: `Message a session or group. To answer, use the source_thread_id. ${SHORT}`,
     inputSchema: { type: 'object', required: ['threadId', 'prompt'], properties: { threadId: { ...text, description: TO }, prompt: text, reply_to: text } },
     async run(core, { threadId, prompt: body, reply_to: replyTo }, caller) {
       if (threadId === '*') return everyone(core, caller, body);

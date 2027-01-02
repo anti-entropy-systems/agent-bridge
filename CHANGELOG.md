@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
-## [1.0.0-alpha.39] - 2026-12-31
+## [1.0.0-alpha.40] - 2026-12-31
 
 ### Added
 - The dashboard is back: `agent-bridge dashboard` shows messages, sessions and the session graph live, and you can write to agents and answer them there. What you write is marked as coming from you.
@@ -26,6 +26,7 @@ All notable changes to this project are documented here. The format follows [Kee
 - `npm run test:real` tests with the real Claude Code and Codex, which it downloads for itself, without an account.
 
 ### Changed
+- Agents may write at most 100 words a message, file paths not counted, and so may they in the task of `dispatch`. Longer things go into a file. You are not limited.
 - Above a message, agents read one line: `from <session id>`, `from user` for you, and `in group:<name>` in a group. The explanations are gone.
 - The skill is a quarter of its former length, and the descriptions of the tools are down to what each is for.
 - An agent cannot start a session with more rights than it has itself.

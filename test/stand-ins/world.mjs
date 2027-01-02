@@ -42,14 +42,14 @@ export async function createWorld({ loopGuard } = {}) {
   await app.open();
   const people = new Map(); // id of a session -> how it behaves
   const logs = [];
-  const world = { store, server, app, logs, people, inbox: [] };
+  const world = { store, server, app, logs, people, inbox: [], home };
 
   // --- the bridge -----------------------------------------------------------
 
   let http;
   let reaper;
   world.start = async () => {
-    const core = new Core({ store, syncDelay: 0, ...(loopGuard && { loopGuard }) });
+    const core = new Core({ store, syncDelay: 0, answers: join(home, 'answers'), ...(loopGuard && { loopGuard }) });
     const config = {
       home, port: 1, claude: { tick: 50 }, codex: { port: server.port, emptyMs: 1e9 }, antigravity: { data: app.data, projects: app.projects, tick: 20 },
     };
@@ -91,6 +91,7 @@ export async function createWorld({ loopGuard } = {}) {
       else (person.results ??= []).push(await person.use(call, input));
     }
     // No model answers before the bridge is done with handing over what it answers.
+    if (person.says) { words = person.says; person.says = undefined; }
     await until('the message is handed over', () => !store.messagesIn('sending').some((m) => m.to === person.id));
     return words;
   }
@@ -119,7 +120,9 @@ export async function createWorld({ loopGuard } = {}) {
           await hook('Stop', { last_assistant_message: words });
         },
         /** SendMessage: straight into the inbox at that address, be it a session or an avatar. */
-        async tell(to, text) {
+        async tell(to, text, { hooked = true } = {}) {
+          const before = hooked && await hook('PreToolUse', { tool_name: 'SendMessage', tool_input: { to, message: text } });
+          if (before?.hookSpecificOutput?.permissionDecision === 'deny') throw new Error(before.hookSpecificOutput.permissionDecisionReason);
           const pipe = to.replace(/^uds:/, '');
           const entry = entries().find((e) => e.messagingSocketPath === pipe);
           if (!entry) throw new Error(`Claude knows nobody at ${to}`);
